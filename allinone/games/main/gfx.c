@@ -1,0 +1,200 @@
+// Simple drawing on the framebuffer: rectangles, rounded boxes, triangles, text.
+#include "gfx.h"
+#include "board.h"
+#include <string.h>
+#include <stdlib.h>
+#include <stdbool.h>
+
+#define FB lcd_framebuffer()
+
+static inline void px(int x, int y, uint16_t c)
+{
+    if ((unsigned)x < SCREEN_W && (unsigned)y < SCREEN_H)
+        FB[y * SCREEN_W + x] = c;
+}
+
+static inline void hline(int x0, int x1, int y, uint16_t c)
+{
+    if ((unsigned)y >= SCREEN_H) return;
+    if (x0 < 0) x0 = 0;
+    if (x1 > SCREEN_W - 1) x1 = SCREEN_W - 1;
+    uint16_t *p = FB + y * SCREEN_W;
+    for (int x = x0; x <= x1; x++)
+        p[x] = c;
+}
+
+void gfx_clear(uint16_t color)
+{
+    uint16_t *p = FB;
+    for (int i = 0; i < SCREEN_W * SCREEN_H; i++)
+        p[i] = color;
+}
+
+void gfx_rect(int x, int y, int w, int h, uint16_t color)
+{
+    for (int yy = y; yy < y + h; yy++)
+        hline(x, x + w - 1, yy, color);
+}
+
+void gfx_round_rect(int x, int y, int w, int h, int r, uint16_t color)
+{
+    if (r * 2 > h) r = h / 2;
+    if (r * 2 > w) r = w / 2;
+    for (int yy = 0; yy < h; yy++)
+    {
+        int inset = 0;
+        int dy = (yy < r) ? (r - yy) : (yy >= h - r) ? (yy - (h - r - 1)) : 0;
+        if (dy)
+        {
+            // inset so that (r-inset)^2 + dy^2 <= r^2
+            while (inset < r && (r - inset) * (r - inset) + dy * dy > r * r + r)
+                inset++;
+        }
+        hline(x + inset, x + w - 1 - inset, y + yy, color);
+    }
+}
+
+void gfx_frame(int x, int y, int w, int h, int t, uint16_t color)
+{
+    gfx_rect(x, y, w, t, color);
+    gfx_rect(x, y + h - t, w, t, color);
+    gfx_rect(x, y, t, h, color);
+    gfx_rect(x + w - t, y, t, h, color);
+}
+
+void gfx_circle(int cx, int cy, int r, uint16_t color)
+{
+    for (int dy = -r; dy <= r; dy++)
+    {
+        int dx = 0;
+        while ((dx + 1) * (dx + 1) + dy * dy <= r * r)
+            dx++;
+        hline(cx - dx, cx + dx, cy + dy, color);
+    }
+}
+
+void gfx_triangle(int x0, int y0, int x1, int y1, int x2, int y2, uint16_t color)
+{
+    // sort by y
+    int t;
+#define SWP(a, b) (t = a, a = b, b = t)
+    if (y0 > y1) { SWP(y0, y1); SWP(x0, x1); }
+    if (y1 > y2) { SWP(y1, y2); SWP(x1, x2); }
+    if (y0 > y1) { SWP(y0, y1); SWP(x0, x1); }
+#undef SWP
+    if (y2 == y0) return;
+    for (int y = y0; y <= y2; y++)
+    {
+        int xa = x0 + (x2 - x0) * (y - y0) / (y2 - y0);
+        int xb;
+        if (y < y1 || y1 == y2)
+            xb = (y1 == y0) ? x1 : x0 + (x1 - x0) * (y - y0) / (y1 - y0);
+        else
+            xb = x1 + (x2 - x1) * (y - y1) / (y2 - y1);
+        if (xa > xb) { t = xa; xa = xb; xb = t; }
+        hline(xa, xb, y, color);
+    }
+}
+
+// ---------------------------------------------------------------- text
+
+static uint32_t utf8_next(const char **s)
+{
+    const unsigned char *p = (const unsigned char *)*s;
+    uint32_t c = *p++;
+    if (c >= 0xC0 && c < 0xE0 && (*p & 0xC0) == 0x80)
+        c = ((c & 0x1F) << 6) | (*p++ & 0x3F);
+    else if (c >= 0xE0 && c < 0xF0 && (p[0] & 0xC0) == 0x80 && (p[1] & 0xC0) == 0x80)
+    {
+        c = ((c & 0x0F) << 12) | ((p[0] & 0x3F) << 6) | (p[1] & 0x3F);
+        p += 2;
+    }
+    else if (c >= 0xF0)
+    {
+        while ((*p & 0xC0) == 0x80) p++;
+        c = '?';
+    }
+    *s = (const char *)p;
+    return c;
+}
+
+static const font_glyph_t *find_glyph(const font_t *font, uint32_t c)
+{
+    const uint8_t *ptr = font->data;
+    const font_glyph_t *g = (const font_glyph_t *)ptr;
+    while (g->code)
+    {
+        if (g->code == c)
+            return g;
+        if (g->width)
+            ptr += ((g->width * g->height - 1) / 8) + 1;
+        ptr += sizeof(font_glyph_t);
+        g = (const font_glyph_t *)ptr;
+    }
+    return NULL;
+}
+
+static int glyph_advance(const font_t *font, uint32_t c)
+{
+    const font_glyph_t *g = find_glyph(font, c);
+    if (!g) g = find_glyph(font, '?');
+    if (!g) return font->width ? font->width : 6;
+    return g->xDelta > g->width ? g->xDelta : g->width;
+}
+
+static int draw_glyph(int x, int y, const font_t *font, uint32_t c, uint16_t color, int scale)
+{
+    const font_glyph_t *g = find_glyph(font, c);
+    if (!g) g = find_glyph(font, '?');
+    if (!g) return 6 * scale;
+    int xoff = g->xOffset < 0x80 ? g->xOffset : -(0xFF - g->xOffset);
+    const uint8_t *data = g->data;
+    int bit = 0;
+    for (int gy = 0; gy < g->height; gy++)
+        for (int gx = 0; gx < g->width; gx++, bit++)
+            if (data[bit >> 3] & (0x80 >> (bit & 7)))
+            {
+                int px0 = x + (xoff + gx) * scale, py0 = y + (g->yOffset + gy) * scale;
+                for (int sy = 0; sy < scale; sy++)
+                    for (int sx = 0; sx < scale; sx++)
+                        px(px0 + sx, py0 + sy, color);
+            }
+    return (g->xDelta > g->width ? g->xDelta : g->width) * scale;
+}
+
+int gfx_text_width(const char *text, const font_t *font)
+{
+    int w = 0;
+    while (*text)
+        w += glyph_advance(font, utf8_next(&text));
+    return w;
+}
+
+int gfx_text(int x, int y, const char *text, const font_t *font, uint16_t color, int max_w)
+{
+    int dots_w = glyph_advance(font, '.') * 3;
+    bool cut = max_w > 0 && gfx_text_width(text, font) > max_w;
+    int limit = x + max_w - (cut ? dots_w : 0);
+    while (*text)
+    {
+        uint32_t c = utf8_next(&text);
+        if (cut && x + glyph_advance(font, c) > limit)
+            break;
+        x += draw_glyph(x, y, font, c, color, 1);
+    }
+    if (cut)
+        for (int i = 0; i < 3; i++)
+            x += draw_glyph(x, y, font, '.', color, 1);
+    return x;
+}
+
+void gfx_text_center(int cx, int y, const char *text, const font_t *font, uint16_t color)
+{
+    gfx_text(cx - gfx_text_width(text, font) / 2, y, text, font, color, 0);
+}
+
+void gfx_text_big(int x, int y, const char *text, const font_t *font, uint16_t color, int scale)
+{
+    while (*text)
+        x += draw_glyph(x, y, font, utf8_next(&text), color, scale);
+}

@@ -1,0 +1,281 @@
+// Pause menu, game-over panel, high scores, switching programs.
+#include "games.h"
+#include "link.h"
+#include <stdio.h>
+#include <string.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_timer.h"
+#include "esp_random.h"
+#include "esp_ota_ops.h"
+#include "esp_partition.h"
+#include "esp_system.h"
+#include "nvs.h"
+#include "esp_heap_caps.h"
+#include "esp_vfs_fat.h"
+#include "driver/sdspi_host.h"
+
+int64_t millis(void) { return esp_timer_get_time() / 1000; }
+int rnd(int n) { return n > 0 ? (int)(esp_random() % (uint32_t)n) : 0; }
+
+void game_frame(void) { lcd_flush(); }
+
+static void black_message(const char *line1, const char *line2)
+{
+    gfx_clear(HEX(0x000000));
+    gfx_text_center(SCREEN_W / 2, 104, line1, F_BOLD, C_WHITE);
+    if (line2) gfx_text_center(SCREEN_W / 2, 128, line2, F_SMALL, HEX(0x7A7A7A));
+    lcd_flush();
+}
+
+void exit_to_bootmenu(void)
+{
+    black_message("Loading...", "Back to the Boot Manager");
+    vTaskDelay(pdMS_TO_TICKS(250));
+    const esp_partition_t *bm = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, NULL);
+    if (bm) esp_ota_set_boot_partition(bm);
+    esp_restart();
+}
+
+void launch_partition(const char *label, const char *name)
+{
+    char line[48];
+    snprintf(line, sizeof(line), "Starting %s...", name);
+    black_message("Loading...", line);
+    const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, label);
+    if (!p || esp_ota_set_boot_partition(p) != ESP_OK)
+    {
+        black_message("Not installed", "This game isn't on the flash yet.");
+        vTaskDelay(pdMS_TO_TICKS(2000));
+        return;
+    }
+    vTaskDelay(pdMS_TO_TICKS(250));
+    esp_restart();
+}
+
+input_event_t game_input(void)
+{
+    input_event_t ev = input_poll();
+    if (ev == EV_EXIT)
+        exit_to_bootmenu();
+    if (ev == EV_OPTION) // SELECT button: sound on/off, anywhere
+    {
+        sfx_set_enabled(!sfx_enabled());
+        score_save("sound", sfx_enabled());
+        if (sfx_enabled()) SFX_SELECT();
+    }
+    return ev;
+}
+
+static void panel(int x, int y, int w, int h)
+{
+    gfx_round_rect(x - 3, y - 3, w + 6, h + 6, 12, C_ACCENT);
+    gfx_round_rect(x, y, w, h, 10, C_HEADER);
+}
+
+pause_result_t game_pause_menu(const char *title)
+{
+    static const char *items[] = {"Resume", "Restart", "Quit to Games"};
+    int sel = 0;
+    // keep a copy of the game picture to draw the menu over it
+    static uint16_t *backup;
+    if (!backup) backup = heap_caps_malloc(SCREEN_W * SCREEN_H * 2, MALLOC_CAP_SPIRAM);
+    if (backup) memcpy(backup, lcd_framebuffer(), SCREEN_W * SCREEN_H * 2);
+    SFX_SELECT();
+    while (1)
+    {
+        if (backup) memcpy(lcd_framebuffer(), backup, SCREEN_W * SCREEN_H * 2);
+        panel(70, 52, 180, 140);
+        gfx_text_center(SCREEN_W / 2, 60, title, F_BOLD, C_ACCENT);
+        gfx_text_center(SCREEN_W / 2, 80, "PAUSED", F_SMALL, C_MUTED);
+        for (int i = 0; i < 3; i++)
+        {
+            int y = 102 + i * 28;
+            bool s = i == sel;
+            if (s) gfx_round_rect(84, y, 152, 24, 7, C_WHITE);
+            gfx_text_center(SCREEN_W / 2, y + 3, items[i], F_NORMAL, s ? C_SEL_TEXT : C_WHITE);
+        }
+        lcd_flush();
+        input_event_t ev = game_input();
+        if (ev == EV_UP) { sel = (sel + 2) % 3; SFX_MOVE(); }
+        else if (ev == EV_DOWN) { sel = (sel + 1) % 3; SFX_MOVE(); }
+        else if (ev == EV_SELECT) { SFX_SELECT(); return (pause_result_t)sel; }
+        else if (ev == EV_SELECT_LONG || ev == EV_STOP) return PAUSE_RESUME;
+        vTaskDelay(pdMS_TO_TICKS(15));
+    }
+}
+
+bool game_over_panel(const char *title, const char *line1, const char *line2, bool new_best)
+{
+    int sel = 0;
+    int64_t shown = millis();
+    while (1)
+    {
+        panel(50, 46, 220, 150);
+        gfx_text_center(SCREEN_W / 2, 56, title, F_BOLD, new_best ? C_YELLOW : C_WHITE);
+        if (line1) gfx_text_center(SCREEN_W / 2, 82, line1, F_NORMAL, C_WHITE);
+        if (line2) gfx_text_center(SCREEN_W / 2, 102, line2, F_SMALL, new_best ? C_YELLOW : C_MUTED);
+        static const char *items[] = {"Play again", "Quit to Games"};
+        for (int i = 0; i < 2; i++)
+        {
+            int y = 128 + i * 28;
+            bool s = i == sel;
+            if (s) gfx_round_rect(84, y, 152, 24, 7, C_WHITE);
+            else gfx_round_rect(84, y, 152, 24, 7, C_CARD2);
+            gfx_text_center(SCREEN_W / 2, y + 3, items[i], F_NORMAL, s ? C_SEL_TEXT : C_WHITE);
+        }
+        lcd_flush();
+        input_event_t ev = game_input();
+        if (millis() - shown < 400) ev = EV_NONE; // don't skip it by accident
+        if (ev == EV_UP || ev == EV_DOWN) { sel ^= 1; SFX_MOVE(); }
+        else if (ev == EV_SELECT) { SFX_SELECT(); return sel == 0; }
+        else if (ev == EV_STOP) return false;
+        vTaskDelay(pdMS_TO_TICKS(15));
+    }
+}
+
+int score_load(const char *key, int fallback)
+{
+    nvs_handle_t h;
+    int32_t v = fallback;
+    if (nvs_open("games", NVS_READONLY, &h) == ESP_OK)
+    {
+        nvs_get_i32(h, key, &v);
+        nvs_close(h);
+    }
+    return v;
+}
+
+void score_save(const char *key, int value)
+{
+    nvs_handle_t h;
+    if (nvs_open("games", NVS_READWRITE, &h) == ESP_OK)
+    {
+        nvs_set_i32(h, key, value);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+// ------------------------------------------------------------------ SD card (own SPI3 bus)
+
+bool sd_mount(void)
+{
+    static bool mounted;
+    if (mounted) return true;
+    // the SD card sits in the camera board now (talked to over the link wires)
+    if (link_sd(SD_MOUNT, 1200)) { mounted = true; return true; }
+    spi_bus_config_t bus = {
+        .mosi_io_num = PIN_SD_MOSI, .miso_io_num = PIN_SD_MISO, .sclk_io_num = PIN_SD_SCK,
+        .quadwp_io_num = -1, .quadhd_io_num = -1, .max_transfer_sz = 4096,
+    };
+    esp_err_t err = spi_bus_initialize(SPI3_HOST, &bus, SPI_DMA_CH_AUTO);
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) return false;
+    gpio_set_pull_mode(PIN_SD_MISO, GPIO_PULLUP_ONLY);
+    sdmmc_host_t host = SDSPI_HOST_DEFAULT();
+    host.slot = SPI3_HOST;
+    sdspi_device_config_t slot = SDSPI_DEVICE_CONFIG_DEFAULT();
+    slot.host_id = SPI3_HOST;
+    slot.gpio_cs = PIN_SD_CS;
+    esp_vfs_fat_mount_config_t mount = {.format_if_mount_failed = false, .max_files = 4};
+    sdmmc_card_t *card;
+    mounted = esp_vfs_fat_sdspi_mount(SD_MOUNT, &host, &slot, &mount, &card) == ESP_OK;
+    return mounted;
+}
+
+// ------------------------------------------------------------------ who do you play against?
+
+static void robot(int cx, int cy, uint16_t c, int level)
+{
+    gfx_rect(cx - 1, cy - 17, 2, 5, c);
+    gfx_circle(cx, cy - 18, 2, c);
+    gfx_round_rect(cx - 12, cy - 12, 24, 20, 5, c);
+    uint16_t eye = level == 2 ? C_RED : level == 1 ? C_ORANGE : C_GREEN;
+    gfx_circle(cx - 5, cy - 3, 3, eye);
+    gfx_circle(cx + 5, cy - 3, 3, eye);
+    if (level == 2) { gfx_rect(cx - 9, cy - 9, 7, 2, C_BG); gfx_rect(cx + 2, cy - 9, 7, 2, C_BG); }   // angry eyebrows
+    gfx_rect(cx - 5, cy + 3, 10, 2, C_BG);
+}
+
+static void two_people(int cx, int cy, uint16_t c1, uint16_t c2)
+{
+    gfx_circle(cx - 8, cy - 9, 5, c1);
+    gfx_round_rect(cx - 15, cy - 2, 14, 12, 5, c1);
+    gfx_circle(cx + 8, cy - 9, 5, c2);
+    gfx_round_rect(cx + 1, cy - 2, 14, 12, 5, c2);
+}
+
+int choose_opponent(const char *title, uint16_t color, int sel, bool two_players)
+{
+    static const char *name[4] = {"Easy", "Medium", "Hard", "2 players"};
+    static const char *sub[4] = {"for warming up", "a fair fight", "good luck!", "with a friend"};
+    int n = two_players ? 4 : 3;
+    if (sel < 0 || sel >= n) sel = 1;
+    int64_t t0 = millis();
+    while (1)
+    {
+        gfx_clear(C_BG);
+        gfx_rect(0, 0, SCREEN_W, 26, C_HEADER);
+        gfx_rect(0, 26, SCREEN_W, 2, color);
+        gfx_text(10, 5, title, F_BOLD, color, 0);
+        gfx_text_center(SCREEN_W / 2, 36, "Who do you play against?", F_NORMAL, C_WHITE);
+        int w = n == 4 ? 72 : 96, gap = 6, x0 = (SCREEN_W - n * w - (n - 1) * gap) / 2;
+        for (int i = 0; i < n; i++)
+        {
+            int x = x0 + i * (w + gap), y = 62;
+            bool s = i == sel;
+            int bob = s ? (int)((millis() - t0) / 120 % 4 == 0 ? -2 : 0) : 0;
+            if (s) gfx_round_rect(x - 3, y - 3, w + 6, 138, 12, color);
+            gfx_round_rect(x, y, w, 132, 10, s ? C_CARD2 : C_CARD);
+            if (i < 3) robot(x + w / 2, y + 40 + bob, s ? C_WHITE : C_MUTED, i);
+            else two_people(x + w / 2, y + 40 + bob, C_PINK, C_BLUE);
+            // little difficulty bars
+            if (i < 3)
+                for (int k = 0; k < 3; k++)
+                    gfx_round_rect(x + w / 2 - 16 + k * 12, y + 64, 9, 6, 2, k <= i ? (i == 2 ? C_RED : i == 1 ? C_ORANGE : C_GREEN) : C_LINE);
+            gfx_text_center(x + w / 2, y + 80, name[i], F_BOLD_S, s ? C_WHITE : C_MUTED);
+            gfx_text_center(x + w / 2, y + 100, i < 3 ? "CPU" : "", F_SMALL, C_DIM);
+            if (w > 80 || s) gfx_text_center(x + w / 2, y + 112, sub[i], F_SMALL, s ? color : C_DIM);
+        }
+        gfx_text_center(SCREEN_W / 2, 216, "Left / right: choose   click: start   B: back", F_SMALL, C_DIM);
+        lcd_flush();
+        input_event_t ev = game_input();
+        if (ev == EV_LEFT) { sel = (sel + n - 1) % n; SFX_MOVE(); }
+        if (ev == EV_RIGHT) { sel = (sel + 1) % n; SFX_MOVE(); }
+        if (ev == EV_SELECT) { SFX_SELECT(); return sel; }
+        if (ev == EV_STOP) return -1;
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+}
+
+// ------------------------------------------------------------------ pick a level (Easy / Medium / Hard ...)
+
+int choose_level(const char *title, uint16_t color, const char *const *names, int n, int sel)
+{
+    if (sel < 0 || sel >= n) sel = 0;
+    while (1)
+    {
+        gfx_clear(C_BG);
+        gfx_rect(0, 0, SCREEN_W, 26, C_HEADER);
+        gfx_rect(0, 26, SCREEN_W, 2, color);
+        gfx_text(10, 5, title, F_BOLD, color, 0);
+        gfx_text_center(SCREEN_W / 2, 40, "Choose a level", F_NORMAL, C_WHITE);
+        for (int i = 0; i < n; i++)
+        {
+            int y = 70 + i * 40;
+            bool s = i == sel;
+            if (s) gfx_round_rect(57, y - 3, 206, 36, 12, color);
+            gfx_round_rect(60, y, 200, 30, 10, s ? C_CARD2 : C_CARD);
+            for (int k = 0; k <= i && k < 4; k++) gfx_circle(80 + k * 12, y + 15, 4, s ? color : C_DIM);
+            gfx_text(140, y + 6, names[i], F_BOLD, s ? C_WHITE : C_MUTED, 0);
+        }
+        gfx_text_center(SCREEN_W / 2, 216, "Up / down: choose   click: start   B: back", F_SMALL, C_DIM);
+        lcd_flush();
+        input_event_t ev = game_input();
+        if (ev == EV_UP) { sel = (sel + n - 1) % n; SFX_MOVE(); }
+        if (ev == EV_DOWN) { sel = (sel + 1) % n; SFX_MOVE(); }
+        if (ev == EV_SELECT) { SFX_SELECT(); return sel; }
+        if (ev == EV_STOP) return -1;
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+}

@@ -1,0 +1,410 @@
+// MJPEG video player: decodes JPEG frames on core 0 while the previous frame is sent
+// to the screen by a helper task, and keeps the picture in sync with the soundtrack.
+#include "video.h"
+#include "board.h"
+#include "lcd.h"
+#include "gfx.h"
+#include "input.h"
+#include "audio.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <dirent.h>
+#include <sys/stat.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
+#include "esp_timer.h"
+#include "esp_log.h"
+#include "esp_heap_caps.h"
+#include "esp_jpeg_dec.h"
+
+static const char *TAG = "video";
+#define VIDEOS_DIR "/sd/videos"
+
+static char **names;
+static int count;
+
+static int cmp(const void *a, const void *b) { return strcasecmp(*(char *const *)a, *(char *const *)b); }
+
+int video_scan(void)
+{
+    for (int i = 0; i < count; i++) free(names[i]);
+    free(names);
+    names = NULL;
+    count = 0;
+    DIR *d = opendir(VIDEOS_DIR);
+    if (!d) return 0;
+    int cap = 0;
+    struct dirent *e;
+    while ((e = readdir(d)))
+    {
+        size_t len = strlen(e->d_name);
+        if (e->d_name[0] == '.' || len < 7 || strcasecmp(e->d_name + len - 6, ".mjpeg")) continue;
+        if (count == cap) { cap = cap ? cap * 2 : 16; names = realloc(names, cap * sizeof(char *)); }
+        names[count++] = strndup(e->d_name, len - 6);
+    }
+    closedir(d);
+    qsort(names, count, sizeof(char *), cmp);
+    ESP_LOGI(TAG, "Found %d videos", count);
+    return count;
+}
+
+int video_count(void) { return count; }
+const char *video_name(int i) { return (i >= 0 && i < count) ? names[i] : NULL; }
+
+// ------------------------------------------------------------------ frame reader
+
+#define RB_SIZE (256 * 1024)
+#define RB_CHUNK (32 * 1024)
+static FILE *vf;
+static uint8_t *rb;
+static size_t rb_len, rb_pos;
+static bool rb_eof;
+
+static void rb_fill(size_t keep_from)
+{
+    if (keep_from > 0)
+    {
+        memmove(rb, rb + keep_from, rb_len - keep_from);
+        rb_len -= keep_from;
+        rb_pos -= keep_from;
+    }
+    if (!rb_eof && rb_len < RB_SIZE)
+    {
+        size_t want = RB_SIZE - rb_len;
+        if (want > RB_CHUNK) want = RB_CHUNK;
+        size_t n = fread(rb + rb_len, 1, want, vf);
+        if (n == 0) rb_eof = true;
+        rb_len += n;
+    }
+}
+
+static long find_marker(size_t from, uint8_t second)
+{
+    for (size_t i = from; i + 1 < rb_len; i++)
+    {
+        uint8_t *p = memchr(rb + i, 0xFF, rb_len - 1 - i);
+        if (!p) return -1;
+        i = p - rb;
+        if (rb[i + 1] == second) return (long)i;
+    }
+    return -1;
+}
+
+// Returns the next JPEG (start..end of image) or false at the end of the file.
+static bool next_frame(uint8_t **ptr, int *len)
+{
+    for (int tries = 0; tries < 64; tries++)
+    {
+        long soi = find_marker(rb_pos, 0xD8);
+        if (soi < 0)
+        {
+            if (rb_eof) return false;
+            rb_fill(rb_len > 0 ? rb_len - 1 : 0);
+            continue;
+        }
+        long eoi = find_marker(soi + 2, 0xD9);
+        if (eoi >= 0)
+        {
+            *ptr = rb + soi;
+            *len = eoi + 2 - soi;
+            rb_pos = eoi + 2;
+            return true;
+        }
+        if (rb_eof) return false;
+        if (soi == 0 && rb_len == RB_SIZE) { rb_pos = rb_len; continue; } // frame too big: skip it
+        rb_pos = soi;
+        rb_fill(soi);
+    }
+    return false;
+}
+
+// ------------------------------------------------------------------ reader task
+// Reads frames from the SD card ahead of time and keeps up to READ_AHEAD of them ready in memory,
+// so a slow SD card read never makes the picture freeze.
+
+#define READ_AHEAD 48 // about 2 seconds at 24 fps
+typedef struct { uint8_t *data; int len; } vframe_t;
+static QueueHandle_t frame_q;
+static volatile bool reader_run, reader_done;
+
+static void reader_task(void *arg)
+{
+    while (reader_run)
+    {
+        uint8_t *jpg;
+        int len;
+        vframe_t f = {NULL, 0};
+        if (next_frame(&jpg, &len))
+        {
+            f.data = heap_caps_malloc(len, MALLOC_CAP_SPIRAM);
+            if (!f.data) { vTaskDelay(pdMS_TO_TICKS(5)); continue; }
+            memcpy(f.data, jpg, len);
+            f.len = len;
+        }
+        // f.data == NULL means: end of the file
+        while (reader_run && xQueueSend(frame_q, &f, pdMS_TO_TICKS(50)) != pdTRUE) {}
+        if (!reader_run) { free(f.data); break; }
+        if (!f.data) break;
+    }
+    reader_done = true;
+    vTaskDelete(NULL);
+}
+
+// ------------------------------------------------------------------ display helper task
+
+static QueueHandle_t show_q;
+static SemaphoreHandle_t free_bufs;
+static volatile bool display_task_run;
+
+static void display_task(void *arg)
+{
+    uint16_t *buf;
+    while (display_task_run)
+    {
+        if (xQueueReceive(show_q, &buf, pdMS_TO_TICKS(50)))
+        {
+            lcd_push(buf);
+            xSemaphoreGive(free_bufs);
+        }
+    }
+    vTaskDelete(NULL);
+}
+
+// ------------------------------------------------------------------ overlay
+
+static void fmt_time(char *out, uint32_t s) { sprintf(out, "%02lu:%02lu", (unsigned long)(s / 60), (unsigned long)(s % 60)); }
+
+static void draw_overlay(const char *name, bool paused, int volume)
+{
+    audio_status_t a;
+    audio_get_status(&a);
+    uint32_t pos = a.sample_rate ? a.pos_frames / a.sample_rate : 0;
+    uint32_t tot = a.sample_rate ? a.total_frames / a.sample_rate : 0;
+    gfx_rect(0, 196, SCREEN_W, 44, HEX(0x091321));
+    gfx_text(8, 198, name, &font_VeraBold11, HEX(0xFFFFFF), 230);
+    char v[12];
+    snprintf(v, sizeof(v), "Vol %d%%", volume);
+    gfx_text(312 - gfx_text_width(v, &font_DejaVu12), 198, v, &font_DejaVu12, HEX(0x91A9C2), 0);
+    gfx_round_rect(8, 218, 220, 5, 2, HEX(0x26364B));
+    if (tot)
+        gfx_round_rect(8, 218, 220 * (pos > tot ? tot : pos) / tot + 1, 5, 2, HEX(0x39D6C2));
+    char t1[16], t2[16], t[40];
+    fmt_time(t1, pos);
+    fmt_time(t2, tot);
+    snprintf(t, sizeof(t), "%s / %s", t1, t2);
+    gfx_text(236, 213, t, &font_DejaVu12, HEX(0xFFFFFF), 0);
+    gfx_text(8, 225, paused ? "PAUSED - click to play" : "Click: pause   Stop button: back", &font_DejaVu12,
+             paused ? HEX(0xFFB454) : HEX(0x91A9C2), 0);
+}
+
+// ------------------------------------------------------------------ playback
+
+video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
+{
+    const char *name = video_name(index);
+    if (!name) return VIDEO_DONE;
+    video_result_t result = VIDEO_DONE;
+    char path[300];
+
+    // pictures per second: 24, unless NAME.fps says otherwise (the camera writes one for slow motion)
+    int fps = VIDEO_FPS;
+    snprintf(path, sizeof(path), VIDEOS_DIR "/%s.fps", name);
+    FILE *ff = fopen(path, "r");
+    if (ff) { int v = 0; if (fscanf(ff, "%d", &v) == 1 && v >= 1 && v <= 60) fps = v; fclose(ff); }
+    snprintf(path, sizeof(path), VIDEOS_DIR "/%s.mjpeg", name);
+    vf = fopen(path, "rb");
+    if (!vf) return VIDEO_DONE;
+    setvbuf(vf, NULL, _IOFBF, 32 * 1024);
+    rb = heap_caps_malloc(RB_SIZE, MALLOC_CAP_SPIRAM);
+    rb_len = rb_pos = 0;
+    rb_eof = false;
+    uint16_t *frames[2] = {
+        jpeg_calloc_align(SCREEN_W * SCREEN_H * 2, 16),
+        jpeg_calloc_align(SCREEN_W * SCREEN_H * 2, 16),
+    };
+
+    frame_q = NULL;
+    if (rb)
+    {
+        frame_q = xQueueCreate(READ_AHEAD, sizeof(vframe_t));
+        reader_run = true;
+        reader_done = false;
+        xTaskCreatePinnedToCore(reader_task, "vread", 4096, NULL, 7, NULL, 0);
+        // let it read a little before the picture and sound start
+        for (int i = 0; i < 40 && uxQueueMessagesWaiting(frame_q) < 12 && !reader_done; i++) vTaskDelay(pdMS_TO_TICKS(10));
+    }
+
+    // Soundtrack: NAME.mp3 (or .wav). Its clock drives the video.
+    struct stat stt;
+    bool has_audio = false;
+    snprintf(path, sizeof(path), VIDEOS_DIR "/%s.mp3", name);
+    if (stat(path, &stt) == 0) { audio_play_file(path, KIND_MP3); has_audio = true; }
+    else
+    {
+        snprintf(path, sizeof(path), VIDEOS_DIR "/%s.wav", name);
+        if (stat(path, &stt) == 0) { audio_play_file(path, KIND_WAV); has_audio = true; }
+        else audio_stop();
+    }
+
+    jpeg_dec_config_t cfg = DEFAULT_JPEG_DEC_CONFIG();
+    cfg.output_type = JPEG_PIXEL_FORMAT_RGB565_BE; // same byte order the screen wants
+    jpeg_dec_handle_t dec = NULL;
+    if (!rb || !frames[0] || !frames[1] || jpeg_dec_open(&cfg, &dec) != JPEG_ERR_OK)
+    {
+        ESP_LOGE(TAG, "Out of memory");
+        goto done;
+    }
+
+    show_q = xQueueCreate(1, sizeof(uint16_t *));
+    free_bufs = xSemaphoreCreateCounting(2, 2);
+    display_task_run = true;
+    xTaskCreatePinnedToCore(display_task, "vshow", 4096, NULL, 6, NULL, 1);
+
+    int64_t start = esp_timer_get_time(), paused_at = 0, overlay_until = esp_timer_get_time() + 2500000;
+    bool paused = false, need_repaint = false, file_end = false;
+    int frame_no = 0, cur = 0, shown = 0, dropped = 0, last_shown = -1;
+    int64_t stat_t = start;
+
+    while (1)
+    {
+        // ---- input
+        input_event_t ev = input_poll();
+        // touch: tap = pause, swipe down = back, swipe left = next video, swipe up / right = louder / quieter
+        if (ev == EV_TAP) ev = EV_SELECT;
+        else if (ev == EV_SWIPE_DOWN) ev = EV_BACK;
+        else if (ev == EV_SWIPE_LEFT) ev = EV_NEXT;
+        else if (ev == EV_SWIPE_UP) ev = EV_VOL_UP;
+        else if (ev == EV_SWIPE_RIGHT) ev = EV_VOL_DOWN;
+        if (ev == EV_EXIT) { result = VIDEO_EXIT_REQUESTED; break; }
+        if (ev == EV_STOP || ev == EV_BACK) break;
+        if (ev == EV_NEXT) { result = VIDEO_NEXT; break; }
+        if (ev == EV_SELECT || ev == EV_PLAY)
+        {
+            paused = !paused;
+            if (has_audio) audio_toggle_pause();
+            if (paused) paused_at = esp_timer_get_time();
+            else start += esp_timer_get_time() - paused_at;
+            need_repaint = true;
+        }
+        if (ev == EV_UP || ev == EV_DOWN || ev == EV_VOL_UP || ev == EV_VOL_DOWN)
+        {
+            *volume += (ev == EV_UP || ev == EV_VOL_UP) ? 5 : -5;
+            if (*volume < 0) *volume = 0;
+            if (*volume > 100) *volume = 100;
+            volume_changed(*volume);
+            need_repaint = true;
+        }
+        if (ev != EV_NONE)
+            overlay_until = esp_timer_get_time() + 2500000;
+
+        // ---- clock
+        double t;
+        audio_status_t a;
+        audio_get_status(&a);
+        if (has_audio && a.sample_rate && a.state != PLAYER_LOADING)
+        {
+            if (a.state == PLAYER_STOPPED && a.pos_frames == 0 && frame_no > fps) break; // soundtrack ended
+            t = (double)a.pos_frames / a.sample_rate;
+        }
+        else
+            t = (paused ? paused_at - start : esp_timer_get_time() - start) / 1e6;
+
+        bool overlay = paused || esp_timer_get_time() < overlay_until;
+        if (paused)
+        {
+            if (need_repaint && last_shown >= 0)
+            {
+                // redraw the paused frame with the overlay on top
+                xSemaphoreTake(free_bufs, portMAX_DELAY);
+                xSemaphoreTake(free_bufs, portMAX_DELAY); // both buffers idle
+                uint16_t *b = frames[last_shown];
+                lcd_set_target(b);
+                draw_overlay(name, true, *volume);
+                lcd_set_target(NULL);
+                xSemaphoreGive(free_bufs);
+                xQueueSend(show_q, &b, portMAX_DELAY);
+                need_repaint = false;
+            }
+            vTaskDelay(pdMS_TO_TICKS(15));
+            continue;
+        }
+        need_repaint = false;
+
+        int target = (int)(t * fps);
+        if (frame_no > target) { vTaskDelay(pdMS_TO_TICKS(2)); continue; }
+
+        vframe_t vfr = {NULL, 0};
+        if (file_end || xQueueReceive(frame_q, &vfr, pdMS_TO_TICKS(20)) != pdTRUE)
+        {
+            if (file_end && (!has_audio || a.state != PLAYER_PLAYING)) break; // end of video
+            vTaskDelay(pdMS_TO_TICKS(file_end ? 20 : 1));
+            continue;
+        }
+        if (!vfr.data) { file_end = true; continue; }
+        uint8_t *jpg = vfr.data;
+        int jlen = vfr.len;
+        frame_no++;
+        if (frame_no < target - 1) { dropped++; free(jpg); continue; } // running late: skip this frame
+
+        xSemaphoreTake(free_bufs, portMAX_DELAY);
+        jpeg_dec_io_t io = {.inbuf = jpg, .inbuf_len = jlen, .outbuf = (uint8_t *)frames[cur]};
+        jpeg_dec_header_info_t hi;
+        if (jpeg_dec_parse_header(dec, &io, &hi) == JPEG_ERR_OK && hi.width == SCREEN_W && hi.height == SCREEN_H &&
+            jpeg_dec_process(dec, &io) == JPEG_ERR_OK)
+        {
+            if (overlay)
+            {
+                lcd_set_target(frames[cur]);
+                draw_overlay(name, false, *volume);
+                lcd_set_target(NULL);
+            }
+            xQueueSend(show_q, &frames[cur], portMAX_DELAY);
+            last_shown = cur;
+            cur ^= 1;
+            shown++;
+        }
+        else
+            xSemaphoreGive(free_bufs);
+        free(jpg);
+
+        if (esp_timer_get_time() - stat_t > 3000000)
+        {
+            ESP_LOGI(TAG, "%.1f fps shown, %d dropped", shown * 1e6 / (esp_timer_get_time() - stat_t), dropped);
+            shown = dropped = 0;
+            stat_t = esp_timer_get_time();
+        }
+    }
+
+    // wait for the screen to finish, then stop the helper
+    xSemaphoreTake(free_bufs, portMAX_DELAY);
+    xSemaphoreTake(free_bufs, portMAX_DELAY);
+    display_task_run = false;
+    vTaskDelay(pdMS_TO_TICKS(80));
+    vQueueDelete(show_q);
+    vSemaphoreDelete(free_bufs);
+
+done:
+    if (frame_q)
+    {
+        // stop the reader and throw away the frames it already read
+        reader_run = false;
+        while (!reader_done) vTaskDelay(pdMS_TO_TICKS(5));
+        vframe_t left;
+        while (xQueueReceive(frame_q, &left, 0) == pdTRUE) free(left.data);
+        vQueueDelete(frame_q);
+        frame_q = NULL;
+    }
+    audio_stop();
+    audio_take_finished();
+    if (dec) jpeg_dec_close(dec);
+    jpeg_free_align(frames[0]);
+    jpeg_free_align(frames[1]);
+    free(rb);
+    fclose(vf);
+    vf = NULL;
+    return result;
+}

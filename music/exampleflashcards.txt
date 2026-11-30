@@ -1,0 +1,58 @@
+# ================================================================
+#  FLASHCARDS - example deck (open me in Notepad)
+# ================================================================
+#
+#  HOW TO MAKE YOUR OWN DECK
+#   1. Copy this file and give it a new name, like  math.txt
+#      (the name must end in .txt)
+#   2. Write one card per line:     FRONT = ANSWER
+#      The device shows the FRONT, you guess, then it shows the ANSWER.
+#   3. Lines that start with # are notes. The device skips them.
+#   4. The "title:" line is the name you see in the deck list.
+#      No title line? Then the file name is used.
+#      Optional: "front:" and "back:" name the two sides (like Frans /
+#      Nederlands). They show on the card and in the Richting option.
+#      Optional: a line like [naamwoord] is a category for the cards
+#      below it; it shows on the card (like "FRANS · NAAMWOORD").
+#   5. Put the file in the  flashcards  folder on the SD card:
+#         SD card
+#         +-- flashcards
+#             +-- mission1.txt
+#             +-- math.txt      <- your new deck
+#   6. Save as UTF-8 (Notepad: File > Save as > Encoding: UTF-8).
+#
+#  GOOD TO KNOW
+#   - Accents work:  é è ê à ç ô ù î ï ü ä ö ß ñ ¿ ¡
+#   - Other alphabets (Chinese, Russian, Arabic, emoji...) show as "?"
+#   - Long text is fine, it wraps onto more lines.
+#   - Up to 500 cards in one deck, as many decks as you like.
+#   - Only the FIRST "=" splits the card, so  7 x 8 = 56  works fine.
+#   - In "Quiz" mode the device mixes in answers from other cards,
+#     so a quiz works best with 4 or more cards.
+#
+#  OTHER IDEAS
+#     7 x 8 = 56
+#     hoofdstad van Japan = Tokio
+#     H2O = water
+#     the dog = de hond
+# ================================================================
+
+title: Voorbeeld - Frans
+front: Frans
+back: Nederlands
+
+[groeten]
+Bonjour = Hallo
+Au revoir = Tot ziens
+S'il vous plait = Alstublieft
+Merci = Dankjewel
+Oui = Ja
+Non = Nee
+
+[naamwoord]
+le chat = de kat
+le chien = de hond
+
+[klaar om te spreken]
+Je m'appelle Sami. = Ik heet Sami.
+Bonne nuit = Slaapwel

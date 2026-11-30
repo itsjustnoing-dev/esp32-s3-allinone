@@ -1,0 +1,36 @@
+# Big / private / generated things that never go to GitHub
+esp-idf/
+**/build/
+**/managed_components/
+*.log
+*.img
+*.fw
+*.bin
+*.elf
+*.map
+*.orig
+*.step1
+sdkconfig.old
+__pycache__/
+
+# media: your own videos and songs stay on your PC / SD card
+music/videos_in/
+music/videos_out/
+*.mp4
+*.mjpeg
+*.mp3
+*.wav
+*.wad
+*.WAD
+
+# test output and logs
+music/midilog*.txt
+music/bootlog.txt
+doom/bootlog.txt
+allinone/boot*.txt
+
+# the original retro-go git history (DOOM is built from a copy of retro-go with our changes)
+doom/retro-go-upstream.git/
+
+# personal study decks (copy them to the SD card yourself)
+music/flashcards/

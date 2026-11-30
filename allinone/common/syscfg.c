@@ -1,0 +1,140 @@
+// System settings: see syscfg.h
+#include "syscfg.h"
+#include "nvs_flash.h"
+#include "nvs.h"
+#include <stdint.h>
+#include "driver/gpio.h"
+#include "hal/gpio_ll.h"
+#include "esp_cpu.h"
+#include "esp_rom_sys.h"
+#include "freertos/FreeRTOS.h"
+#include "sdkconfig.h"
+
+static const char *const keys[SYS_COUNT] = {
+    "touch", "joy", "btns", "stop", "ir", "mpu", "dht", "sound", "cam", "wifi",
+    "linkspd", "autostart", "autodelay", "theme", "clock24", "statusbar", "volume",
+};
+static const int32_t defs[SYS_COUNT] = {
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    2, 0, 5, 0, 1, 0, -1,
+};
+static int32_t vals[SYS_COUNT];
+static bool loaded;
+
+const char *const sys_theme_name[SYS_THEMES] = {"Ocean", "Mint", "Grape", "Sunset", "Cherry", "Lime"};
+static const unsigned theme_rgb[SYS_THEMES] = {0x3A8EE6, 0x39D6C2, 0xA97CFF, 0xFF9F43, 0xFF5C7A, 0x8BD346};
+
+unsigned sys_theme_rgb(int t) { return theme_rgb[t >= 0 && t < SYS_THEMES ? t : 0]; }
+
+int sys_default(sys_id_t id) { return id < SYS_COUNT ? defs[id] : 0; }
+
+// The little colored LED on the ESP board (a WS2812 on GPIO48, or GPIO38 on newer boards) shares its pin with the
+// motion sensor wires. The sensor's signals can switch it on by accident (white, green...). 24 "0" bits = off.
+static void led_frame_off(int pin)
+{
+    static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+    gpio_config_t c = {.pin_bit_mask = 1ULL << pin, .mode = GPIO_MODE_OUTPUT};
+    gpio_config(&c);
+    gpio_set_level(pin, 0);
+    esp_rom_delay_us(300);                        // "reset": the LED gets ready for new colors
+    const uint32_t hi = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ * 35 / 100, lo = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ * 90 / 100;
+    portENTER_CRITICAL(&mux);
+    for (int b = 0; b < 24; b++)
+    {
+        uint32_t t = esp_cpu_get_cycle_count();
+        gpio_ll_set_level(&GPIO, pin, 1);
+        while (esp_cpu_get_cycle_count() - t < hi) {}
+        t = esp_cpu_get_cycle_count();
+        gpio_ll_set_level(&GPIO, pin, 0);
+        while (esp_cpu_get_cycle_count() - t < lo) {}
+    }
+    portEXIT_CRITICAL(&mux);
+    esp_rom_delay_us(300);                        // stays low long enough: the LED takes the new color (off)
+    gpio_reset_pin(pin);                          // let go of the pin again
+}
+
+void sys_board_led_off(void)
+{
+    led_frame_off(48);
+    led_frame_off(38);
+}
+
+static void load(void)
+{
+    if (loaded) return;
+    loaded = true;
+    static bool led_done;
+    if (!led_done) { led_done = true; sys_board_led_off(); }   // every program switches the board LED off at start
+    for (int i = 0; i < SYS_COUNT; i++) vals[i] = defs[i];
+    nvs_flash_init();   // fine if it was done already
+    nvs_handle_t h;
+    if (nvs_open("sys", NVS_READONLY, &h) == ESP_OK)
+    {
+        for (int i = 0; i < SYS_COUNT; i++) nvs_get_i32(h, keys[i], &vals[i]);
+        nvs_close(h);
+    }
+    // the touch screen switch lives with the touch calibration (the touch driver reads it there)
+    if (nvs_open("touch", NVS_READONLY, &h) == ESP_OK)
+    {
+        uint8_t off = 0;
+        if (nvs_get_u8(h, "off", &off) == ESP_OK) vals[SYS_TOUCH] = !off;
+        nvs_close(h);
+    }
+}
+
+int sys_get(sys_id_t id)
+{
+    if (id >= SYS_COUNT) return 0;
+    load();
+    return vals[id];
+}
+
+void sys_set(sys_id_t id, int value)
+{
+    if (id >= SYS_COUNT) return;
+    load();
+    vals[id] = value;
+    nvs_handle_t h;
+    if (id == SYS_TOUCH)
+    {
+        if (nvs_open("touch", NVS_READWRITE, &h) == ESP_OK)
+        {
+            nvs_set_u8(h, "off", value ? 0 : 1);
+            nvs_commit(h);
+            nvs_close(h);
+        }
+        return;
+    }
+    if (nvs_open("sys", NVS_READWRITE, &h) == ESP_OK)
+    {
+        nvs_set_i32(h, keys[id], value);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+void sys_reset(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("sys", NVS_READWRITE, &h) == ESP_OK)
+    {
+        nvs_erase_all(h);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    if (nvs_open("touch", NVS_READWRITE, &h) == ESP_OK)
+    {
+        nvs_set_u8(h, "off", 0);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    loaded = false;
+    load();
+}
+
+int sys_link_hz(void)
+{
+    static const int hz[4] = {8000000, 20000000, 26666666, 40000000};
+    int s = sys_get(SYS_LINK_SPEED);
+    return hz[s >= 0 && s < 4 ? s : 2];
+}

@@ -1,0 +1,91 @@
+// Shared helpers for all the games.
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+#include "board.h"
+#include "lcd.h"
+#include "gfx.h"
+#include "input.h"
+#include "sfx.h"
+
+// Colors (same palette as the media player)
+#define C_BG       HEX(0x091321)
+#define C_HEADER   HEX(0x111F32)
+#define C_CARD     HEX(0x172940)
+#define C_CARD2    HEX(0x1C3048)
+#define C_ACCENT   HEX(0x39D6C2)
+#define C_WHITE    HEX(0xFFFFFF)
+#define C_MUTED    HEX(0x91A9C2)
+#define C_DIM      HEX(0x4A6077)
+#define C_GREEN    HEX(0x55DB9A)
+#define C_RED      HEX(0xFF6868)
+#define C_ORANGE   HEX(0xFFB454)
+#define C_YELLOW   HEX(0xFFE066)
+#define C_BLUE     HEX(0x5AA9FF)
+#define C_PURPLE   HEX(0xB98CFF)
+#define C_PINK     HEX(0xFF7EB6)
+#define C_LINE     HEX(0x26364B)
+#define C_SEL_TEXT HEX(0x091321)
+
+#define F_SMALL  (&font_DejaVu12)
+#define F_NORMAL (&font_DejaVu15)
+#define F_BOLD   (&font_VeraBold14)
+#define F_BOLD_S (&font_VeraBold11)
+
+typedef enum { PAUSE_RESUME, PAUSE_RESTART, PAUSE_QUIT } pause_result_t;
+
+int64_t millis(void);
+void game_frame(void);                         // send the frame to the screen
+input_event_t game_input(void);                // input_poll + handles GPIO3+SW (exit to Boot Manager)
+pause_result_t game_pause_menu(const char *title);
+bool game_over_panel(const char *title, const char *line1, const char *line2, bool new_best); // true = play again
+int score_load(const char *key, int fallback);
+void score_save(const char *key, int value);
+void exit_to_bootmenu(void);
+void launch_partition(const char *label, const char *name);
+int rnd(int n);                                // random 0..n-1
+// "Who do you play against?": 0 = CPU easy, 1 = CPU medium, 2 = CPU hard, 3 = 2 players, -1 = back
+enum { OPP_EASY, OPP_MEDIUM, OPP_HARD, OPP_2P };
+int choose_opponent(const char *title, uint16_t color, int sel, bool two_players);
+int choose_level(const char *title, uint16_t color, const char *const *names, int n, int sel);   // -1 = back
+bool sd_mount(void);                           // the SD card at /sd (true = ready)
+
+// The games
+void game_blocks(void);
+void game_snake(void);
+void game_mines(void);
+void game_maze(void);
+void game_tictactoe(void);
+void game_chess(void);
+void game_reversi(void);
+void game_whack(void);
+void game_sudoku(void);
+void app_dice(void);
+void game_bricks(void);
+void game_flashcards(void);
+void game_paddle(void);
+void game_hopper(void);
+void game_shooter(void);
+void game_tiles(void);
+void game_memory(void);
+void game_fourrow(void);
+void game_marble(void);
+void game_fortune(void);
+void game_level(void);
+void game_sorcery(void);
+void game_world(void);
+void game_gems(void);
+void game_ragdoll(void);
+void game_circuit(void);
+void app_reader(void);
+void app_irremote(void);
+void app_camera(void);
+bool tilt_setup(void);
+void app_paint(void);
+void app_drums(int kit);                       // 0 Beat Lab, 1 Band, 2 Voice Box, 3 Chip Tune
+void app_melody(void);
+void app_piano(void);
+void app_calc(void);
+void app_notes(void);
+// "Joystick or tilt?" screen. Returns 1 = tilt, 0 = joystick, -1 = back. No sensor: 0 without asking.
+int control_choose(const char *title, const char *key, const char *tilt_text, const char *joy_text);                         // 3-step motion sensor setup (true = done)

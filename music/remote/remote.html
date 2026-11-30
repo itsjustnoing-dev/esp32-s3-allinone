@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Media Player Remote</title>
+<style>
+  :root {
+    --bg: #091321; --header: #111f32; --card: #172940; --card2: #1c3048; --line: #26364b;
+    --accent: #39d6c2; --text: #ffffff; --muted: #91a9c2; --dim: #4a6077;
+    --green: #55db9a; --orange: #ffb454; --blue: #5aa9ff; --red: #ff6868;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 560px; margin: 0 auto; padding: 16px; padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0 16px; border-bottom: 2px solid var(--accent); margin-bottom: 16px; }
+  header h1 { font-size: 18px; margin: 0; letter-spacing: .04em; }
+  .pill { font-size: 13px; padding: 4px 10px; border-radius: 999px; background: var(--card2); color: var(--muted); white-space: nowrap; }
+  .pill.on { background: #17433c; color: var(--green); }
+  button { font: inherit; color: inherit; border: 0; cursor: pointer; border-radius: 12px; background: var(--card2); padding: 10px 14px; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button:active { transform: scale(.97); }
+  .primary { background: var(--accent); color: var(--bg); font-weight: 600; }
+  .card { background: var(--card); border-radius: 14px; padding: 16px; margin-bottom: 14px; border-left: 3px solid var(--accent); }
+  .label { font-size: 12px; color: var(--accent); letter-spacing: .08em; text-transform: uppercase; }
+  .title { font-size: 20px; font-weight: 700; margin: 6px 0 2px; overflow-wrap: anywhere; }
+  .artist { color: var(--accent); min-height: 1.4em; overflow-wrap: anywhere; }
+  .meta { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .bar { height: 6px; background: var(--line); border-radius: 3px; margin: 14px 0 6px; overflow: hidden; }
+  .bar > div { height: 100%; width: 0; background: var(--accent); border-radius: 3px; transition: width .4s linear; }
+  .times { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .times b { color: var(--accent); }
+  .controls { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 14px 0; }
+  .controls button { padding: 14px 0; font-size: 18px; }
+  .controls .play { background: #174d50; }
+  .toggles { display: flex; gap: 8px; flex-wrap: wrap; }
+  .toggles button.on { background: var(--accent); color: var(--bg); }
+  .vol { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+  .vol input { flex: 1; accent-color: var(--accent); }
+  .vol span { width: 3.2em; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .search { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--header); color: var(--text); font: inherit; margin-bottom: 8px; }
+  ul { list-style: none; padding: 0; margin: 0; }
+  li { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 8px; cursor: pointer; }
+  li:nth-child(even) { background: #0d1a2b; }
+  li:hover { background: var(--card2); }
+  li.current { background: var(--text); color: var(--bg); }
+  li .n { color: var(--dim); width: 2.4em; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
+  li .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  li .k { font-size: 12px; }
+  li.current .n, li.current .k { color: var(--bg); }
+  .k.MP3 { color: var(--accent); } .k.WAV { color: var(--green); } .k.MIDI { color: var(--orange); }
+  .intro { color: var(--muted); }
+  .intro ol { padding-left: 1.2em; }
+  .err { color: var(--red); margin-top: 10px; min-height: 1.4em; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>MEDIA PLAYER REMOTE</h1>
+    <span id="state" class="pill">Not connected</span>
+  </header>
+
+  <section id="connectBox" class="card">
+    <div class="intro">
+      <ol>
+        <li style="display:list-item;padding:2px 0;background:none;cursor:default">On the player: <b>Settings → Bluetooth remote → ON</b>.</li>
+        <li style="display:list-item;padding:2px 0;background:none;cursor:default">Press <b>Connect</b> and choose <b>ESP32 Media Player</b>.</li>
+      </ol>
+      <p>Works in Chrome or Edge on Windows, Android and Mac. Safari and iPhone don't support Web Bluetooth.</p>
+    </div>
+    <button id="connect" class="primary">Connect</button>
+    <div id="err" class="err"></div>
+  </section>
+
+  <div id="ui" hidden>
+    <section class="card">
+      <div class="label" id="nowLabel">Now playing</div>
+      <div class="title" id="title">-</div>
+      <div class="artist" id="artist"></div>
+      <div class="meta" id="meta"></div>
+      <div class="bar"><div id="progress"></div></div>
+      <div class="times"><span id="pos">00:00</span><span><b id="left">-00:00</b> left</span></div>
+      <div class="controls">
+        <button data-cmd="prev" title="Back">⏮</button>
+        <button data-cmd="toggle" class="play" id="playBtn" title="Play / pause">▶</button>
+        <button data-cmd="next" title="Next">⏭</button>
+        <button data-cmd="stop" title="Stop">⏹</button>
+      </div>
+      <div class="toggles">
+        <button data-cmd="loop" id="loopBtn">Loop</button>
+        <button data-cmd="shuffle" id="shufBtn">Shuffle</button>
+        <button id="disconnect">Disconnect</button>
+      </div>
+      <div class="vol">🔈 <input id="vol" type="range" min="0" max="100" step="5" aria-label="Volume"><span id="volTxt">-</span></div>
+    </section>
+
+    <section class="card" style="border-left-color: var(--card2)">
+      <div class="label" style="margin-bottom:8px">Music library <span id="libCount"></span></div>
+      <input id="search" class="search" type="search" placeholder="Search songs…">
+      <ul id="list"></ul>
+    </section>
+  </div>
+</div>
+
+<script>
+const SVC = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+const RX  = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
+const TX  = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
+const $ = id => document.getElementById(id);
+
+let device, rx, rxBuf = '', songs = [], status = null, total = 0, writing = Promise.resolve();
+
+function fmt(s) { s = Math.max(0, s|0); const h = (s / 3600) | 0, m = ((s / 60) | 0) % 60, x = s % 60;
+  return (h ? h + ':' + String(m).padStart(2,'0') : String(m).padStart(2,'0')) + ':' + String(x).padStart(2,'0'); }
+
+function send(cmd) {
+  // Bluetooth allows one write at a time, so chain them
+  writing = writing.then(() => rx && rx.writeValue(new TextEncoder().encode(cmd + '\n'))).catch(e => console.warn(e));
+  return writing;
+}
+
+function onData(ev) {
+  rxBuf += new TextDecoder().decode(ev.target.value);
+  let i;
+  while ((i = rxBuf.indexOf('\n')) >= 0) {
+    const line = rxBuf.slice(0, i); rxBuf = rxBuf.slice(i + 1);
+    if (!line.trim()) continue;
+    try { handle(JSON.parse(line)); } catch (e) { console.warn('bad line', line); }
+  }
+}
+
+function handle(m) {
+  if (m.t === 'status') { status = m; renderStatus(); if (m.count !== total) { total = m.count; loadList(); } }
+  if (m.t === 'list') {
+    m.items.forEach(it => songs[it.i] = it);
+    total = m.total;
+    renderList();
+    const next = m.start + m.items.length;
+    if (m.items.length && next < m.total) send(`list ${next} 8`);
+  }
+}
+
+function renderStatus() {
+  const s = status;
+  $('state').textContent = s.state === 'playing' ? 'Playing' : s.state === 'paused' ? 'Paused' : s.state === 'loading' ? 'Loading…' : 'Stopped';
+  $('state').className = 'pill on';
+  $('title').textContent = s.title || s.name || 'Nothing selected';
+  $('artist').textContent = s.artist || '';
+  $('meta').textContent = s.i >= 0 ? `${s.kind}  ·  song ${s.i + 1} of ${s.count}` : 'Pick a song below';
+  $('progress').style.width = (s.len ? Math.min(100, s.pos / s.len * 100) : 0) + '%';
+  $('pos').textContent = fmt(s.pos);
+  $('left').textContent = '-' + fmt(s.len - s.pos);
+  $('playBtn').textContent = s.state === 'playing' ? '⏸' : '▶';
+  $('loopBtn').classList.toggle('on', !!s.loop);
+  $('shufBtn').classList.toggle('on', !!s.shuffle);
+  if (document.activeElement !== $('vol')) $('vol').value = s.vol;
+  $('volTxt').textContent = s.vol + '%';
+  document.querySelectorAll('#list li').forEach(li => li.classList.toggle('current', +li.dataset.i === s.i));
+}
+
+function renderList() {
+  const q = $('search').value.trim().toLowerCase();
+  $('libCount').textContent = `(${songs.filter(Boolean).length}/${total})`;
+  const ul = $('list'); ul.textContent = '';
+  songs.forEach(s => {
+    if (!s || (q && !s.n.toLowerCase().includes(q))) return;
+    const li = document.createElement('li');
+    li.dataset.i = s.i;
+    if (status && status.i === s.i) li.className = 'current';
+    li.innerHTML = '<span class="n"></span><span class="name"></span><span class="k"></span>';
+    li.querySelector('.n').textContent = s.i + 1;
+    li.querySelector('.name').textContent = s.n;
+    const k = li.querySelector('.k'); k.textContent = s.k; k.classList.add(s.k);
+    li.onclick = () => send('play ' + s.i);
+    ul.appendChild(li);
+  });
+}
+
+function loadList() { songs = []; renderList(); send('list 0 8'); }
+
+async function connect() {
+  $('err').textContent = '';
+  if (!navigator.bluetooth) { $('err').textContent = 'This browser has no Web Bluetooth. Use Chrome or Edge.'; return; }
+  try {
+    device = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: 'ESP32 Media' }], optionalServices: [SVC] });
+    device.addEventListener('gattserverdisconnected', onDisconnect);
+    $('state').textContent = 'Connecting…';
+    const server = await device.gatt.connect();
+    const svc = await server.getPrimaryService(SVC);
+    rx = await svc.getCharacteristic(RX);
+    const tx = await svc.getCharacteristic(TX);
+    await tx.startNotifications();
+    tx.addEventListener('characteristicvaluechanged', onData);
+    $('connectBox').hidden = true; $('ui').hidden = false;
+    send('status');
+  } catch (e) {
+    $('state').textContent = 'Not connected'; $('state').className = 'pill';
+    if (e.name !== 'NotFoundError') $('err').textContent = 'Could not connect: ' + e.message;
+  }
+}
+
+function onDisconnect() {
+  rx = null; status = null; total = 0;
+  $('ui').hidden = true; $('connectBox').hidden = false;
+  $('state').textContent = 'Not connected'; $('state').className = 'pill';
+}
+
+$('connect').onclick = connect;
+$('disconnect').onclick = () => device && device.gatt.disconnect();
+document.querySelectorAll('[data-cmd]').forEach(b => b.onclick = () => send(b.dataset.cmd));
+$('vol').oninput = () => { $('volTxt').textContent = $('vol').value + '%'; };
+$('vol').onchange = () => send('vol ' + $('vol').value);
+$('search').oninput = renderList;
+</script>
+</body>
+</html>

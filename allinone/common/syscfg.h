@@ -1,0 +1,45 @@
+// System settings (made in Boot Manager > Settings), shared by every program on the device.
+// Stored in the chip's flash (NVS namespace "sys"), so they survive restarts and app switches.
+//
+// Locked yourself out (switched off the joystick, buttons and touch)? Two ways back:
+//   - hold A + B while the device starts (or while pressing the RST/EN button), or
+//   - in the Boot Manager, press the GPIO3 button 5 times fast.
+// Both work no matter what is switched off, and turn every module back on.
+#pragma once
+#include <stdbool.h>
+
+typedef enum {
+    // modules: 1 = on (default), 0 = off
+    SYS_TOUCH = 0,     // touch screen
+    SYS_JOY,           // joystick (stick + click)
+    SYS_BTNS,          // buttons A, B, START, SELECT
+    SYS_STOP,          // the GPIO3 button
+    SYS_IR,            // infrared remote receiver
+    SYS_MPU,           // motion sensor (tilt / shake)
+    SYS_DHT,           // temperature sensor (DHT11)
+    SYS_SOUND,         // speaker (sound effects in games / apps)
+    SYS_CAM,           // the camera board on the link wires (off = try an old SD module)
+    SYS_WIFI,          // WiFi (weather, AI assistant)
+    // other options
+    SYS_LINK_SPEED,    // 0 = 8, 1 = 20, 2 = 26.7 (default), 3 = 40 MHz
+    SYS_AUTOSTART,     // 0 = off, otherwise which app (Boot Manager list number + 1)
+    SYS_AUTODELAY,     // seconds before the automatic start
+    SYS_THEME,         // color theme of the menus
+    SYS_CLOCK24,       // 1 = 24 hour clock
+    SYS_STATUSBAR,     // what the Boot Manager status bar shows: 0 everything, 1 only the clock
+    SYS_VOLUME,        // start volume of the Media Player 0..100 (-1 = keep the last one)
+    SYS_COUNT
+} sys_id_t;
+
+int sys_get(sys_id_t id);
+void sys_set(sys_id_t id, int value);
+static inline bool sys_on(sys_id_t id) { return sys_get(id) != 0; }
+void sys_reset(void);                  // everything back to the defaults (all modules on)
+int sys_default(sys_id_t id);
+int sys_link_hz(void);                 // the wire speed in Hz from SYS_LINK_SPEED
+void sys_board_led_off(void);          // the colored LED on the ESP board off (done once when settings load)
+
+// Theme colors (24-bit RGB): accent and a darker version
+unsigned sys_theme_rgb(int theme);
+#define SYS_THEMES 6
+extern const char *const sys_theme_name[SYS_THEMES];
