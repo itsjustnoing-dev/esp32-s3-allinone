@@ -12,11 +12,11 @@
 
 static const char *const keys[SYS_COUNT] = {
     "touch", "joy", "btns", "stop", "ir", "mpu", "dht", "sound", "cam", "wifi",
-    "linkspd", "autostart", "autodelay", "theme", "clock24", "statusbar", "volume", "topbar",
+    "linkspd", "autostart", "autodelay", "theme", "clock24", "statusbar", "volume", "topbar", "look",
 };
 static const int32_t defs[SYS_COUNT] = {
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-    2, 0, 5, 0, 1, 0, -1, 0,
+    2, 0, 5, 0, 1, 0, -1, 0, 0,
 };
 static int32_t vals[SYS_COUNT];
 static bool loaded;

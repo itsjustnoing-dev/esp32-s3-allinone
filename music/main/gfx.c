@@ -6,19 +6,20 @@
 #include <stdbool.h>
 
 #define FB lcd_framebuffer()
+extern int lcd_w, lcd_h;   // the screen size right now (320 x 240, or 240 x 320 when it stands tall)
 
 static inline void px(int x, int y, uint16_t c)
 {
-    if ((unsigned)x < SCREEN_W && (unsigned)y < SCREEN_H)
-        FB[y * SCREEN_W + x] = c;
+    if ((unsigned)x < lcd_w && (unsigned)y < lcd_h)
+        FB[y * lcd_w + x] = c;
 }
 
 static inline void hline(int x0, int x1, int y, uint16_t c)
 {
-    if ((unsigned)y >= SCREEN_H) return;
+    if ((unsigned)y >= lcd_h) return;
     if (x0 < 0) x0 = 0;
-    if (x1 > SCREEN_W - 1) x1 = SCREEN_W - 1;
-    uint16_t *p = FB + y * SCREEN_W;
+    if (x1 > lcd_w - 1) x1 = lcd_w - 1;
+    uint16_t *p = FB + y * lcd_w;
     for (int x = x0; x <= x1; x++)
         p[x] = c;
 }
@@ -26,7 +27,7 @@ static inline void hline(int x0, int x1, int y, uint16_t c)
 void gfx_clear(uint16_t color)
 {
     uint16_t *p = FB;
-    for (int i = 0; i < SCREEN_W * SCREEN_H; i++)
+    for (int i = 0; i < lcd_w * lcd_h; i++)
         p[i] = color;
 }
 

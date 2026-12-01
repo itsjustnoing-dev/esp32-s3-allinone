@@ -2,15 +2,15 @@
 #include "transition.h"
 #include "lcd.h"
 #include "gfx.h"
+#undef SCREEN_W
+#undef SCREEN_H
+#define SCREEN_W lcd_width()
+#define SCREEN_H lcd_height()
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_heap_caps.h"
 
-#ifndef SCREEN_W
-#define SCREEN_W 320
-#define SCREEN_H 240
-#endif
 extern const font_t font_VeraBold14, font_DejaVu12;
 
 // the screen pixels are RGB565 with the bytes swapped (SPI order)

@@ -1,6 +1,7 @@
 // ILI9341 driver: a full framebuffer in PSRAM, streamed over SPI with DMA.
 #include "lcd.h"
 #include "topbar.h"
+#include "devtest.h"
 #include "board.h"
 #include <string.h>
 #include "driver/spi_master.h"
@@ -13,6 +14,8 @@
 #define CHUNK_PIXELS (SCREEN_W * CHUNK_ROWS)
 
 static spi_device_handle_t dev;
+int lcd_w = SCREEN_W, lcd_h = SCREEN_H;   // 320 x 240, or 240 x 320 when the screen stands tall
+static int rotation;
 static uint16_t *fb;        // main UI framebuffer
 static uint16_t *target;    // where gfx draws / lcd_flush sends (normally fb)
 static uint16_t *dma_buf[2];
@@ -117,16 +120,16 @@ void lcd_flush_rows(int y0, int y1)
 
 void lcd_push(const uint16_t *buf)
 {
-    push_rows(buf, 0, SCREEN_H);
+    push_rows(buf, 0, lcd_h);
 }
 
 static void push_rows(const uint16_t *src, int y0, int y1)
 {
     if (y0 < 0) y0 = 0;
-    if (y1 > SCREEN_H) y1 = SCREEN_H;
+    if (y1 > lcd_h) y1 = lcd_h;
     if (y1 <= y0) return;
 
-    int x1 = SCREEN_W - 1, yb = y1 - 1;
+    int x1 = lcd_w - 1, yb = y1 - 1;
     CMD(0x2A, 0, 0, x1 >> 8, x1 & 0xFF);
     CMD(0x2B, y0 >> 8, y0 & 0xFF, yb >> 8, yb & 0xFF);
     CMD(0x2C);
@@ -142,9 +145,9 @@ static void push_rows(const uint16_t *src, int y0, int y1)
             spi_device_get_trans_result(dev, &done, portMAX_DELAY);
             pending--;
         }
-        memcpy(dma_buf[which], src + y * SCREEN_W, rows * SCREEN_W * 2);
+        memcpy(dma_buf[which], src + y * lcd_w, rows * lcd_w * 2);
         trans[which] = (spi_transaction_t){
-            .length = rows * SCREEN_W * 16,
+            .length = rows * lcd_w * 16,
             .tx_buffer = dma_buf[which],
             .user = (void *)1,
         };
@@ -159,9 +162,25 @@ static void push_rows(const uint16_t *src, int y0, int y1)
     }
 }
 
+int lcd_width(void) { return lcd_w; }
+int lcd_height(void) { return lcd_h; }
+int lcd_rotation(void) { return rotation; }
+
+// 0 = normal (wide), 1 = standing tall (turned one way), 2 = standing tall (turned the other way)
+void lcd_set_rotation(int r)
+{
+    static const uint8_t madctl[3] = {LCD_MADCTL, 0x08, 0xC8};
+    if (r < 0 || r > 2) r = 0;
+    rotation = r;
+    lcd_w = r ? SCREEN_H : SCREEN_W;
+    lcd_h = r ? SCREEN_W : SCREEN_H;
+    CMD(0x36, madctl[r]);
+    devtest_set_screen(fb, lcd_w, lcd_h, true);
+}
+
 void lcd_flush(void)
 {
     bool bar = topbar_overlay_begin();   // the top bar (timer / clock / music) goes on top for this picture
-    lcd_flush_rows(0, SCREEN_H);
+    lcd_flush_rows(0, lcd_h);
     if (bar) topbar_overlay_end();
 }

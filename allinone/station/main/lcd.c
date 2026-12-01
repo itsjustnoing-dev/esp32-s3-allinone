@@ -159,6 +159,9 @@ static void push_rows(const uint16_t *src, int y0, int y1)
     }
 }
 
+int lcd_width(void) { return SCREEN_W; }
+int lcd_height(void) { return SCREEN_H; }
+
 void lcd_flush(void)
 {
     bool bar = topbar_overlay_begin();   // the top bar (timer / clock / music) goes on top for this picture

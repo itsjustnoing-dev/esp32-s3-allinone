@@ -1,6 +1,7 @@
 // XPT2046 touch screen (same driver as the Boot Manager; the setup is in Boot Manager > Settings).
 // Wiring: T_CS = GPIO16, T_CLK = GPIO12, T_DIN = GPIO11, T_DO = GPIO13.
 #include "touch.h"
+#include "lcd.h"
 #include "board.h"
 #include <string.h>
 #include <stdlib.h>
@@ -83,8 +84,13 @@ bool touch_read(int *x, int *y)
     if (!touch_raw(&rx, &ry)) return false;
     int sx = (int)(cal.a * rx + cal.b * ry + cal.c);
     int sy = (int)(cal.d * rx + cal.e * ry + cal.f);
-    *x = sx < 0 ? 0 : sx >= SCREEN_W ? SCREEN_W - 1 : sx;
-    *y = sy < 0 ? 0 : sy >= SCREEN_H ? SCREEN_H - 1 : sy;
+    sx = sx < 0 ? 0 : sx >= SCREEN_W ? SCREEN_W - 1 : sx;
+    sy = sy < 0 ? 0 : sy >= SCREEN_H ? SCREEN_H - 1 : sy;
+    // the screen standing tall: turn the point the same way as the picture
+    int r = lcd_rotation();
+    if (r == 1) { *x = SCREEN_H - 1 - sy; *y = sx; }
+    else if (r == 2) { *x = sy; *y = SCREEN_W - 1 - sx; }
+    else { *x = sx; *y = sy; }
     return true;
 }
 

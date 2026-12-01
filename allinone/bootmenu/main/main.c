@@ -35,6 +35,7 @@
 #include "topbar.h"
 #include "bgmusic.h"
 #include "transition.h"
+#include "wallpaper.h"
 #include "jokes.h"
 #include "touch.h"
 #include "link.h"
@@ -375,10 +376,196 @@ static void draw_glyph(int i, int cx, int cy)
     }
 }
 
+// ---------------------------------------------------------------- the home screen in 3 looks
+// Classic: the grid of apps (wide screen). Phone: the screen stands tall, a clock widget, 4 columns and a dock.
+// PC: a desktop with icons and a taskbar with a Start button. All of them on the wallpaper.
+
+enum { LOOK_CLASSIC = 0, LOOK_PHONE, LOOK_PHONE2, LOOK_PC };
+static int look(void) { int l = sys_get(SYS_LOOK); return l >= 0 && l <= 3 ? l : 0; }
+static bool phone(void) { return look() == LOOK_PHONE || look() == LOOK_PHONE2; }
+
+typedef struct { int16_t x, y, w, h; int8_t entry; } cell_t;   // entry -1 = the PC Start button
+static cell_t cells[ENTRY_COUNT + 6];
+static int ncells;
+static const int8_t DOCK[4] = {0, 3, 12, 9};   // phone dock: Games, Media, Browser, Settings
+static bool start_open;                        // PC: the Start menu is open
+static int start_sel;
+
+static bool in_dock(int e) { for (int i = 0; i < 4; i++) if (DOCK[i] == e) return true; return false; }
+
+static void make_cells(void)
+{
+    ncells = 0;
+    if (phone())
+    {
+        int k = 0;
+        for (int e = 0; e < ENTRY_COUNT; e++)
+        {
+            if (in_dock(e)) continue;
+            int c = k % 4, r = k / 4;
+            cells[ncells++] = (cell_t){c * 60 + 8, 96 + r * 58, 44, 44, e};
+            k++;
+        }
+        for (int i = 0; i < 4; i++) cells[ncells++] = (cell_t){i * 60 + 8, 270, 44, 44, DOCK[i]};
+    }
+    else if (look() == LOOK_PC)
+    {
+        for (int e = 0; e < ENTRY_COUNT; e++)
+        {
+            int c = e / 3, r = e % 3;   // columns from the top left, like a desktop
+            cells[ncells++] = (cell_t){c * 64 + 14, 8 + r * 70, 36, 36, e};
+        }
+        cells[ncells++] = (cell_t){4, 218, 54, 20, -1};
+    }
+}
+
+static int cell_of(int e) { for (int i = 0; i < ncells; i++) if (cells[i].entry == e) return i; return 0; }
+
+// the nearest app in that direction
+static int nav(int from, int dx, int dy)
+{
+    int best = -1, bestd = 1 << 30;
+    int fx = cells[from].x + cells[from].w / 2, fy = cells[from].y + cells[from].h / 2;
+    for (int i = 0; i < ncells; i++)
+    {
+        if (i == from) continue;
+        int cx = cells[i].x + cells[i].w / 2, cy = cells[i].y + cells[i].h / 2;
+        int ax = cx - fx, ay = cy - fy;
+        if (dx && (ax * dx <= 0)) continue;
+        if (dy && (ay * dy <= 0)) continue;
+        int d = dx ? abs(ax) + 3 * abs(ay) : abs(ay) + 3 * abs(ax);
+        if (d < bestd) { bestd = d; best = i; }
+    }
+    return best < 0 ? from : best;
+}
+
+static void glass_status_bar(void)
+{
+    int W = lcd_width();
+    wp_shade(0, 0, W, 20, 120);
+    time_t t = time(NULL);
+    struct tm tm;
+    localtime_r(&t, &tm);
+    char s[32];
+    if (tm.tm_year + 1900 >= 2024)
+    {
+        if (sys_get(SYS_CLOCK24)) strftime(s, sizeof(s), "%H:%M", &tm);
+        else strftime(s, sizeof(s), "%I:%M %p", &tm);
+    }
+    else snprintf(s, sizeof(s), "ESP32-S3");
+    if (!phone()) gfx_text(8, 3, s, F_BOLDS, C_BRIGHT, 0);
+    int x = W - 8;
+    if (sd_ok) { x -= 11; gfx_rect(x, 5, 9, 11, C_TEXT); gfx_rect(x + 2, 7, 1, 3, HEX(0x202020)); gfx_rect(x + 4, 7, 1, 3, HEX(0x202020)); x -= 6; }
+    if (cam_link) { x -= 16; gfx_round_rect(x, 6, 15, 10, 2, C_GREEN); gfx_rect(x + 4, 4, 6, 3, C_GREEN); gfx_circle(x + 7, 11, 2, HEX(0x202020)); x -= 6; }
+    if (phone()) gfx_text(8, 3, "ESP32-S3", F_BOLDS, C_BRIGHT, 0);
+}
+
+static void tile(int i, int x, int y, int size, bool hl, int radius)
+{
+    bool missing = entries[i].partition && !app_installed(entries[i].partition);
+    if (hl) gfx_round_rect(x - 4, y - 4, size + 8, size + 8, radius + 3, accent);
+    gfx_round_rect(x + 1, y + 2, size, size, radius, HEX(0x000000));   // shadow
+    gfx_round_rect(x, y, size, size, radius, missing ? HEX(0x30343C) : HEX(entries[i].color));
+    draw_glyph(i, x + size / 2, y + size / 2 + 1);
+}
+
+static void draw_home_phone(void)
+{
+    int W = lcd_width();
+    glass_status_bar();
+    // the clock widget
+    time_t t = time(NULL);
+    struct tm tm;
+    localtime_r(&t, &tm);
+    char s[32];
+    if (tm.tm_year + 1900 >= 2024)
+    {
+        if (sys_get(SYS_CLOCK24)) strftime(s, sizeof(s), "%H:%M", &tm);
+        else strftime(s, sizeof(s), "%I:%M", &tm);
+        int tw = gfx_text_width(s, F_BOLD) * 2;
+        gfx_text_big(W / 2 - tw / 2 + 1, 29, s, F_BOLD, HEX(0x000000), 2);
+        gfx_text_big(W / 2 - tw / 2, 28, s, F_BOLD, C_BRIGHT, 2);
+        strftime(s, sizeof(s), "%A %d %B", &tm);
+        wp_text_center(W / 2, 64, s, F_SMALL, C_BRIGHT);
+    }
+    else
+    {
+        wp_text_center(W / 2, 34, "Hello!", F_BOLD, C_BRIGHT);
+        wp_text_center(W / 2, 58, "(the clock comes with WiFi)", F_SMALL, C_TEXT);
+    }
+    // the apps
+    for (int k = 0; k < ncells; k++)
+    {
+        cell_t *c = &cells[k];
+        bool dock = k >= ncells - 4;
+        if (dock && k == ncells - 4) wp_shade(4, 262, W - 8, 56, 150);
+        tile(c->entry, c->x, c->y, 44, c->entry == sel, 13);
+        if (!dock) wp_text_center(c->x + 22, c->y + 45, entries[c->entry].title, F_SMALL, c->entry == sel ? C_BRIGHT : C_TEXT);
+    }
+    // the name of the chosen app above the dock
+    wp_text_center(W / 2, 246, entries[sel].title, F_BOLDS, accent);
+}
+
+static void draw_home_pc(void)
+{
+    int W = lcd_width(), H = lcd_height();
+    for (int k = 0; k < ncells; k++)
+    {
+        cell_t *c = &cells[k];
+        if (c->entry < 0) continue;
+        bool hl = c->entry == sel && !start_open;
+        if (hl) wp_shade(c->x - 12, c->y - 4, 60, 64, 170);
+        tile(c->entry, c->x, c->y, 36, false, 7);
+        wp_text_center(c->x + 18, c->y + 40, entries[c->entry].title, F_SMALL, C_BRIGHT);
+    }
+    // the taskbar
+    wp_shade(0, H - 24, W, 24, 70);
+    gfx_rect(0, H - 24, W, 1, HEX(0x40506A));
+    bool st = cells[ncells - 1].entry == -1 && (start_open || sel == -1);
+    gfx_round_rect(4, H - 21, 54, 18, 6, st ? accent : HEX(0x26324A));
+    for (int q = 0; q < 4; q++) gfx_rect(10 + (q % 2) * 6, H - 17 + (q / 2) * 6, 5, 5, st ? HEX(0x0B0F17) : accent);   // the logo
+    gfx_text(24, H - 20, "Start", F_BOLDS, st ? HEX(0x0B0F17) : C_BRIGHT, 0);
+    time_t t = time(NULL);
+    struct tm tm;
+    localtime_r(&t, &tm);
+    char s[24];
+    if (tm.tm_year + 1900 >= 2024) strftime(s, sizeof(s), sys_get(SYS_CLOCK24) ? "%H:%M" : "%I:%M %p", &tm);
+    else snprintf(s, sizeof(s), "ESP32-S3");
+    gfx_text(W - 8 - gfx_text_width(s, F_BOLDS), H - 19, s, F_BOLDS, C_BRIGHT, 0);
+    if (sel >= 0 && !start_open) gfx_text(66, H - 18, entries[sel].subtitle, F_SMALL, C_TEXT, W - 140);
+    if (start_open)
+    {
+        // the Start menu: every app in a list
+        int mh = 196;
+        wp_shade(4, H - 28 - mh, 170, mh, 60);
+        gfx_rect(4, H - 28 - mh, 170, 2, accent);
+        gfx_text(12, H - 24 - mh, "ESP32-S3 all-in-one", F_BOLDS, accent, 0);
+        int per = 11, top = start_sel >= per ? start_sel - per + 1 : 0;
+        for (int i = 0; i < per && top + i < ENTRY_COUNT; i++)
+        {
+            int e = top + i, y = H - 8 - mh + i * 16;
+            if (e == start_sel) gfx_round_rect(8, y - 1, 162, 16, 4, accent);
+            gfx_round_rect(12, y + 2, 10, 10, 3, HEX(entries[e].color));
+            gfx_text(28, y, entries[e].title, F_SMALL, e == start_sel ? HEX(0x0B0F17) : C_BRIGHT, 140);
+        }
+    }
+}
+
 static void draw_home(void)
 {
-    gfx_clear(C_BG);
-    draw_status_bar(NULL);
+    if (look() != LOOK_CLASSIC)
+    {
+        make_cells();
+        wp_draw();
+        if (phone()) draw_home_phone();
+        else draw_home_pc();
+        static bool first = true;
+        if (first) { first = false; trans_fade_in(); }
+        else lcd_flush();
+        return;
+    }
+    wp_draw();
+    glass_status_bar();
     // keep the selected app on the screen (the grid scrolls by one row)
     int rows = (ENTRY_COUNT + COLS - 1) / COLS;
     if (sel / COLS < top_row) top_row = sel / COLS;
@@ -388,36 +575,82 @@ static void draw_home(void)
         int c = i % COLS, r = i / COLS - top_row;
         int cx = c * CELL_W + CELL_W / 2, cy = GRID_Y + r * CELL_H + 25;
         bool hl = i == sel;
-        bool missing = entries[i].partition && !app_installed(entries[i].partition);
-        if (hl) gfx_round_rect(cx - 37, cy - 25, 74, 62, 12, accent_dark);
-        uint16_t tile = missing ? HEX(0x30343C) : HEX(entries[i].color);
-        if (hl) gfx_round_rect(cx - 25, cy - 23, 50, 48, 14, accent);
-        gfx_round_rect(cx - 22, cy - 20, 44, 42, 12, tile);
-        draw_glyph(i, cx, cy + 1);
-        gfx_text_center(cx, cy + 23, entries[i].title, F_BOLDS, hl ? C_BRIGHT : (missing ? C_DIM : C_TEXT));
+        if (hl) wp_shade(cx - 37, cy - 25, 74, 62, 150);
+        tile(i, cx - 22, cy - 20, 44, hl, 12);
+        wp_text_center(cx, cy + 25, entries[i].title, F_BOLDS, hl ? C_BRIGHT : C_TEXT);
     }
     if (rows > VIS_ROWS)
     {
-        // a thin scroll bar on the right
         int track = VIS_ROWS * CELL_H - 4, bh = track * VIS_ROWS / rows;
         gfx_rect(SCREEN_W - 3, GRID_Y + 2, 2, track, C_BAR);
         gfx_rect(SCREEN_W - 3, GRID_Y + 2 + (track - bh) * top_row / (rows - VIS_ROWS), 2, bh, accent);
     }
-    gfx_rect(0, 222, SCREEN_W, 18, C_BAR);
+    wp_shade(0, 222, SCREEN_W, 18, 110);
     const entry_t *e = &entries[sel];
     bool missing = e->partition && !app_installed(e->partition);
     if (bgm_active() && (esp_timer_get_time() / 4000000) % 2)
     {
-        // every other 4 seconds: the music that plays
         char t[96];
         snprintf(t, sizeof(t), "%s  %s   (SELECT: %s)", bgm_paused() ? "||" : "~", bgm_title()[0] ? bgm_title() : "Music",
                  bgm_paused() ? "play" : "pause");
-        gfx_text_center(SCREEN_W / 2, 224, t, F_SMALL, HEX(0xFF7EB6));
+        wp_text_center(SCREEN_W / 2, 224, t, F_SMALL, HEX(0xFF7EB6));
     }
-    else gfx_text_center(SCREEN_W / 2, 224, missing ? "(not installed yet)" : e->subtitle, F_SMALL, missing ? C_DIM : C_TEXT);
+    else wp_text_center(SCREEN_W / 2, 224, missing ? "(not installed yet)" : e->subtitle, F_SMALL, missing ? C_DIM : C_TEXT);
     static bool first = true;
     if (first) { first = false; trans_fade_in(); }   // the home screen fades in
     else lcd_flush();
+}
+
+// Phone / PC: a joystick direction or a tap. Returns the app to open (-1 = none).
+static int home_move(input_event_t ev, bool tap, int tx, int ty)
+{
+    make_cells();
+    if (start_open)
+    {
+        if (ev == EV_UP && start_sel > 0) start_sel--;
+        if (ev == EV_DOWN && start_sel < ENTRY_COUNT - 1) start_sel++;
+        if (ev == EV_STOP || ev == EV_SELECT_LONG || ev == EV_LEFT) { start_open = false; return -1; }
+        if (ev == EV_SELECT) { start_open = false; sel = start_sel; return start_sel; }
+        if (tap)
+        {
+            start_open = false;
+            int H = lcd_height(), i = (ty - (H - 8 - 196)) / 16;
+            if (tx < 174 && i >= 0 && i < ENTRY_COUNT) { sel = i; return i; }
+        }
+        return -1;
+    }
+    int cur = sel >= 0 ? cell_of(sel) : ncells - 1;
+    if (ev == EV_LEFT) cur = nav(cur, -1, 0);
+    if (ev == EV_RIGHT) cur = nav(cur, 1, 0);
+    if (ev == EV_UP) cur = nav(cur, 0, -1);
+    if (ev == EV_DOWN) cur = nav(cur, 0, 1);
+    sel = cells[cur].entry;
+    if (look() == LOOK_PC && ev == EV_SELECT_LONG) { start_open = true; start_sel = sel >= 0 ? sel : 0; return -1; }
+    if (tap)
+    {
+        for (int i = 0; i < ncells; i++)
+            if (tx >= cells[i].x - 8 && tx < cells[i].x + cells[i].w + 8 && ty >= cells[i].y - 6 && ty < cells[i].y + cells[i].h + 16)
+            {
+                sel = cells[i].entry;
+                if (sel < 0) { start_open = true; start_sel = 0; return -1; }
+                return sel;
+            }
+        return -1;
+    }
+    if (ev == EV_SELECT)
+    {
+        if (sel < 0) { start_open = true; start_sel = 0; return -1; }
+        return sel;
+    }
+    return -1;
+}
+
+// the screen turns with the look (Phone stands tall); landscape screens (Settings...) turn it back
+static void apply_look_rotation(void)
+{
+    int l = look();
+    if (sel < 0 && l != LOOK_PC) sel = 0;
+    lcd_set_rotation(l == LOOK_PHONE ? 1 : l == LOOK_PHONE2 ? 2 : 0);
 }
 
 // ---------------------------------------------------------------- System Information
@@ -470,7 +703,7 @@ static void show_system_info(void)
 // ---------------------------------------------------------------- Settings
 
 enum { R_HEAD, R_TOGGLE, R_CHOICE, R_ACTION, R_TEXT };
-enum { A_WIRE_TEST = 1, A_TOUCH_SETUP, A_RESET, A_ERASE, A_TESTS, A_LOCK };
+enum { A_WIRE_TEST = 1, A_TOUCH_SETUP, A_RESET, A_ERASE, A_TESTS, A_LOCK, A_WALLPAPER };
 typedef struct { int type; const char *label; int id; } row_t;
 static const row_t rows[] = {
     {R_HEAD, "TESTS", 0},
@@ -496,6 +729,8 @@ static const row_t rows[] = {
     {R_CHOICE, "Clock", SYS_CLOCK24},
     {R_CHOICE, "Status bar", SYS_STATUSBAR},
     {R_CHOICE, "Top bar in every app", SYS_TOPBAR},
+    {R_CHOICE, "Device look", SYS_LOOK},
+    {R_ACTION, "Wallpaper (styles, your photos)", A_WALLPAPER},
     {R_HEAD, "MEDIA PLAYER", 0},
     {R_CHOICE, "Start volume", SYS_VOLUME},
     {R_HEAD, "CAMERA BOARD WIRES", 0},
@@ -530,6 +765,7 @@ static void choice_text(int id, char *out, int size)
     case SYS_CLOCK24: snprintf(out, size, "%s", v ? "24 hours" : "12 hours"); break;
     case SYS_STATUSBAR: snprintf(out, size, "%s", v ? "Only the clock" : "Clock + icons"); break;
     case SYS_TOPBAR: snprintf(out, size, "%s", v == 1 ? "Always (+ clock)" : v == 2 ? "Off" : "When a timer runs"); break;
+    case SYS_LOOK: { static const char *n[4] = {"Classic", "Phone (tall)", "Phone (other way)", "PC desktop"}; snprintf(out, size, "%s", n[v & 3]); break; }
     case SYS_VOLUME: if (v < 0) snprintf(out, size, "Like last time"); else snprintf(out, size, "%d%%", v); break;
     case SYS_LINK_SPEED: { static const char *n[] = {"8 MHz (safe)", "20 MHz", "26.7 MHz", "40 MHz (fast)"}; snprintf(out, size, "%s", n[v >= 0 && v < 4 ? v : 2]); break; }
     default: snprintf(out, size, "%d", v);
@@ -558,6 +794,7 @@ static int choice_step(int id, int v, int dir)
     }
     case SYS_LINK_SPEED: return (v + dir + 4) % 4;
     case SYS_TOPBAR: return (v + dir + 3) % 3;
+    case SYS_LOOK: return (v + dir + 4) % 4;
     }
     return v;
 }
@@ -642,6 +879,7 @@ static void run_action(int id)
     case A_WIRE_TEST: wire_test(); break;
     case A_TESTS: tests_menu(accent); break;
     case A_LOCK: lock_settings(accent); break;
+    case A_WALLPAPER: wp_picker(accent); break;
     case A_TOUCH_SETUP:
     {
         // the setup screen lives in the Games program: open it there
@@ -796,6 +1034,7 @@ static void settings_screen(void)
 
 static void open_entry(int i)
 {
+    if (entries[i].kind != K_APP && entries[i].kind != K_RESTART) lcd_set_rotation(0);   // these screens are wide
     switch (entries[i].kind)
     {
     case K_APP: start_entry(i); break;
@@ -804,6 +1043,7 @@ static void open_entry(int i)
     case K_JOKES: jokes_app(accent); break;
     case K_RESTART: message_screen("Restarting...", NULL); vTaskDelay(pdMS_TO_TICKS(300)); esp_restart(); break;
     }
+    apply_look_rotation();
 }
 
 void app_main(void)
@@ -821,6 +1061,8 @@ void app_main(void)
     gfx_clear(C_BG);
     lcd_flush();
     input_init();
+    wp_load();               // the wallpaper you chose
+    apply_look_rotation();   // Phone look: the screen stands tall
     // the time zone of the Weather Station (it saves it), so the clock shows local time
     {
         nvs_handle_t h;
@@ -875,43 +1117,61 @@ void app_main(void)
 
         input_event_t ev = input_poll();
         if (ev != EV_NONE) { countdown = -1; dirty = true; }   // any input stops the automatic start
-        if (ev == EV_LEFT) sel = (sel + ENTRY_COUNT - 1) % ENTRY_COUNT;
-        else if (ev == EV_RIGHT) sel = (sel + 1) % ENTRY_COUNT;
-        else if (ev == EV_UP)
+        if (look() != LOOK_CLASSIC)
         {
-            // one row up; from the top row to the last row (same column if there's an app there)
-            if (sel >= COLS) sel -= COLS;
+            // Phone / PC: move to the nearest app, the dock, the Start button...
+            int tx, ty;
+            bool tapped = touch_tap(&tx, &ty);
+            if (ev == EV_OPTION && bgm_active()) bgm_toggle();
+            else if (ev == EV_OPTION) { lcd_set_rotation(0); settings_screen(); apply_look_rotation(); }
+            else if (ev == EV_SELECT_LONG && phone()) { lcd_set_rotation(0); settings_screen(); apply_look_rotation(); }
             else
             {
-                int last = ((ENTRY_COUNT - 1) / COLS) * COLS + sel;
-                sel = last < ENTRY_COUNT ? last : ENTRY_COUNT - 1;
+                int o = home_move(ev, tapped, tx, ty);
+                if (tapped) { countdown = -1; dirty = true; }
+                if (o >= 0) { draw_home(); open_entry(o); }
             }
         }
-        else if (ev == EV_DOWN) sel = sel + COLS < ENTRY_COUNT ? sel + COLS : sel % COLS;
-        else if (ev == EV_SELECT) open_entry(sel);
-        else if (ev == EV_OPTION && bgm_active()) bgm_toggle();   // SELECT: pause / play the music
-        else if (ev == EV_OPTION || ev == EV_SELECT_LONG) settings_screen();
-
-        // touch: tap an app to open it
-        int tx, ty;
-        if (touch_tap(&tx, &ty))
+        else
         {
-            countdown = -1;
-            int c = tx / CELL_W, r = (ty - GRID_Y) / CELL_H + top_row;
-            if (ty >= GRID_Y && ty < 222 && c < COLS && r * COLS + c < ENTRY_COUNT)
+            if (ev == EV_LEFT) sel = (sel + ENTRY_COUNT - 1) % ENTRY_COUNT;
+            else if (ev == EV_RIGHT) sel = (sel + 1) % ENTRY_COUNT;
+            else if (ev == EV_UP)
             {
-                sel = r * COLS + c;
-                draw_home();
-                open_entry(sel);
+                // one row up; from the top row to the last row (same column if there's an app there)
+                if (sel >= COLS) sel -= COLS;
+                else
+                {
+                    int last = ((ENTRY_COUNT - 1) / COLS) * COLS + sel;
+                    sel = last < ENTRY_COUNT ? last : ENTRY_COUNT - 1;
+                }
             }
-            dirty = true;
+            else if (ev == EV_DOWN) sel = sel + COLS < ENTRY_COUNT ? sel + COLS : sel % COLS;
+            else if (ev == EV_SELECT) open_entry(sel);
+            else if (ev == EV_OPTION && bgm_active()) bgm_toggle();   // SELECT: pause / play the music
+            else if (ev == EV_OPTION || (ev == EV_SELECT_LONG && look() != LOOK_PC)) { lcd_set_rotation(0); settings_screen(); apply_look_rotation(); }
+
+            // touch: tap an app to open it
+            int tx, ty;
+            if (touch_tap(&tx, &ty))
+            {
+                countdown = -1;
+                int c = tx / CELL_W, r = (ty - GRID_Y) / CELL_H + top_row;
+                if (ty >= GRID_Y && ty < 222 && c < COLS && r * COLS + c < ENTRY_COUNT)
+                {
+                    sel = r * COLS + c;
+                    draw_home();
+                    open_entry(sel);
+                }
+                dirty = true;
+            }
         }
 
         int64_t now = esp_timer_get_time();
         if (countdown >= 0 && now >= next_tick)
         {
             next_tick = now + 1000000;
-            if (--countdown <= 0) { countdown = -1; open_entry(sel); }
+            if (--countdown <= 0) { countdown = -1; if (sel >= 0) open_entry(sel); }
             dirty = true;
         }
         if (now >= next_link)

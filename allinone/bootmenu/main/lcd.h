@@ -10,3 +10,9 @@ void lcd_init(void);
 uint16_t *lcd_framebuffer(void);          // 320x240 pixels, draw here
 void lcd_flush(void);                     // send whole framebuffer
 void lcd_flush_rows(int y0, int y1);      // send only rows y0..y1-1 (faster)
+
+// the screen can stand tall (phone look): 0 wide 320x240, 1 / 2 tall 240x320 (turned right / left)
+void lcd_set_rotation(int r);
+int lcd_rotation(void);
+int lcd_width(void);
+int lcd_height(void);

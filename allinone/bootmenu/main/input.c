@@ -104,7 +104,7 @@ static void test_poll(void)
     if (!screen_set)
     {
         screen_set = true;
-        devtest_set_screen(lcd_framebuffer(), 320, 240, true);
+        devtest_set_screen(lcd_framebuffer(), lcd_width(), lcd_height(), true);
     }
     test_keys = devtest_keys();
     uint32_t real = 0;
@@ -143,7 +143,16 @@ void input_joy_raw(int *x, int *y)
 static input_event_t input_poll_inner(void);
 
 // a press while the "time's up" banner shows only closes the banner
-input_event_t input_poll(void) { return (input_event_t)topbar_filter(input_poll_inner()); }
+// the screen standing tall (phone look): the stick turns with it
+static input_event_t turn(input_event_t e)
+{
+    int r = lcd_rotation();
+    if (!r || e < EV_UP || e > EV_RIGHT) return e;
+    static const input_event_t right[4] = {EV_RIGHT, EV_LEFT, EV_UP, EV_DOWN};   // up, down, left, right ->
+    static const input_event_t left[4] = {EV_LEFT, EV_RIGHT, EV_DOWN, EV_UP};
+    return (r == 1 ? right : left)[e - EV_UP];
+}
+input_event_t input_poll(void) { return turn((input_event_t)topbar_filter(input_poll_inner())); }
 
 static input_event_t input_poll_inner(void)
 {

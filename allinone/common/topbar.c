@@ -3,6 +3,10 @@
 #include "syscfg.h"
 #include "lcd.h"
 #include "gfx.h"
+#undef SCREEN_W
+#undef SCREEN_H
+#define SCREEN_W lcd_width()
+#define SCREEN_H lcd_height()
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -15,9 +19,6 @@
 #include "nvs_flash.h"
 #include "esp_log.h"
 
-#ifndef SCREEN_W
-#define SCREEN_W 320
-#endif
 
 extern const font_t font_VeraBold11, font_DejaVu12;
 #define F_PILL (&font_VeraBold11)

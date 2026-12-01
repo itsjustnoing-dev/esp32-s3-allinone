@@ -29,6 +29,7 @@ typedef enum {
     SYS_STATUSBAR,     // what the Boot Manager status bar shows: 0 everything, 1 only the clock
     SYS_VOLUME,        // start volume of the Media Player 0..100 (-1 = keep the last one)
     SYS_TOPBAR,        // the top bar (timer / clock / music): 0 only when something runs, 1 always, 2 off
+    SYS_LOOK,          // how the device looks: 0 classic, 1 phone (tall), 2 phone turned the other way, 3 PC
     SYS_COUNT
 } sys_id_t;
 
