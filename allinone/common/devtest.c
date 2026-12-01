@@ -4,6 +4,16 @@
 #include <string.h>
 #include "driver/uart.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#if __has_include("driver/usb_serial_jtag.h")
+#include "driver/usb_serial_jtag.h"
+#define HAVE_USB_JTAG 1
+#endif
+
+// the top bar (common/topbar.c) shows in the screenshots too (NULL in programs without it, like DOOM)
+extern bool topbar_overlay_begin(void) __attribute__((weak));
+extern void topbar_overlay_end(void) __attribute__((weak));
 
 #define PORT UART_NUM_0
 
@@ -54,6 +64,8 @@ static void flush_raw(void)
     line[o++] = '\n';
     line[o] = 0;
     fputs(line, stdout);
+    static int lines;
+    if (++lines % 8 == 0) vTaskDelay(1);   // a big picture takes seconds over the serial port: let the others run
     total += raw_n;
     raw_n = 0;
     line_px = next_px;
@@ -68,7 +80,15 @@ static void put_run(int count, uint16_t px)
     if (raw_n >= 96) flush_raw();
 }
 
+static void send_screen_inner(int step);
 static void send_screen(int step)
+{
+    bool bar = topbar_overlay_begin && topbar_overlay_begin();
+    send_screen_inner(step);
+    if (bar && topbar_overlay_end) topbar_overlay_end();
+}
+
+static void send_screen_inner(int step)
 {
     if (!scr)
     {
@@ -174,9 +194,18 @@ uint32_t devtest_keys(void)
         ready = true;
         if (!uart_is_driver_installed(PORT))
             uart_driver_install(PORT, 256, 0, 0, NULL, 0);
+#ifdef HAVE_USB_JTAG
+        // the ESP32-S3's own USB port works too (when the cable is in that one)
+        usb_serial_jtag_driver_config_t uc = {.rx_buffer_size = 256, .tx_buffer_size = 256};
+        usb_serial_jtag_driver_install(&uc);
+#endif
     }
     uint8_t c;
-    while (uart_read_bytes(PORT, &c, 1, 0) == 1)
+    while (uart_read_bytes(PORT, &c, 1, 0) == 1
+#ifdef HAVE_USB_JTAG
+           || usb_serial_jtag_read_bytes(&c, 1, 0) == 1
+#endif
+    )
     {
         active = true;
         if (c == '#') { code = 0; continue; }

@@ -61,6 +61,7 @@ void game_reversi(void);
 void game_whack(void);
 void game_sudoku(void);
 void app_dice(void);
+void app_aivision(void);
 void game_bricks(void);
 void game_flashcards(void);
 void game_paddle(void);

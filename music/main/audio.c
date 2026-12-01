@@ -3,6 +3,7 @@
 #include "decoders.h"
 #include "enhance.h"
 #include "board.h"
+#include "syscfg.h"
 #include <string.h>
 #include <stdlib.h>
 #include "freertos/FreeRTOS.h"
@@ -18,8 +19,8 @@ static const char *TAG = "audio";
 
 #define BLOCK_FRAMES 1024
 
-typedef enum { CMD_PLAY, CMD_TOGGLE, CMD_STOP } cmd_type_t;
-typedef struct { cmd_type_t type; int index; } cmd_t;
+typedef enum { CMD_PLAY, CMD_TOGGLE, CMD_STOP, CMD_BEEP } cmd_type_t;
+typedef struct { cmd_type_t type; int index; uint32_t ms; } cmd_t;
 
 static QueueHandle_t queue;
 static i2s_chan_handle_t tx;
@@ -55,6 +56,28 @@ static void set_rate(int rate)
 static int up_factor = 1;
 static int16_t up_last[2];
 static int16_t *up;   // the longer buffer (NULL = not enough memory: then the chip changes speed like before)
+
+// Pause / stop / next song: the sound slides down to silence in ~6 ms and comes back up the same way.
+// (Jumping straight from a loud sample to silence is a "pop" in the speaker.)
+#define FADE_FRAMES 256
+static int16_t last_l, last_r;
+static bool fade_in_next;
+
+static void fade_out(void)
+{
+    if (!last_l && !last_r) { fade_in_next = true; return; }
+    static int16_t f[FADE_FRAMES * 2];
+    for (int i = 0; i < FADE_FRAMES; i++)
+    {
+        int k = FADE_FRAMES - 1 - i;
+        f[i * 2] = (int16_t)(last_l * k / FADE_FRAMES);
+        f[i * 2 + 1] = (int16_t)(last_r * k / FADE_FRAMES);
+    }
+    size_t w;
+    i2s_channel_write(tx, f, sizeof(f), &w, portMAX_DELAY);
+    last_l = last_r = 0;
+    fade_in_next = true;
+}
 
 static char ext_path[256];        // soundtrack of a video (song_index = AUDIO_EXTERNAL)
 static song_kind_t ext_kind;
@@ -117,17 +140,54 @@ static void handle_cmd(const cmd_t *c)
     switch (c->type)
     {
     case CMD_PLAY:
-        open_song(c->index);
+        if (st.state == PLAYER_PLAYING) fade_out();
+        fade_in_next = true;
+        if (open_song(c->index) && c->ms)
+        {
+            // continue where it was (coming back from the home screen)
+            uint64_t f = decoder_seek_ms(c->ms);
+            portENTER_CRITICAL(&st_lock);
+            st.pos_frames = (uint32_t)f;
+            portEXIT_CRITICAL(&st_lock);
+        }
         break;
     case CMD_TOGGLE:
         if (st.state == PLAYER_PLAYING)
+        {
+            fade_out();
             set_state(PLAYER_PAUSED);
+        }
         else if (st.state == PLAYER_PAUSED)
+        {
+            fade_in_next = true;
             set_state(PLAYER_PLAYING);
+        }
         else if (st.state == PLAYER_STOPPED && st.song_index >= 0)
             open_song(st.song_index);
         break;
+    case CMD_BEEP:
+    {
+        // "time's up" from the top bar: two short beeps (the music waits 0.3 s)
+        static int16_t b[441 * 2];
+        for (int rep = 0; rep < 2; rep++)
+        {
+            for (int k = 0; k < 4; k++)   // 4 x 10 ms of tone, then the same of silence
+            {
+                for (int i = 0; i < 441; i++)
+                {
+                    int16_t v = (int16_t)((((i * 1568 * 2 / 44100) & 1) ? 1 : -1) * 6000);   // a square wave
+                    b[i * 2] = b[i * 2 + 1] = v;
+                }
+                size_t w;
+                i2s_channel_write(tx, b, sizeof(b), &w, portMAX_DELAY);
+            }
+            memset(b, 0, sizeof(b));
+            for (int k = 0; k < 4; k++) { size_t w; i2s_channel_write(tx, b, sizeof(b), &w, portMAX_DELAY); }
+        }
+        break;
+    }
     case CMD_STOP:
+        if (st.state == PLAYER_PLAYING) fade_out();
         decoder_close();
         portENTER_CRITICAL(&st_lock);
         st.state = PLAYER_STOPPED;
@@ -204,6 +264,18 @@ static void audio_task(void *arg)
         }
         level = level * 0.6f + (peak / 32768.0f) * 0.4f;
 
+        if (fade_in_next)
+        {
+            int n = frames < FADE_FRAMES ? frames : FADE_FRAMES;
+            for (int i = 0; i < n; i++)
+            {
+                buf[i * 2] = (int16_t)(buf[i * 2] * i / n);
+                buf[i * 2 + 1] = (int16_t)(buf[i * 2 + 1] * i / n);
+            }
+            fade_in_next = false;
+        }
+        last_l = buf[(frames - 1) * 2];
+        last_r = buf[(frames - 1) * 2 + 1];
         size_t written;
         if (up_factor > 1 && up)
         {
@@ -255,6 +327,7 @@ void audio_init(int volume)
     i2s_event_callbacks_t cbs = {.on_send_q_ovf = on_underrun};
     i2s_channel_register_event_callback(tx, &cbs, NULL);
     ESP_ERROR_CHECK(i2s_channel_enable(tx));
+    sys_i2s_soft_pins(PIN_I2S_MCLK, PIN_I2S_BCLK, PIN_I2S_LRCK, PIN_I2S_DOUT);
 
     queue = xQueueCreate(8, sizeof(cmd_t));
     xTaskCreatePinnedToCore(audio_task, "audio", 40 * 1024, NULL, 10, NULL, 1);
@@ -268,6 +341,11 @@ static void send(cmd_type_t type, int index)
 }
 
 void audio_play(int song_index) { send(CMD_PLAY, song_index); }
+void audio_play_at(int song_index, uint32_t ms)
+{
+    cmd_t c = {.type = CMD_PLAY, .index = song_index, .ms = ms};
+    xQueueSend(queue, &c, pdMS_TO_TICKS(100));
+}
 
 void audio_play_file(const char *path, song_kind_t kind)
 {
@@ -280,6 +358,7 @@ void audio_play_file(const char *path, song_kind_t kind)
     send(CMD_PLAY, AUDIO_EXTERNAL);
 }
 void audio_toggle_pause(void) { send(CMD_TOGGLE, 0); }
+void topbar_beep(void) { if (queue) send(CMD_BEEP, 0); }
 void audio_stop(void) { send(CMD_STOP, 0); }
 void audio_set_loop(bool loop) { loop_on = loop; }
 

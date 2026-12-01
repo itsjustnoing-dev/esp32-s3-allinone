@@ -78,6 +78,8 @@ typedef struct {
     size_t pos;
     float factor;
     int starttic;
+    float last;   // what this channel added to the last sample
+    float tail;   // a sound that was cut off fades out from here (instead of a "pop")
 } channel_t;
 
 static channel_t channels[NUM_MIX_CHANNELS];
@@ -253,6 +255,8 @@ int I_StartSound(int sfxid, int channel, int vol, int sep, int pitch, int priori
     }
 
     channel_t *chan = &channels[slot];
+    if (chan->sfx) chan->tail += chan->last;   // the old sound in this slot fades out, no hard cut
+    chan->last = 0;
     chan->sfx = sfx[sfxid];
     chan->factor = (float)chan->sfx->samplerate / snd_samplerate;
     chan->pos = 0;
@@ -326,18 +330,28 @@ static void soundTask(void *arg)
                 for (int i = 0; i < NUM_MIX_CHANNELS; i++)
                 {
                     channel_t *chan = &channels[i];
+                    if (chan->tail > 0.5f || chan->tail < -0.5f) { sfx += chan->tail; chan->tail *= 0.94f; }
+                    else chan->tail = 0;
                     if (!chan->sfx)
                         continue;
                     // the effects are stored at a lower rate: blend between two samples (smooth, no stairs)
-                    float fp = chan->pos++ * chan->factor;
+                    size_t p = chan->pos++;
+                    float fp = p * chan->factor;
                     size_t i0 = (size_t)fp;
                     if (i0 + 1 >= chan->sfx->length)
                     {
                         chan->sfx = NULL;
+                        chan->last = 0;
                         continue;
                     }
                     float s0 = chan->sfx->samples[i0], s1 = chan->sfx->samples[i0 + 1];
-                    sfx += (s0 + (s1 - s0) * (fp - i0)) - 128.0f;
+                    float v = (s0 + (s1 - s0) * (fp - i0)) - 128.0f;
+                    // a tiny fade in (first ~3 ms) and fade out (last ~3 ms): no click at the start and the end
+                    float left = (chan->sfx->length - 1 - fp) / chan->factor;
+                    if (p < 64) v *= p / 64.0f;
+                    if (left < 64) v *= left / 64.0f;
+                    chan->last = v;
+                    sfx += v;
                     playing++;
                 }
 

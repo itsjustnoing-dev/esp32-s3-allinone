@@ -1,5 +1,6 @@
 // HW-504 joystick (2 analog axes + click) and the GPIO3 button.
 #include "input.h"
+#include "topbar.h"
 #include "devtest.h"
 #include "lcd.h"
 #include "ir.h"
@@ -139,7 +140,12 @@ void input_joy_raw(int *x, int *y)
     *y = (test_keys & TB_UP) ? 0 : (test_keys & TB_DOWN) ? 4095 : joy_y;
 }
 
-input_event_t input_poll(void)
+static input_event_t input_poll_inner(void);
+
+// a press while the "time's up" banner shows only closes the banner
+input_event_t input_poll(void) { return (input_event_t)topbar_filter(input_poll_inner()); }
+
+static input_event_t input_poll_inner(void)
 {
     test_poll();
     int64_t now = esp_timer_get_time() / 1000;

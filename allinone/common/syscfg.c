@@ -12,11 +12,11 @@
 
 static const char *const keys[SYS_COUNT] = {
     "touch", "joy", "btns", "stop", "ir", "mpu", "dht", "sound", "cam", "wifi",
-    "linkspd", "autostart", "autodelay", "theme", "clock24", "statusbar", "volume",
+    "linkspd", "autostart", "autodelay", "theme", "clock24", "statusbar", "volume", "topbar",
 };
 static const int32_t defs[SYS_COUNT] = {
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-    2, 0, 5, 0, 1, 0, -1,
+    2, 0, 5, 0, 1, 0, -1, 0,
 };
 static int32_t vals[SYS_COUNT];
 static bool loaded;
@@ -57,6 +57,13 @@ void sys_board_led_off(void)
 {
     led_frame_off(48);
     led_frame_off(38);
+}
+
+void sys_i2s_soft_pins(int mck, int bck, int ws, int dout)
+{
+    int pins[4] = {mck, bck, ws, dout};
+    for (int i = 0; i < 4; i++)
+        if (pins[i] >= 0) gpio_set_drive_capability(pins[i], GPIO_DRIVE_CAP_1);
 }
 
 static void load(void)

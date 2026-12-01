@@ -65,6 +65,7 @@ void sfx_init(void)
     sc.clk_cfg.mclk_multiple = I2S_MCLK_MULTIPLE_256;
     i2s_channel_init_std_mode(tx, &sc);
     i2s_channel_enable(tx);
+    sys_i2s_soft_pins(PIN_I2S_MCLK, PIN_I2S_BCLK, PIN_I2S_LRCK, PIN_I2S_DOUT);
     q = xQueueCreate(64, sizeof(tone_t));
     xTaskCreatePinnedToCore(sfx_task, "sfx", 3072, NULL, 8, NULL, 1);
 }
@@ -84,3 +85,11 @@ void sfx_play(const int *notes)
 
 void sfx_set_enabled(bool on) { enabled = on && sys_on(SYS_SOUND); }   // Settings can switch the speaker off
 bool sfx_enabled(void) { return enabled && sys_on(SYS_SOUND); }
+
+// the "time's up" banner of the top bar beeps even when the game sounds are switched off (not when the speaker is off)
+void topbar_beep(void)
+{
+    if (!q || !sys_on(SYS_SOUND)) return;
+    static const tone_t b[4] = {{1568, 90}, {0, 60}, {1568, 90}, {0, 60}};
+    for (int i = 0; i < 4; i++) xQueueSend(q, &b[i], 0);
+}

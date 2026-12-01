@@ -29,6 +29,8 @@ bool link_photo_size(int size, char *path_out, int path_size);                 /
 bool link_rec_start(int mode, int interval_ms, char *path_out, int path_size);  // start a video
 bool link_rec_stop(lk_rec_t *out);
 bool link_rec_status(lk_rec_t *out);
+bool link_ai_set(int mode);              // LKA_OFF / LKA_FACE / LKA_HAND
+bool link_ai_result(lk_ai_t *out);
 
 // Low level: one request + its answer. Returns the answer's status (0 ok, errno number, or -1 = no answer).
 int link_call(uint8_t cmd, int32_t arg, const void *data, int len, void *out, int out_max,

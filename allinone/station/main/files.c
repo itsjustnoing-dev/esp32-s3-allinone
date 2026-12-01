@@ -17,6 +17,10 @@
 #include "esp_spiffs.h"
 #include "driver/sdspi_host.h"
 #include "esp_heap_caps.h"
+#include "nvs.h"
+#include "esp_ota_ops.h"
+#include "esp_partition.h"
+#include "esp_system.h"
 
 // ---------------------------------------------------------------- SD card
 
@@ -360,33 +364,178 @@ static void info_screen(const char *path, const ent_t *e)
     snd_back();
 }
 
-// little menu for a file: 0 open, 1 info, 2 delete, -1 cancel
-static int file_menu(const ent_t *e)
+// ---------------------------------------------------------------- the modern look
+
+static const uint32_t TYPE_COL[] = {0xF5B52E, 0x5AA9FF, 0xFF7EB6, 0x55DB9A, 0xB98CFF, 0x7A8CA3};
+
+// a big rounded tile with a little picture of the file type (26 x 26)
+static void icon_big(int x, int y, ftype_t t)
 {
-    static const char *items[3] = {"Open", "Info", "Delete"};
-    int sel = 0, first = e->dir ? 1 : 0;   // folders: open them with a click instead
-    if (e->dir) sel = 1;
+    uint16_t c = HEX(TYPE_COL[t]), k = HEX(0x0B1220);
+    gfx_round_rect(x, y, 26, 26, 7, c);
+    int cx = x + 13, cy = y + 13;
+    switch (t)
+    {
+    case T_DIR:
+        gfx_round_rect(cx - 8, cy - 6, 7, 4, 1, k);
+        gfx_round_rect(cx - 8, cy - 4, 16, 11, 2, k);
+        gfx_rect(cx - 6, cy - 1, 12, 1, c);
+        break;
+    case T_TEXT:
+        for (int i = 0; i < 4; i++) gfx_rect(cx - 6, cy - 6 + i * 4, i == 3 ? 7 : 12, 2, k);
+        break;
+    case T_AUDIO:
+        gfx_circle(cx - 3, cy + 5, 3, k);
+        gfx_circle(cx + 5, cy + 3, 3, k);
+        gfx_rect(cx - 1, cy - 7, 2, 12, k);
+        gfx_rect(cx + 7, cy - 9, 2, 12, k);
+        gfx_rect(cx - 1, cy - 9, 10, 3, k);
+        break;
+    case T_IMAGE:
+        gfx_triangle(cx - 8, cy + 7, cx - 2, cy - 2, cx + 4, cy + 7, k);
+        gfx_triangle(cx, cy + 7, cx + 4, cy + 1, cx + 8, cy + 7, k);
+        gfx_circle(cx + 4, cy - 5, 2, k);
+        break;
+    case T_VIDEO:
+        gfx_round_rect(cx - 8, cy - 6, 12, 12, 2, k);
+        gfx_triangle(cx + 4, cy, cx + 9, cy - 5, cx + 9, cy + 5, k);
+        break;
+    default:
+        gfx_rect(cx - 5, cy - 8, 10, 15, k);
+        gfx_triangle(cx + 1, cy - 8, cx + 5, cy - 8, cx + 5, cy - 4, c);
+        break;
+    }
+}
+
+static int sort_mode;   // 0 name, 1 size (biggest first), 2 type
+static const char *SORT_NAME[3] = {"Name", "Size", "Type"};
+
+static int ent_cmp_mode(const void *a, const void *b)
+{
+    const ent_t *x = a, *y = b;
+    if (x->dir != y->dir) return x->dir ? -1 : 1;
+    if (sort_mode == 1 && x->size != y->size) return x->size > y->size ? -1 : 1;
+    if (sort_mode == 2)
+    {
+        int tx = type_of(x->name, x->dir), ty = type_of(y->name, y->dir);
+        if (tx != ty) return tx - ty;
+    }
+    return strcasecmp(x->name, y->name);
+}
+
+static void load_sorted(const char *path)
+{
+    load_dir(path);
+    qsort(ents, nents, sizeof(ent_t), ent_cmp_mode);
+}
+
+// breadcrumb: "SD > music > songs" as little chips (the last one bright), cut from the left if too long
+static void breadcrumb(const char *drive, const char *sub)
+{
+    char parts[8][40];
+    int n = 0;
+    snprintf(parts[n++], 40, "%s", drive);
+    char tmp[256];
+    snprintf(tmp, sizeof(tmp), "%s", sub);
+    for (char *t = strtok(tmp, "/"); t && n < 8; t = strtok(NULL, "/")) snprintf(parts[n++], 40, "%s", t);
+    int first = 0;
+    while (first < n - 1)
+    {
+        int w = 0;
+        for (int i = first; i < n; i++) w += gfx_text_width(parts[i], F_SMALL) + 22;
+        if (w <= SCREEN_W - 70) break;
+        first++;
+    }
+    int x = 8;
+    if (first) { gfx_text(x, 30, "...", F_SMALL, C_DIM, 0); x += 18; }
+    for (int i = first; i < n; i++)
+    {
+        bool last = i == n - 1;
+        int tw = gfx_text_width(parts[i], F_SMALL);
+        if (x + tw + 12 > SCREEN_W - 60) tw = SCREEN_W - 72 - x;
+        if (tw < 10) break;
+        gfx_round_rect(x, 28, tw + 12, 17, 8, last ? C_ACCENT : C_CARD2);
+        gfx_text(x + 6, 29, parts[i], F_SMALL, last ? C_SEL_TEXT : C_MUTED, tw);
+        x += tw + 14;
+        if (!last) { gfx_triangle(x, 32, x, 40, x + 4, 36, C_DIM); x += 8; }
+    }
+}
+
+// an action sheet that slides up from the bottom. Returns the chosen id or -1.
+enum { ACT_OPEN, ACT_PLAY, ACT_INFO, ACT_RENAME, ACT_NEWDIR, ACT_DELETE };
+static int action_sheet(const ent_t *e, bool read_only, bool empty)
+{
+    static const char *names[] = {"Open", "Play in Media Player", "Info", "Rename", "New folder here", "Delete"};
+    static const uint32_t cols[] = {0x39D6C2, 0xFF7EB6, 0x5AA9FF, 0xFFB454, 0xF5B52E, 0xFF6868};
+    int ids[6], n = 0;
+    ftype_t t = type_of(e->name, e->dir);
+    if (!empty)
+    {
+        if (!e->dir) ids[n++] = ACT_OPEN;
+        if (t == T_AUDIO) ids[n++] = ACT_PLAY;
+        ids[n++] = ACT_INFO;
+        if (!read_only) ids[n++] = ACT_RENAME;
+    }
+    if (!read_only) ids[n++] = ACT_NEWDIR;
+    if (!read_only && !empty) ids[n++] = ACT_DELETE;
+    if (!n) return -1;
+    int sel = 0, h = 34 + n * 26;
+    uint16_t *bg = heap_caps_malloc(SCREEN_W * SCREEN_H * 2, MALLOC_CAP_SPIRAM);
+    if (bg) memcpy(bg, lcd_framebuffer(), SCREEN_W * SCREEN_H * 2);
+    for (int step = 1; step <= 5; step++)   // slide up
+    {
+        if (bg) memcpy(lcd_framebuffer(), bg, SCREEN_W * SCREEN_H * 2);
+        gfx_round_rect(6, SCREEN_H - h * step / 5, SCREEN_W - 12, h + 12, 14, C_HEADER);
+        lcd_flush();
+    }
     while (1)
     {
-        gfx_round_rect(70, 60, 180, 120, 12, C_ACCENT);
-        gfx_round_rect(72, 62, 176, 116, 10, C_HEADER);
-        gfx_text(84, 68, e->name, F_BOLD_S, C_ACCENT, 152);
-        for (int i = first; i < 3; i++)
+        if (bg) memcpy(lcd_framebuffer(), bg, SCREEN_W * SCREEN_H * 2);
+        int y = SCREEN_H - h;
+        gfx_round_rect(6, y, SCREEN_W - 12, h + 12, 14, C_HEADER);
+        gfx_round_rect(SCREEN_W / 2 - 16, y + 5, 32, 4, 2, C_DIM);   // the little handle
+        icon_big(16, y + 10, t);
+        gfx_text(48, y + 15, e->name, F_BOLD_S, C_WHITE, SCREEN_W - 70);
+        for (int i = 0; i < n; i++)
         {
-            int y = 90 + (i - first) * 28;
+            int ry = y + 40 + i * 26;
             bool hl = i == sel;
-            if (hl) gfx_round_rect(80, y, 160, 24, 8, i == 2 ? C_RED : C_ACCENT);
-            else gfx_round_rect(80, y, 160, 24, 8, C_CARD);
-            gfx_text_center(160, y + 4, items[i], F_NORMAL, hl ? C_SEL_TEXT : (i == 2 ? C_RED : C_TEXT));
+            uint16_t c = HEX(cols[ids[i]]);
+            if (hl) gfx_round_rect(14, ry - 3, SCREEN_W - 28, 24, 8, C_CARD2);
+            gfx_circle(30, ry + 8, 6, c);
+            gfx_text(46, ry, names[ids[i]], F_NORMAL, hl ? C_WHITE : C_TEXT, 0);
+            if (hl) gfx_triangle(SCREEN_W - 30, ry + 3, SCREEN_W - 30, ry + 13, SCREEN_W - 24, ry + 8, c);
         }
         lcd_flush();
         input_event_t ev;
         while ((ev = get_input()) == EV_NONE) vTaskDelay(pdMS_TO_TICKS(10));
-        if (ev == EV_UP && sel > first) { sel--; snd_move(); }
-        else if (ev == EV_DOWN && sel < 2) { sel++; snd_move(); }
-        else if (ev == EV_STOP) { snd_back(); return -1; }
-        else if (ev == EV_SELECT) { snd_select(); return sel; }
+        if (ev == EV_UP && sel > 0) { sel--; snd_move(); }
+        else if (ev == EV_DOWN && sel < n - 1) { sel++; snd_move(); }
+        else if (ev == EV_STOP || ev == EV_SELECT_LONG || ev == EV_START) { snd_back(); free(bg); return -1; }
+        else if (ev == EV_SELECT) { snd_select(); free(bg); return ids[sel]; }
     }
+}
+
+// a song: the Media Player opens and plays it (it reads this from NVS "bgm", like when the music goes on)
+static void play_in_player(const char *full, const ent_t *e)
+{
+    const char *ext = strrchr(e->name, '.');
+    int kind = 0;
+    if (ext && !strcasecmp(ext, ".wav")) kind = 1;
+    if (ext && (!strcasecmp(ext, ".mid") || !strcasecmp(ext, ".midi"))) kind = 2;
+    nvs_handle_t h;
+    if (nvs_open("bgm", NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_i32(h, "on", 1);
+    nvs_set_str(h, "path", full);
+    nvs_set_str(h, "title", e->name);
+    nvs_set_i32(h, "kind", kind);
+    nvs_set_i32(h, "ms", 0);
+    nvs_commit(h);
+    nvs_close(h);
+    const esp_partition_t *pp = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, "player");
+    if (!pp || esp_ota_set_boot_partition(pp) != ESP_OK) { show_message("No Media Player", NULL, NULL, C_RED, 1200); return; }
+    show_message("Opening the Media Player", e->name, NULL, C_ACCENT, 400);
+    esp_restart();
 }
 
 // Browses one drive; returns when you press B in its top folder.
@@ -394,49 +543,54 @@ static void browse(const char *root, const char *drive_name)
 {
     char path[256];
     strlcpy(path, root, sizeof(path));
+    bool read_only = !strcmp(root, "/code");
     int sel = 0, top = 0;
-    const int ROWS = 8, RH = 22;
-    load_dir(path);
+    const int ROWS = 5, RH = 34, Y0 = 50;
+    load_sorted(path);
     while (1)
     {
         if (sel >= nents) sel = nents ? nents - 1 : 0;
         if (sel < top) top = sel;
         if (sel >= top + ROWS) top = sel - ROWS + 1;
         gfx_clear(C_BG);
-        // header: drive + folder (the end of the path if it's long)
-        char title[64];
-        const char *sub = path + strlen(root);
-        snprintf(title, sizeof(title), "%s%s", drive_name, *sub ? sub : "");
-        const char *t = title;
-        while (gfx_text_width(t, F_BOLD_S) > 270) t++;
-        draw_header(t, C_ACCENT);
+        draw_header("FILES", C_ACCENT);
+        breadcrumb(drive_name, path + strlen(root));
+        // the sort chip on the right
+        const char *sc = SORT_NAME[sort_mode];
+        int sw = gfx_text_width(sc, F_SMALL) + 22;
+        gfx_round_rect(SCREEN_W - 6 - sw, 28, sw, 17, 8, C_CARD);
+        for (int k = 0; k < 3; k++) gfx_rect(SCREEN_W - sw + 1, 32 + k * 3, 8 - k * 2, 1, C_MUTED);
+        gfx_text(SCREEN_W - sw + 12, 29, sc, F_SMALL, C_MUTED, 0);
         if (nents == 0)
         {
-            gfx_text_center(SCREEN_W / 2, 90, "This folder is empty", F_BOLD, C_MUTED);
-            gfx_text_center(SCREEN_W / 2, 114, "Nothing to see here... *crickets*", F_SMALL, C_DIM);
+            icon_big(SCREEN_W / 2 - 13, 80, T_DIR);
+            gfx_text_center(SCREEN_W / 2, 116, "This folder is empty", F_BOLD, C_MUTED);
+            gfx_text_center(SCREEN_W / 2, 140, "Hold the click to make a folder", F_SMALL, C_DIM);
         }
         for (int r = 0; r < ROWS && top + r < nents; r++)
         {
-            int i = top + r, y = 27 + r * RH;
+            int i = top + r, y = Y0 + r * RH;
             bool hl = i == sel;
-            uint16_t bg = hl ? C_ACCENT : C_BG;
-            if (hl) gfx_round_rect(4, y, SCREEN_W - 12, RH - 2, 7, C_ACCENT);
-            file_icon(10, y + 3, type_of(ents[i].name, ents[i].dir), bg);
-            char sz[20] = "";
+            ftype_t t = type_of(ents[i].name, ents[i].dir);
+            if (hl) gfx_round_rect(4, y - 1, SCREEN_W - 14, RH, 10, C_ACCENT);
+            gfx_round_rect(6, y + 1, SCREEN_W - 18, RH - 4, 9, hl ? C_CARD2 : C_CARD);
+            icon_big(12, y + 3, t);
+            gfx_text(46, y + 2, ents[i].name, F_NORMAL, hl ? C_WHITE : C_TEXT, SCREEN_W - 76);
+            char sub[48], sz[20] = "";
             if (!ents[i].dir) fmt_size(sz, sizeof(sz), ents[i].size);
-            int sw = gfx_text_width(sz, F_SMALL);
-            gfx_text(32, y + 2, ents[i].name, F_NORMAL, hl ? C_SEL_TEXT : C_TEXT, SCREEN_W - 52 - sw - 8);
-            if (sz[0]) gfx_text(SCREEN_W - 16 - sw, y + 4, sz, F_SMALL, hl ? C_SEL_TEXT : C_MUTED, 0);
+            snprintf(sub, sizeof(sub), "%s%s%s", type_name(t), sz[0] ? "  -  " : "", sz);
+            gfx_text(46, y + 18, sub, F_SMALL, hl ? C_ACCENT : C_DIM, 0);
+            if (ents[i].dir) gfx_triangle(SCREEN_W - 26, y + 10, SCREEN_W - 26, y + 20, SCREEN_W - 21, y + 15, hl ? C_ACCENT : C_DIM);
         }
         if (nents > ROWS)
         {
             int track = ROWS * RH - 4, bh = track * ROWS / nents;
             if (bh < 10) bh = 10;
-            gfx_round_rect(SCREEN_W - 6, 28, 3, track, 1, C_LINE);
-            gfx_round_rect(SCREEN_W - 6, 28 + (track - bh) * sel / (nents - 1), 3, bh, 1, C_ACCENT);
+            gfx_round_rect(SCREEN_W - 6, Y0, 3, track, 1, C_LINE);
+            gfx_round_rect(SCREEN_W - 6, Y0 + (track - bh) * sel / (nents - 1), 3, bh, 1, C_ACCENT);
         }
-        char foot[64];
-        snprintf(foot, sizeof(foot), "%d items   Click: open   Hold: menu   B: up", nents);
+        char foot[72];
+        snprintf(foot, sizeof(foot), "%d items   click: open   hold: actions   SELECT: sort", nents);
         draw_footer(foot);
         lcd_flush();
 
@@ -446,6 +600,14 @@ static void browse(const char *root, const char *drive_name)
         if (ev == EV_DOWN && nents) { sel = (sel + 1) % nents; snd_move(); continue; }
         if (ev == EV_LEFT) { sel = sel > ROWS ? sel - ROWS : 0; snd_move(); continue; }
         if (ev == EV_RIGHT && nents) { sel = sel + ROWS < nents ? sel + ROWS : nents - 1; snd_move(); continue; }
+        if (ev == EV_OPTION)
+        {
+            sort_mode = (sort_mode + 1) % 3;
+            qsort(ents, nents, sizeof(ent_t), ent_cmp_mode);
+            sel = top = 0;
+            snd_move();
+            continue;
+        }
         if (ev == EV_STOP)
         {
             snd_back();
@@ -455,13 +617,15 @@ static void browse(const char *root, const char *drive_name)
             char came_from[128];
             strlcpy(came_from, slash + 1, sizeof(came_from));
             *slash = 0;
-            load_dir(path);
+            load_sorted(path);
             sel = top = 0;
             for (int i = 0; i < nents; i++) if (!strcmp(ents[i].name, came_from)) sel = i;
             continue;
         }
-        if (!nents || (ev != EV_SELECT && ev != EV_SELECT_LONG && ev != EV_START)) continue;
-        ent_t *e = &ents[sel];
+        if (ev != EV_SELECT && ev != EV_SELECT_LONG && ev != EV_START) continue;
+        if (!nents && ev == EV_SELECT) continue;
+        ent_t none = {.name = "(this folder)", .dir = true, .size = 0};
+        ent_t *e = nents ? &ents[sel] : &none;
         char full[300];
         snprintf(full, sizeof(full), "%s/%s", path, e->name);
         if (ev == EV_SELECT && e->dir)
@@ -469,15 +633,44 @@ static void browse(const char *root, const char *drive_name)
             if (strlen(full) >= sizeof(path) - 1) continue;
             snd_select();
             strlcpy(path, full, sizeof(path));
-            load_dir(path);
+            load_sorted(path);
             sel = top = 0;
             continue;
         }
-        int action = ev == EV_SELECT ? 0 : file_menu(e);
-        if (action == 2 && !strncmp(path, "/code", 5)) { tune_wrong(); show_message("Read only", "The code can't be deleted here.", NULL, C_ORANGE, 1400); continue; }
-        if (action == 0 && !e->dir) open_file(full, e);
-        else if (action == 1) info_screen(full, e);
-        else if (action == 2)
+        int action = ev == EV_SELECT ? ACT_OPEN : action_sheet(e, read_only, nents == 0);
+        if (action == ACT_OPEN && !e->dir)
+        {
+            if (type_of(e->name, false) == T_AUDIO) play_in_player(full, e);
+            else open_file(full, e);
+        }
+        else if (action == ACT_PLAY) play_in_player(full, e);
+        else if (action == ACT_INFO) info_screen(full, e);
+        else if (action == ACT_RENAME)
+        {
+            char nn[64];
+            snprintf(nn, sizeof(nn), "%s", e->name);
+            if (keyboard_input("RENAME", e->name, nn, sizeof(nn), e->name, false) && nn[0] && strcmp(nn, e->name))
+            {
+                char to[320];
+                snprintf(to, sizeof(to), "%s/%s", path, nn);
+                if (rename(full, to) == 0) { snd_select(); show_message("Renamed", nn, NULL, C_GREEN, 900); }
+                else { tune_wrong(); show_message("Couldn't rename", nn, NULL, C_RED, 1300); }
+                load_sorted(path);
+            }
+        }
+        else if (action == ACT_NEWDIR)
+        {
+            char nn[64] = "";
+            if (keyboard_input("NEW FOLDER", "Its name", nn, sizeof(nn), "my folder", false) && nn[0])
+            {
+                char to[320];
+                snprintf(to, sizeof(to), "%s/%s", path, nn);
+                if (mkdir(to, 0777) == 0) { snd_select(); show_message("Folder made", nn, NULL, C_GREEN, 900); }
+                else { tune_wrong(); show_message("Couldn't make it", nn, NULL, C_RED, 1300); }
+                load_sorted(path);
+            }
+        }
+        else if (action == ACT_DELETE)
         {
             char line[80];
             snprintf(line, sizeof(line), "%s", e->name);
@@ -486,7 +679,7 @@ static void browse(const char *root, const char *drive_name)
                 int r = e->dir ? rmdir(full) : remove(full);
                 if (r == 0) { snd_delete(); show_message("Deleted", e->name, "Gone forever. Bye bye!", C_ORANGE, 1200); }
                 else { tune_wrong(); show_message("Couldn't delete", e->name, e->dir ? "Only empty folders can be deleted" : NULL, C_RED, 1600); }
-                load_dir(path);
+                load_sorted(path);
             }
         }
     }

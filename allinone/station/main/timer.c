@@ -8,6 +8,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_timer.h"
+#include "topbar.h"
 
 #define MAX_LAPS 30
 #define TABS 4
@@ -237,6 +238,37 @@ static void draw_alarm(void)
     draw_footer("Up/Down: change   Left/Right: h/min   Click: on/off");
 }
 
+// the top bar (all apps) shows the running timer / stopwatch: tell it after every change
+static void sync_bar(void)
+{
+    if (t_running && !t_paused)
+        topbar_set_timer((t_end - us()) / 1000, t_total / 1000, t_preset >= 0 ? PRESETS[t_preset].name : "Timer");
+    else topbar_set_timer(-1, 0, NULL);
+    topbar_set_stopwatch(sw_running ? sw_value() / 1000 : -1);
+}
+
+// came back to the Timer app: the timer / stopwatch kept running in the other apps
+static void restore_from_bar(void)
+{
+    int64_t left = topbar_timer_left_ms(), sw = topbar_stopwatch_ms();
+    if (left > 0 && !t_running)
+    {
+        t_total = topbar_timer_total_ms() * 1000;
+        if (t_total < left * 1000) t_total = left * 1000;
+        t_end = us() + left * 1000;
+        t_running = true;
+        t_paused = false;
+        t_preset = -1;
+        for (int i = 0; i < PRESET_N; i++) if (!strcmp(topbar_timer_name(), PRESETS[i].name)) t_preset = i;
+    }
+    if (sw >= 0 && !sw_running)
+    {
+        sw_running = true;
+        sw_acc = 0;
+        sw_start = us() - sw * 1000;
+    }
+}
+
 // The big "TIME'S UP" moment: flashing screen + beeping until you press something.
 static void alarm(const char *title)
 {
@@ -276,14 +308,19 @@ void timer_app(void)
     int tab = 0;
     int64_t last_draw = 0;
     bool dirty = true;
+    topbar_own_alarm(true);   // in here the Timer app rings itself
+    topbar_suppress(true);    // and shows the times itself
+    restore_from_bar();
+    if (t_running) tab = 1;
     while (1)
     {
+        bool was_t = t_running && !t_paused, was_sw = sw_running;
         // something finished?
         if (t_running && !t_paused)
         {
             int s = (int)((t_end - us() + 999999) / 1000000);
             if (s <= 10 && s > 0 && s != t_last_tick) { t_last_tick = s; sfx_tone(s <= 3 ? 1200 : 900, 25); }   // tick tock
-            if (us() >= t_end) { t_running = false; tab = 1; alarm("TIME'S UP!"); dirty = true; }
+            if (us() >= t_end) { t_running = false; sync_bar(); tab = 1; alarm("TIME'S UP!"); dirty = true; }
         }
         if (f_running && !f_paused && us() >= f_end)
         {
@@ -394,6 +431,7 @@ void timer_app(void)
             else if (ev == EV_SELECT) { a_on = !a_on; a_fired_day = -1; sfx_tone(a_on ? 1046 : 520, 50); }
         }
 
+        if (was_t != (t_running && !t_paused) || was_sw != sw_running) sync_bar();
         bool moving = (tab == 0 && sw_running) || (tab == 1 && t_running && !t_paused) || (tab == 2 && f_running && !f_paused);
         if (dirty || now_ms() - last_draw > (moving ? 30 : 400))
         {

@@ -488,6 +488,18 @@ bool link_rec_stop(lk_rec_t *out)
     return true;
 }
 
+bool link_ai_set(int mode)
+{
+    return link_call(LK_AI_SET, mode, NULL, 0, NULL, 0, NULL, NULL, 800) == 0;
+}
+
+bool link_ai_result(lk_ai_t *out)
+{
+    int n = 0;
+    memset(out, 0, sizeof(*out));
+    return link_call(LK_AI_RESULT, 0, NULL, 0, out, sizeof(*out), &n, NULL, 500) == 0 && n >= 8;
+}
+
 bool link_rec_status(lk_rec_t *out)
 {
     lk_rec_t r;

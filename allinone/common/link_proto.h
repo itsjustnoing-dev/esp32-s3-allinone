@@ -59,6 +59,8 @@ enum {
     LK_REC_START,         // data = lk_rec_start_t -> data = path of the new video
     LK_REC_STOP,          // -> lk_rec_t (what got recorded)
     LK_REC_STATUS,        // -> lk_rec_t
+    LK_AI_SET,            // arg = LKA_... (what the AI looks for)
+    LK_AI_RESULT,         // -> lk_ai_t (what it found in the newest picture)
 };
 
 // camera settings (LK_CAM_SET)
@@ -73,6 +75,27 @@ enum {
     LKC_QUALITY,          // JPEG quality 6 (best) .. 30
     LKC_FLASH,            // the white light (RGB LED of the camera board): 0 off, 1 only for photos, 2 always on
 };
+
+// the AI on the camera board (ESP-DL): faces (with a mood guess) or hands (with the gesture)
+enum { LKA_OFF = 0, LKA_FACE, LKA_HAND };
+enum { LKM_NEUTRAL = 0, LKM_HAPPY, LKM_SURPRISED, LKM_LAUGH };   // face moods (a guess from the face points)
+// hand gestures, in the order of the ESP-DL model
+enum { LKG_ONE = 0, LKG_TWO, LKG_THREE, LKG_FOUR, LKG_FIVE, LKG_LIKE, LKG_OK, LKG_OTHER, LKG_CALL, LKG_DISLIKE, LKG_NONE };
+#define LK_AI_MAX 4
+typedef struct __attribute__((packed)) {
+    int16_t x0, y0, x1, y1;   // the box, in the 320x240 preview picture
+    int16_t kp[10];           // face: left eye, right eye, nose, mouth left, mouth right (x, y each)
+    uint8_t score;            // 0..100: how sure it is that this is a face / hand
+    uint8_t label;            // face: LKM_..., hand: LKG_...
+    uint8_t label_score;      // 0..100
+    uint8_t rsv;
+} lk_ai_obj_t;
+typedef struct __attribute__((packed)) {
+    uint32_t number;          // which camera picture it looked at
+    uint16_t ms;              // how long the thinking took
+    uint8_t mode, count;
+    lk_ai_obj_t obj[LK_AI_MAX];
+} lk_ai_t;
 
 // photo sizes
 enum { LKP_HD = 0, LKP_SMALL, LKP_MEDIUM, LKP_FULL };   // 1600x1200 / 320x240 / 800x600 / 2048x1536

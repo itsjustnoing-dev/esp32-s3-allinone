@@ -12,6 +12,7 @@
 #include "link.h"
 #include "ui.h"
 #include "esp_jpeg_dec.h"
+#include "topbar.h"
 #include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -366,6 +367,7 @@ void app_camera(void)
 {
     sd_mount();   // starts the link to the camera board
     if (!wait_for_board()) return;
+    topbar_suppress(true);   // full screen camera: no top bar over the buttons
     pic = jpeg_calloc_align(SCREEN_W * SCREEN_H * 2, 16);
     jpg = heap_caps_malloc(JPG_MAX, MALLOC_CAP_SPIRAM);
     jpeg_dec_config_t cfg = DEFAULT_JPEG_DEC_CONFIG();
@@ -500,6 +502,7 @@ void app_camera(void)
         else vTaskDelay(pdMS_TO_TICKS(4));
     }
 out:
+    topbar_suppress(false);
     if (set_val[S_FLASH] == 2) link_cam_set(LKC_FLASH, 0);   // don't leave the flashlight on
     if (dec) jpeg_dec_close(dec);
     dec = NULL;

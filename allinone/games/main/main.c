@@ -10,6 +10,7 @@
 #include "nvs.h"
 #include "mpu.h"
 #include "touch.h"
+#include "topbar.h"
 
 typedef struct {
     const char *name;
@@ -58,6 +59,7 @@ static void run_chip(void) { app_drums(3); }
 // Studio: the "make things" apps (opened from the Boot Manager)
 static const game_t studio[] = {
     {"Camera", "Photos, video, slow-mo, time-lapse (camera board)", NULL, NULL, app_camera, 33},
+    {"AI Vision", "Tiny AI: faces + mood, hand gestures (camera board)", NULL, NULL, app_aivision, 39},
     {"Paint", "Draw and save PNG pictures on the SD card", NULL, NULL, app_paint, 17},
     {"Notepad", "Type texts, saved in /texts on the SD card", NULL, NULL, app_notes, 19},
     {"Beat Lab", "Electronic drum machine: beats and songs", NULL, NULL, run_beatlab, 18},
@@ -311,6 +313,15 @@ static void icon(int i, int cx, int cy, uint16_t fg, uint16_t bg)
         gfx_round_rect(cx - 15, cy - 9, 18, 18, 4, C_WHITE); gfx_circle(cx - 10, cy - 4, 2, C_RED); gfx_circle(cx - 3, cy + 3, 2, C_RED);
         gfx_round_rect(cx + 1, cy - 13, 15, 15, 3, C_YELLOW); gfx_circle(cx + 8, cy - 6, 2, C_SEL_TEXT);
         break;
+    case 39: // AI Vision: a face in scanner brackets
+        gfx_circle(cx, cy, 9, HEX(0xF2C9A0));
+        gfx_circle(cx - 3, cy - 2, 1, C_SEL_TEXT); gfx_circle(cx + 3, cy - 2, 1, C_SEL_TEXT);
+        gfx_circle(cx, cy + 3, 3, C_SEL_TEXT); gfx_rect(cx - 3, cy, 7, 3, HEX(0xF2C9A0));
+        gfx_rect(cx - 15, cy - 14, 7, 2, C_ACCENT); gfx_rect(cx - 15, cy - 14, 2, 7, C_ACCENT);
+        gfx_rect(cx + 8, cy - 14, 7, 2, C_ACCENT); gfx_rect(cx + 13, cy - 14, 2, 7, C_ACCENT);
+        gfx_rect(cx - 15, cy + 12, 7, 2, C_ACCENT); gfx_rect(cx - 15, cy + 7, 2, 7, C_ACCENT);
+        gfx_rect(cx + 8, cy + 12, 7, 2, C_ACCENT); gfx_rect(cx + 13, cy + 7, 2, 7, C_ACCENT);
+        break;
     case 18: // Drum Machine: a grid of pads
         for (int r = 0; r < 3; r++)
             for (int c = 0; c < 4; c++)
@@ -411,6 +422,7 @@ void app_main(void)
         esp_ota_set_boot_partition(bm);
 
     if (nvs_flash_init() != ESP_OK) { nvs_flash_erase(); nvs_flash_init(); }
+    topbar_init();
     lcd_init();
     input_init();
     sfx_init();

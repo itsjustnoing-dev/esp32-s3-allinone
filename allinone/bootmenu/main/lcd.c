@@ -1,5 +1,6 @@
 // ILI9341 driver: a full framebuffer in PSRAM, streamed over SPI with DMA.
 #include "lcd.h"
+#include "topbar.h"
 #include "board.h"
 #include <string.h>
 #include "driver/spi_master.h"
@@ -141,5 +142,7 @@ void lcd_flush_rows(int y0, int y1)
 
 void lcd_flush(void)
 {
+    bool bar = topbar_overlay_begin();   // the top bar (timer / clock / music) goes on top for this picture
     lcd_flush_rows(0, SCREEN_H);
+    if (bar) topbar_overlay_end();
 }

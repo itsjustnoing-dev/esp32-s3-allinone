@@ -379,6 +379,7 @@ static bool sound_open(void)
     sc.clk_cfg.mclk_multiple = I2S_MCLK_MULTIPLE_256;
     i2s_channel_init_std_mode(tx, &sc);
     i2s_channel_enable(tx);
+    sys_i2s_soft_pins(PIN_I2S_MCLK, PIN_I2S_BCLK, PIN_I2S_LRCK, PIN_I2S_DOUT);
     return true;
 }
 

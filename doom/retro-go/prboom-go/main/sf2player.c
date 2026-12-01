@@ -105,7 +105,16 @@ static const void *sf2_registersong(const void *data, unsigned len)
     int ch = 0, prog = 0, notes = 0;
     unsigned first = 0, length = 0;
     if (m) tml_get_info(m, &ch, &prog, &notes, &first, &length);
-    printf("[sf2music] song: %u bytes of MIDI -> %s, %d notes, %u s\n", len, m ? "OK" : "FAILED", notes, length / 1000);
+    double sp = sf2_next_is_mus ? SPEED_MUS : 1.0;
+    printf("[sf2music] song: %u bytes of %s -> %s, %d notes, %u s, speed %.2f\n", len, sf2_next_is_mus ? "MUS" : "MIDI",
+           m ? "OK" : "FAILED", notes, (unsigned)(length / 1000 / sp), sp);
+    if (m)
+    {
+        int k = 0;
+        for (int i = 0; i < 16; i++) if (!speeds[i].h) { k = i; break; }
+        speeds[k].h = m;
+        speeds[k].speed = sp;
+    }
     return m;
 }
 

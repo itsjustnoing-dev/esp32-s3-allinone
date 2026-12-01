@@ -1,6 +1,7 @@
 // Pause menu, game-over panel, high scores, switching programs.
 #include "games.h"
 #include "link.h"
+#include "transition.h"
 #include <stdio.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
@@ -30,8 +31,7 @@ static void black_message(const char *line1, const char *line2)
 
 void exit_to_bootmenu(void)
 {
-    black_message("Loading...", "Back to the Boot Manager");
-    vTaskDelay(pdMS_TO_TICKS(250));
+    trans_home();   // the game darkens, the "Home" card zooms in
     const esp_partition_t *bm = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, NULL);
     if (bm) esp_ota_set_boot_partition(bm);
     esp_restart();

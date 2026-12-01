@@ -2,6 +2,8 @@
 // Everything works with the joystick / buttons AND with touch:
 //   tap = press that thing, swipe right = back, swipe up / down = scroll lists.
 #include "ui.h"
+#include "nvs.h"
+#include "transition.h"
 #include "gfx.h"
 #include "audio.h"
 #include "enhance.h"
@@ -357,13 +359,60 @@ static void draw_mini_player(void)
 
 // ------------------------------------------------------------------ exit to Boot Manager
 
+// The song that plays when you leave goes on in the background on the home screen (Boot Manager bgmusic.c),
+// and comes back here at the same place when you open the Media Player again. NVS "bgm".
+static void bgm_save(void)
+{
+    audio_status_t a;
+    audio_get_status(&a);
+    const song_t *s = a.song_index >= 0 ? library_get(a.song_index) : NULL;
+    nvs_handle_t h;
+    if (nvs_open("bgm", NVS_READWRITE, &h) != ESP_OK) return;
+    bool on = s && a.state == PLAYER_PLAYING && a.sample_rate;
+    nvs_set_i32(h, "on", on);
+    if (on)
+    {
+        nvs_set_str(h, "path", s->path);
+        nvs_set_str(h, "title", a.title[0] ? a.title : s->name);
+        nvs_set_i32(h, "kind", s->kind);
+        nvs_set_i32(h, "ms", (int32_t)((uint64_t)a.pos_frames * 1000 / a.sample_rate));
+        nvs_set_i32(h, "vol", cfg.volume);
+    }
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+static void bgm_resume(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("bgm", NVS_READWRITE, &h) != ESP_OK) return;
+    int32_t on = 0, ms = 0;
+    char path[256];
+    size_t len = sizeof(path);
+    nvs_get_i32(h, "on", &on);
+    nvs_get_i32(h, "ms", &ms);
+    bool have = on && nvs_get_str(h, "path", path, &len) == ESP_OK;
+    nvs_set_i32(h, "on", 0);   // the Media Player owns the music now
+    nvs_commit(h);
+    nvs_close(h);
+    if (!have) return;
+    for (int i = 0; i < library_count(); i++)
+        if (!strcmp(library_get(i)->path, path))
+        {
+            audio_play_at(i, (uint32_t)ms);
+            lib_sel = i;
+            keep_visible(&lib_sel, &lib_top, library_count());
+            screen = SCR_PLAYER;
+            player_btn = 2;
+            return;
+        }
+}
+
 static void exit_to_bootmenu(void)
 {
-    gfx_clear(HEX(0x000000));
-    gfx_text_center(SCREEN_W / 2, 104, "Loading...", F_BOLD, C_WHITE);
-    gfx_text_center(SCREEN_W / 2, 128, "Back to the home screen", F_SMALL, HEX(0x7A7A7A));
-    lcd_flush();
+    bgm_save();
     audio_stop();
+    trans_home();   // the player darkens, the "Home" card zooms in
     remote_stop();
     vTaskDelay(pdMS_TO_TICKS(250));
     const esp_partition_t *bm = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, NULL);
@@ -1129,6 +1178,7 @@ void ui_init(bool sd_ok)
     eq_set_mono(cfg.mono);
     if (cfg.bluetooth)
         remote_start();
+    if (sd_ok) bgm_resume();
     dirty = true;
 }
 

@@ -32,6 +32,9 @@
 #include "input.h"
 #include "tests.h"
 #include "lock.h"
+#include "topbar.h"
+#include "bgmusic.h"
+#include "transition.h"
 #include "jokes.h"
 #include "touch.h"
 #include "link.h"
@@ -137,13 +140,16 @@ static void message_screen(const char *line1, const char *line2)
     lcd_flush();
 }
 
+static void draw_glyph(int i, int cx, int cy);
+static int launch_i;
+static void launch_glyph(int cx, int cy) { draw_glyph(launch_i, cx, cy); }
+
 static void start_entry(int i)
 {
     const entry_t *e = &entries[i];
     const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, e->partition);
-    char line[48];
-    snprintf(line, sizeof(line), "Starting %s...", e->title);
-    message_screen("Loading...", line);
+    launch_i = i;
+    if (p) trans_launch(e->title, e->color, launch_glyph);   // the tile grows to the full screen
     if (!p || esp_ota_set_boot_partition(p) != ESP_OK)
     {
         message_screen("Not installed", "This program isn't on the flash yet.");
@@ -153,6 +159,7 @@ static void start_entry(int i)
     }
     nvs_put("bootmenu", "last", i);
     nvs_put("bootmenu", "mode", e->mode);   // tell the program which part to open
+    bgm_before_switch();                    // the music goes on from here (in the Media Player / back home)
     vTaskDelay(pdMS_TO_TICKS(150));
     esp_restart(); // fresh RAM for the next program
 }
@@ -399,8 +406,18 @@ static void draw_home(void)
     gfx_rect(0, 222, SCREEN_W, 18, C_BAR);
     const entry_t *e = &entries[sel];
     bool missing = e->partition && !app_installed(e->partition);
-    gfx_text_center(SCREEN_W / 2, 224, missing ? "(not installed yet)" : e->subtitle, F_SMALL, missing ? C_DIM : C_TEXT);
-    lcd_flush();
+    if (bgm_active() && (esp_timer_get_time() / 4000000) % 2)
+    {
+        // every other 4 seconds: the music that plays
+        char t[96];
+        snprintf(t, sizeof(t), "%s  %s   (SELECT: %s)", bgm_paused() ? "||" : "~", bgm_title()[0] ? bgm_title() : "Music",
+                 bgm_paused() ? "play" : "pause");
+        gfx_text_center(SCREEN_W / 2, 224, t, F_SMALL, HEX(0xFF7EB6));
+    }
+    else gfx_text_center(SCREEN_W / 2, 224, missing ? "(not installed yet)" : e->subtitle, F_SMALL, missing ? C_DIM : C_TEXT);
+    static bool first = true;
+    if (first) { first = false; trans_fade_in(); }   // the home screen fades in
+    else lcd_flush();
 }
 
 // ---------------------------------------------------------------- System Information
@@ -478,6 +495,7 @@ static const row_t rows[] = {
     {R_CHOICE, "Color theme", SYS_THEME},
     {R_CHOICE, "Clock", SYS_CLOCK24},
     {R_CHOICE, "Status bar", SYS_STATUSBAR},
+    {R_CHOICE, "Top bar in every app", SYS_TOPBAR},
     {R_HEAD, "MEDIA PLAYER", 0},
     {R_CHOICE, "Start volume", SYS_VOLUME},
     {R_HEAD, "CAMERA BOARD WIRES", 0},
@@ -511,6 +529,7 @@ static void choice_text(int id, char *out, int size)
     case SYS_THEME: snprintf(out, size, "%s", sys_theme_name[v >= 0 && v < SYS_THEMES ? v : 0]); break;
     case SYS_CLOCK24: snprintf(out, size, "%s", v ? "24 hours" : "12 hours"); break;
     case SYS_STATUSBAR: snprintf(out, size, "%s", v ? "Only the clock" : "Clock + icons"); break;
+    case SYS_TOPBAR: snprintf(out, size, "%s", v == 1 ? "Always (+ clock)" : v == 2 ? "Off" : "When a timer runs"); break;
     case SYS_VOLUME: if (v < 0) snprintf(out, size, "Like last time"); else snprintf(out, size, "%d%%", v); break;
     case SYS_LINK_SPEED: { static const char *n[] = {"8 MHz (safe)", "20 MHz", "26.7 MHz", "40 MHz (fast)"}; snprintf(out, size, "%s", n[v >= 0 && v < 4 ? v : 2]); break; }
     default: snprintf(out, size, "%d", v);
@@ -538,6 +557,7 @@ static int choice_step(int id, int v, int dir)
         return n;
     }
     case SYS_LINK_SPEED: return (v + dir + 4) % 4;
+    case SYS_TOPBAR: return (v + dir + 3) % 3;
     }
     return v;
 }
@@ -795,6 +815,9 @@ void app_main(void)
         nvs_flash_init();
     }
     apply_theme();
+    topbar_init();
+    topbar_hide_clock(true);   // the home screen shows the clock itself
+    bgm_init();
     gfx_clear(C_BG);
     lcd_flush();
     input_init();
@@ -819,6 +842,7 @@ void app_main(void)
     start_storage();
     touch_init();
     lock_at_start(accent);   // the password (only after a real power-on)
+    bgm_resume();            // the song from the Media Player goes on
     sel = nvs_get("bootmenu", "last", 0);
     if (sel < 0 || sel >= ENTRY_COUNT) sel = 0;
 
@@ -865,6 +889,7 @@ void app_main(void)
         }
         else if (ev == EV_DOWN) sel = sel + COLS < ENTRY_COUNT ? sel + COLS : sel % COLS;
         else if (ev == EV_SELECT) open_entry(sel);
+        else if (ev == EV_OPTION && bgm_active()) bgm_toggle();   // SELECT: pause / play the music
         else if (ev == EV_OPTION || ev == EV_SELECT_LONG) settings_screen();
 
         // touch: tap an app to open it
@@ -894,7 +919,8 @@ void app_main(void)
             next_link = now + 2000000;
             if (check_link()) dirty = true;
         }
-        if (now >= next_clock) { next_clock = now + 15000000; dirty = true; }   // the clock in the status bar
+        bool live = bgm_active() || topbar_alarm_on() || topbar_timer_left_ms() >= 0 || topbar_stopwatch_ms() >= 0;   // the top bar ticks
+        if (now >= next_clock) { next_clock = now + (live ? 1000000 : 15000000); dirty = true; }   // the clock in the status bar
         if (dirty)
         {
             draw_home();

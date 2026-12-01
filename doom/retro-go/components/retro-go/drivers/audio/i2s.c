@@ -122,6 +122,15 @@ static bool driver_init(int device, int sample_rate)
                 .data_out_num = RG_GPIO_SND_I2S_DATA,
                 .data_in_num = GPIO_NUM_NC
             });
+        #ifdef RG_ALLINONE
+            // softer edges on the breadboard wires to the ES7148 (sharp edges ring = pops)
+            gpio_set_drive_capability(RG_GPIO_SND_I2S_BCK, GPIO_DRIVE_CAP_1);
+            gpio_set_drive_capability(RG_GPIO_SND_I2S_WS, GPIO_DRIVE_CAP_1);
+            gpio_set_drive_capability(RG_GPIO_SND_I2S_DATA, GPIO_DRIVE_CAP_1);
+            #ifdef RG_GPIO_SND_I2S_MCK
+            gpio_set_drive_capability(RG_GPIO_SND_I2S_MCK, GPIO_DRIVE_CAP_1);
+            #endif
+        #endif
         }
         if (ret != ESP_OK)
             state.last_error = esp_err_to_name(ret);

@@ -2,6 +2,8 @@
 //   1. Clock + weather now     2. Everything at once (time, outside, room)     3. Today + the next days
 // START = settings, click = "click here" link (no WiFi) / update weather, B or GPIO3 = back to the Boot Manager.
 #include "station.h"
+#include "topbar.h"
+#include "transition.h"
 #include <stdio.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
@@ -19,11 +21,7 @@ int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 
 void exit_to_bootmenu(void)
 {
-    gfx_clear(HEX(0x000000));
-    gfx_text_center(SCREEN_W / 2, 104, "Loading...", F_BOLD, C_WHITE);
-    gfx_text_center(SCREEN_W / 2, 128, "Back to the Boot Manager", F_SMALL, HEX(0x7A7A7A));
-    lcd_flush();
-    vTaskDelay(pdMS_TO_TICKS(250));
+    trans_home();   // the app darkens, the "Home" card zooms in
     const esp_partition_t *bm = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, NULL);
     if (bm) esp_ota_set_boot_partition(bm);
     esp_restart();
@@ -168,6 +166,7 @@ void app_main(void)
     if (bm && esp_ota_get_boot_partition() != bm) esp_ota_set_boot_partition(bm);
 
     if (nvs_flash_init() != ESP_OK) { nvs_flash_erase(); nvs_flash_init(); }
+    topbar_init();
 
     // Which tool did the Boot Manager ask for? (Weather Station, AI Assistant, Timer or File Explorer)
     int32_t mode = MODE_WEATHER;

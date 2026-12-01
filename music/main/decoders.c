@@ -31,6 +31,10 @@ static void (*close_fn)(void);
 
 #define MP3_IN_SIZE (16 * 1024)
 
+static long mp3_audio_start, mp3_file_size;   // for jumping to a position
+static uint64_t mp3_total;
+static int mp3_rate;
+
 static struct {
     FILE *f;
     mp3dec_t *dec;
@@ -251,6 +255,10 @@ static bool mp3_open(const char *path, decoder_info_t *info, char *err, int err_
     if (!total && fi.bitrate_kbps > 0) // constant bitrate estimate
         total = (uint64_t)(file_size - audio_start) * 8 * fi.hz / (fi.bitrate_kbps * 1000ULL);
 
+    mp3_audio_start = audio_start;
+    mp3_file_size = file_size;
+    mp3_total = total;
+    mp3_rate = fi.hz;
     info->sample_rate = fi.hz;
     info->total_frames = total;
     info->exact_length = exact;
@@ -321,8 +329,10 @@ static bool wav_open(const char *path, decoder_info_t *info, char *err, int err_
 #define MIDI_BLOCK 64
 #define MIDI_TAIL_MS 1500
 
+#ifndef NO_EMBEDDED_SOUNDFONT
 extern const uint8_t soundfont_start[] asm("_binary_soundfont_sf2_start");
 extern const uint8_t soundfont_end[] asm("_binary_soundfont_sf2_end");
+#endif
 
 static tsf *synth;
 static const char *synth_source = "";
@@ -366,8 +376,10 @@ static bool midi_load_soundfont(void)
     else if ((synth = load_flash_soundfont()))
         synth_source = "GM";
     // 3) small built-in fallback
+#ifndef NO_EMBEDDED_SOUNDFONT
     else if ((synth = tsf_load_memory(soundfont_start, soundfont_end - soundfont_start)))
         synth_source = "mini";
+#endif
     if (!synth)
         return false;
     tsf_set_max_voices(synth, 48);
@@ -480,6 +492,44 @@ bool decoder_open(const song_t *song, decoder_info_t *info, char *err, int err_l
 int decoder_read(int16_t *out, int max_frames)
 {
     return read_fn ? read_fn(out, max_frames) : 0;
+}
+
+// jump to a position (to continue a song after switching programs). Returns the frame it landed on.
+uint64_t decoder_seek_ms(uint32_t ms)
+{
+    if (read_fn == mp3_read && mp3.f && mp3_total && mp3_rate)
+    {
+        uint64_t frame = (uint64_t)ms * mp3_rate / 1000;
+        if (frame >= mp3_total) frame = mp3_total ? mp3_total - 1 : 0;
+        long off = mp3_audio_start + (long)((mp3_file_size - mp3_audio_start) * (double)frame / mp3_total);
+        fseek(mp3.f, off, SEEK_SET);
+        mp3.in_len = mp3.in_pos = 0;
+        mp3.eof = false;
+        mp3.pcm_frames = mp3.pcm_pos = 0;
+        return frame;   // (about: the decoder finds the next frame by itself)
+    }
+    if (read_fn == wav_read)
+    {
+        uint64_t frame = (uint64_t)ms * wav.sampleRate / 1000;
+        if (frame >= wav.totalPCMFrameCount) frame = 0;
+        return drwav_seek_to_pcm_frame(&wav, frame) ? frame : 0;
+    }
+    if (read_fn == midi_read && midi_first)
+    {
+        // run through the song without playing notes, but keep the instruments and controls
+        midi_ms = ms;
+        for (; midi_msg && midi_msg->time < ms; midi_msg = midi_msg->next)
+        {
+            if (midi_msg->type == TML_PROGRAM_CHANGE)
+                tsf_channel_set_presetnumber(synth, midi_msg->channel, midi_msg->program, midi_msg->channel == 9);
+            else if (midi_msg->type == TML_CONTROL_CHANGE)
+                tsf_channel_midi_control(synth, midi_msg->channel, midi_msg->control, midi_msg->control_value);
+            else if (midi_msg->type == TML_PITCH_BEND)
+                tsf_channel_set_pitchwheel(synth, midi_msg->channel, midi_msg->pitch_bend);
+        }
+        return (uint64_t)ms * MIDI_RATE / 1000;
+    }
+    return 0;
 }
 
 void decoder_close(void)

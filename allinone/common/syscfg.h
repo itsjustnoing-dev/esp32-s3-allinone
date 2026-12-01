@@ -28,6 +28,7 @@ typedef enum {
     SYS_CLOCK24,       // 1 = 24 hour clock
     SYS_STATUSBAR,     // what the Boot Manager status bar shows: 0 everything, 1 only the clock
     SYS_VOLUME,        // start volume of the Media Player 0..100 (-1 = keep the last one)
+    SYS_TOPBAR,        // the top bar (timer / clock / music): 0 only when something runs, 1 always, 2 off
     SYS_COUNT
 } sys_id_t;
 
@@ -37,7 +38,9 @@ static inline bool sys_on(sys_id_t id) { return sys_get(id) != 0; }
 void sys_reset(void);                  // everything back to the defaults (all modules on)
 int sys_default(sys_id_t id);
 int sys_link_hz(void);                 // the wire speed in Hz from SYS_LINK_SPEED
-void sys_board_led_off(void);          // the colored LED on the ESP board off (done once when settings load)
+void sys_board_led_off(void);
+// the 4 sound wires (ES7148): softer signal edges = no "ringing" on long breadboard wires (ringing = pops)
+void sys_i2s_soft_pins(int mck, int bck, int ws, int dout);          // the colored LED on the ESP board off (done once when settings load)
 
 // Theme colors (24-bit RGB): accent and a darker version
 unsigned sys_theme_rgb(int theme);

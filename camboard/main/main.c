@@ -270,6 +270,21 @@ static void record(camera_fb_t *fb)
     xSemaphoreGive(rec_mx);
 }
 
+// the AI (ai.cpp) gets a copy of the newest preview picture
+void ai_start(void);
+void ai_set_mode(int m);
+int ai_get(lk_ai_t *out);
+int cam_copy_latest(uint8_t *buf, int max, uint32_t *number)
+{
+    if (!cam_ok || !latest) return 0;
+    xSemaphoreTake(cam_mx, portMAX_DELAY);
+    int n = latest_len <= (uint32_t)max ? (int)latest_len : 0;
+    if (n) memcpy(buf, latest, n);
+    *number = latest_n;
+    xSemaphoreGive(cam_mx);
+    return n;
+}
+
 static void cam_task(void *arg)
 {
     while (!cam_ok) vTaskDelay(pdMS_TO_TICKS(200));
@@ -424,6 +439,7 @@ static int handle(const lk_hdr_t *q, const uint8_t *in, lk_hdr_t *r, uint8_t *ou
         close_all();
         flash_mode = 0;
         led_white(false);
+        ai_set_mode(LKA_OFF);   // the program that used the AI is gone
         if (rec.mode) { lk_rec_t tmp; rec_stop(&tmp); }   // the app that was recording is gone
         ESP_LOGI(TAG, "main ESP connected (it just started a program)");
         return 0;
@@ -551,6 +567,12 @@ static int handle(const lk_hdr_t *q, const uint8_t *in, lk_hdr_t *r, uint8_t *ou
         memcpy(out, photo_path, l + 1);
         return l + 1;
     }
+    case LK_AI_SET:
+        ai_set_mode(a);
+        ESP_LOGI(TAG, "AI mode %d", (int)a);
+        return 0;
+    case LK_AI_RESULT:
+        return ai_get((lk_ai_t *)out);
     case LK_CAM_FRAME:
     {
         if (!cam_ok) { r->status = ENODEV; return 0; }
@@ -656,6 +678,7 @@ void app_main(void)
     snap = heap_caps_malloc(PREVIEW_MAX, MALLOC_CAP_SPIRAM);
     xTaskCreatePinnedToCore(hw_task, "hw", 6144, NULL, 5, NULL, 0);
     xTaskCreatePinnedToCore(cam_task, "cam", 6144, NULL, 6, NULL, 0);
+    ai_start();
     uint32_t last_req = 0;
     while (1)
     {

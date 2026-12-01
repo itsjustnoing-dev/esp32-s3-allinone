@@ -8,6 +8,8 @@
 #include "lcd.h"
 #include "gfx.h"
 #include "input.h"
+#include "topbar.h"
+#include "nvs_flash.h"
 #include "storage.h"
 #include "library.h"
 #include "audio.h"
@@ -25,6 +27,8 @@ void app_main(void)
     if (bm && esp_ota_get_boot_partition() != bm)
         esp_ota_set_boot_partition(bm);
 
+    nvs_flash_init();
+    topbar_init();
     lcd_init();
     gfx_clear(HEX(0x091321));
     gfx_text_center(SCREEN_W / 2, 100, "MEDIA PLAYER", &font_VeraBold14, HEX(0x39D6C2));
