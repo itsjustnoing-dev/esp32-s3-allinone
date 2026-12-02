@@ -104,6 +104,22 @@ static void load_cal(void)
         calibrated = nvs_get_blob(h, "mpucal2", &cal, &len) == ESP_OK && len == sizeof(cal);
         nvs_close(h);
     }
+    // 2026-12-02: the saved setup on this device had left / right the wrong way round (tilt right = went left).
+    // Turn it around one time. (A new setup: Games > Spirit Level, hold the click.)
+    if (calibrated && nvs_open("games", NVS_READWRITE, &h) == ESP_OK)
+    {
+        int32_t done = 0;
+        nvs_get_i32(h, "mpufix1", &done);
+        if (!done)
+        {
+            for (int i = 0; i < 3; i++) cal.ex[i] = -cal.ex[i];
+            nvs_set_blob(h, "mpucal2", &cal, sizeof(cal));
+            nvs_set_i32(h, "mpufix1", 1);
+            nvs_commit(h);
+            ESP_LOGI(TAG, "tilt setup: left / right turned around");
+        }
+        nvs_close(h);
+    }
 }
 
 static void save_cal(void)

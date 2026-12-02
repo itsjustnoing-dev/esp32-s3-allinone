@@ -842,28 +842,6 @@ static int charge_ns(int pin, bool up)
     return t[4] * 1000 / CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ;
 }
 
-// the little colored LED on the board (WS2812 on GPIO48, or GPIO38 on newer boards): 24 x "0" = off
-static void rgb_led_off(int pin)
-{
-    gpio_config_t c = {.pin_bit_mask = 1ULL << pin, .mode = GPIO_MODE_OUTPUT};
-    gpio_config(&c);
-    gpio_set_level(pin, 0);
-    esp_rom_delay_us(400);
-    const uint32_t hi = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ * 35 / 100, lo = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ * 90 / 100;
-    portENTER_CRITICAL(&pin_mux);
-    for (int b = 0; b < 24; b++)
-    {
-        uint32_t t = esp_cpu_get_cycle_count();
-        gpio_ll_set_level(&GPIO, pin, 1);
-        while (esp_cpu_get_cycle_count() - t < hi) {}
-        t = esp_cpu_get_cycle_count();
-        gpio_ll_set_level(&GPIO, pin, 0);
-        while (esp_cpu_get_cycle_count() - t < lo) {}
-    }
-    portEXIT_CRITICAL(&pin_mux);
-    esp_rom_delay_us(400);
-}
-
 static void set_res(int i, int st, const char *txt, const char *why)
 {
     pres[i].st = st;
@@ -963,8 +941,7 @@ static void test_pins(void)
         printf("pincheck:   -> %s (%d%% of the bare pin)\n", pres[i].txt, t * 100 / ref);
     }
     pin_progress("switching the board LED off", 100);
-    rgb_led_off(48);
-    rgb_led_off(38);
+    sys_board_led_off();
     // the buttons + stick click back to normal, so B works on the result screen
     gpio_config_t io = {
         .pin_bit_mask = (1ULL << PIN_JOY_SW) | (1ULL << PIN_BTN_STOP) | (1ULL << PIN_BTN_A) | (1ULL << PIN_BTN_B) |

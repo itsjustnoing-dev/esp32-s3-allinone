@@ -7,6 +7,7 @@
 #include "hal/gpio_ll.h"
 #include "esp_cpu.h"
 #include "esp_rom_sys.h"
+#include "esp_attr.h"
 #include "freertos/FreeRTOS.h"
 #include "sdkconfig.h"
 
@@ -30,13 +31,10 @@ int sys_default(sys_id_t id) { return id < SYS_COUNT ? defs[id] : 0; }
 
 // The little colored LED on the ESP board (a WS2812 on GPIO48, or GPIO38 on newer boards) shares its pin with the
 // motion sensor wires. The sensor's signals can switch it on by accident (white, green...). 24 "0" bits = off.
-static void led_frame_off(int pin)
+// the 24 bits, from IRAM: running from flash, the first bit could come out too long = a "1" = the green part on
+static IRAM_ATTR void led_bits_zero(int pin)
 {
     static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
-    gpio_config_t c = {.pin_bit_mask = 1ULL << pin, .mode = GPIO_MODE_OUTPUT};
-    gpio_config(&c);
-    gpio_set_level(pin, 0);
-    esp_rom_delay_us(300);                        // "reset": the LED gets ready for new colors
     const uint32_t hi = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ * 35 / 100, lo = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ * 90 / 100;
     portENTER_CRITICAL(&mux);
     for (int b = 0; b < 24; b++)
@@ -49,8 +47,20 @@ static void led_frame_off(int pin)
         while (esp_cpu_get_cycle_count() - t < lo) {}
     }
     portEXIT_CRITICAL(&mux);
+}
+
+static void led_frame_off(int pin)
+{
+    gpio_config_t c = {.pin_bit_mask = 1ULL << pin, .mode = GPIO_MODE_OUTPUT};
+    gpio_config(&c);
+    gpio_set_level(pin, 0);
+    esp_rom_delay_us(300);                        // "reset": the LED gets ready for new colors
+    led_bits_zero(pin);
     esp_rom_delay_us(300);                        // stays low long enough: the LED takes the new color (off)
-    gpio_reset_pin(pin);                          // let go of the pin again
+    led_bits_zero(pin);                           // (twice, to be sure)
+    esp_rom_delay_us(300);
+    // the pin STAYS LOW. (Letting go of it made the pull-up pull it high: the LED reads a long "high" as a "1",
+    // the first color it gets is green -> the green light that stayed on.)
 }
 
 void sys_board_led_off(void)

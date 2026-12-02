@@ -18,7 +18,7 @@ typedef struct { float x, y; bool on; } shot_t;
 typedef struct { float x, y; int kind; bool on; } drop_t;   // kind 0 = double shot, 1 = life
 
 static bool alive[AR][AC];
-static float ax, ay, adir, ship_x;
+static float ax, ay, adir, ship_x, ship_up;   // ship_up: how far above its normal place (0..70)
 static shot_t shots[MAXB], bombs[MAXE];
 static drop_t drop;
 static int score, best, lives, wave, left, double_until_ms;
@@ -38,6 +38,7 @@ static void reset(void)
 {
     score = 0; lives = 3; wave = 1;
     ship_x = SCREEN_W / 2;
+    ship_up = 0;
     memset(shots, 0, sizeof(shots));
     drop.on = false;
     double_end = 0;
@@ -77,7 +78,7 @@ static void draw(void)
     // ship (blinks after a hit)
     if (millis() > hit_flash_until || (millis() / 80) % 2)
     {
-        int sx = (int)ship_x, sy = SCREEN_H - 18;
+        int sx = (int)ship_x, sy = SCREEN_H - 18 - (int)ship_up;
         gfx_triangle(sx, sy - 10, sx - 12, sy + 8, sx + 12, sy + 8, millis() < double_end ? C_BLUE : C_ACCENT);
         gfx_rect(sx - 2, sy - 4, 4, 6, C_WHITE);
         gfx_rect(sx - 6, sy + 8, 4, 3 + (int)(millis() / 60) % 3, C_ORANGE);
@@ -97,7 +98,7 @@ static void draw(void)
 static void fire(float x)
 {
     for (int i = 0; i < MAXB; i++)
-        if (!shots[i].on) { shots[i] = (shot_t){x, SCREEN_H - 30, true}; return; }
+        if (!shots[i].on) { shots[i] = (shot_t){x, SCREEN_H - 30 - ship_up, true}; return; }
 }
 
 void game_shooter(void)
@@ -132,6 +133,9 @@ void game_shooter(void)
         ship_x += input_stick_x() * 0.06f * dt;
         if (ship_x < 12) ship_x = 12;
         if (ship_x > SCREEN_W - 12) ship_x = SCREEN_W - 12;
+        ship_up -= input_stick_y() * 0.04f * dt;   // up / down (stick or tilting)
+        if (ship_up < 0) ship_up = 0;
+        if (ship_up > 70) ship_up = 70;
         if (now >= next_fire) // auto fire
         {
             if (now < double_end) { fire(ship_x - 7); fire(ship_x + 7); }
@@ -167,7 +171,7 @@ void game_shooter(void)
             if (!bombs[i].on) continue;
             bombs[i].y += (2.2f + wave * 0.2f) * dt;
             if (bombs[i].y > SCREEN_H) bombs[i].on = false;
-            else if (fabsf(bombs[i].x - ship_x) < 11 && bombs[i].y > SCREEN_H - 28 && now > hit_flash_until) { bombs[i].on = false; ship_hit = true; }
+            else if (fabsf(bombs[i].x - ship_x) < 11 && fabsf(bombs[i].y - (SCREEN_H - 18 - ship_up)) < 10 && now > hit_flash_until) { bombs[i].on = false; ship_hit = true; }
         }
         // shots hit aliens
         for (int i = 0; i < MAXB; i++)
@@ -194,7 +198,7 @@ void game_shooter(void)
         {
             drop.y += 1.6f * dt;
             if (drop.y > SCREEN_H) drop.on = false;
-            else if (fabsf(drop.x - ship_x) < 14 && drop.y > SCREEN_H - 30)
+            else if (fabsf(drop.x - ship_x) < 14 && fabsf(drop.y - (SCREEN_H - 18 - ship_up)) < 14)
             {
                 drop.on = false;
                 if (drop.kind == 0) double_end = now + 8000; else if (lives < 5) lives++;

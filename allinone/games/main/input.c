@@ -277,6 +277,14 @@ int input_stick_y(void)
     int v = (y - 2048) * 100 / 1400;   // low raw value = up
     if (v > -12 && v < 12) v = 0;
     if (v == 0) v = ir_y();
+    if (v == 0 && tilt_steer && mpu_ready())
+    {
+        // tilting forward / back works like the stick up / down
+        float tx, ty;
+        mpu_tilt(&tx, &ty);
+        v = (int)(ty * 240);
+        if (v > -10 && v < 10) v = 0;
+    }
     return v < -100 ? -100 : v > 100 ? 100 : v;
 }
 
