@@ -27,6 +27,13 @@ static long consumed_mark;
 void stretch_set_speed(float s) { speed = s < 0.1f ? 0.1f : s > 4 ? 4 : s; }
 float stretch_speed(void) { return speed; }
 
+// frames already read from the song but not played yet (they count as "played" when leaving the stretcher)
+int stretch_unused(void)
+{
+    long u = in_base + in_len - (long)ana;
+    return in && u > 0 ? (int)u : 0;
+}
+
 void stretch_reset(void)
 {
     if (!in)

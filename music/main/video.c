@@ -65,10 +65,57 @@ static size_t rb_len, rb_pos;
 static bool rb_eof;
 static long rb_base;          // file position of rb[0]
 static long last_soi;         // file position of the last frame next_frame() gave
-// where every picture starts in the file (filled while playing): jumping back is exact, forward is a good guess
+// where every picture starts in the file. A helper reads the whole file once when the video opens (fast: it
+// only looks for the "picture starts here" marker), so every jump lands on the exact picture = video and sound
+// stay together. (Before, jumping forward guessed the place -> the picture could stay a few seconds off.)
 #define IDX_MAX 30000
 static uint32_t *idx;
-static int idx_n, rd_frame;
+static volatile int idx_n;
+static volatile bool idx_run, idx_done;
+static char idx_path[300];
+
+static QueueHandle_t frame_q;
+#define READ_AHEAD 48 // about 2 seconds at 24 fps
+
+static void index_task(void *arg)
+{
+    FILE *f = fopen(idx_path, "rb");
+    uint8_t *buf = heap_caps_malloc(8 * 1024 + 2, MALLOC_CAP_SPIRAM);
+    if (f && buf)
+    {
+        long base = 0;
+        int keep = 0;   // the last 2 bytes of the previous block (a marker can be cut in half)
+        while (idx_run && idx_n < IDX_MAX)
+        {
+            // the video itself goes first: only read while its 2 seconds of pictures in advance are half full
+            // (but never wait more than 0.3 s, or a slow card would stop the helper completely)
+            for (int w = 0; w < 15 && idx_run && (!frame_q || uxQueueMessagesWaiting(frame_q) < READ_AHEAD / 2); w++)
+                vTaskDelay(pdMS_TO_TICKS(20));
+            int n = fread(buf + keep, 1, 8 * 1024, f);
+            if (n <= 0) break;
+            int len = keep + n;
+            for (int i = 0; i + 2 < len; i++)
+            {
+                uint8_t *p = memchr(buf + i, 0xFF, len - 2 - i);   // (fast: jumps to the next 0xFF)
+                if (!p) break;
+                i = p - buf;
+                if (buf[i + 1] != 0xD8 || buf[i + 2] != 0xFF) continue;
+                if (idx_n < IDX_MAX) idx[idx_n] = (uint32_t)(base - keep + i);
+                idx_n++;
+                i += 2;
+            }
+            memmove(buf, buf + len - 2, 2);
+            keep = 2;
+            base += n;
+            vTaskDelay(1);   // the picture + sound reading come first
+        }
+    }
+    if (f) fclose(f);
+    free(buf);
+    ESP_LOGI(TAG, "index: %d pictures", idx_n);
+    idx_done = true;
+    vTaskDelete(NULL);
+}
 static float ov_preview = -1;   // 0..1 while a finger drags the time bar
 
 static void rb_fill(size_t keep_from)
@@ -135,9 +182,7 @@ static bool next_frame(uint8_t **ptr, int *len)
 // Reads frames from the SD card ahead of time and keeps up to READ_AHEAD of them ready in memory,
 // so a slow SD card read never makes the picture freeze.
 
-#define READ_AHEAD 48 // about 2 seconds at 24 fps
 typedef struct { uint8_t *data; int len; } vframe_t;
-static QueueHandle_t frame_q;
 static volatile bool reader_run, reader_done;
 
 static void reader_task(void *arg)
@@ -149,8 +194,6 @@ static void reader_task(void *arg)
         vframe_t f = {NULL, 0};
         if (next_frame(&jpg, &len))
         {
-            if (idx && rd_frame == idx_n && idx_n < IDX_MAX) idx[idx_n++] = (uint32_t)last_soi;
-            rd_frame++;
             f.data = heap_caps_malloc(len, MALLOC_CAP_SPIRAM);
             if (!f.data) { vTaskDelay(pdMS_TO_TICKS(5)); continue; }
             memcpy(f.data, jpg, len);
@@ -244,20 +287,15 @@ static int seek_frame(int f, long file_size)
 {
     if (f < 0) f = 0;
     long off;
-    if (f < idx_n) off = idx[f];   // been there: exact
-    else if (idx_n > 1)
-    {
-        double avg = (double)idx[idx_n - 1] / (idx_n - 1);   // not read yet: a good guess from the average picture size
-        off = idx[idx_n - 1] + (long)((f - (idx_n - 1)) * avg);
-        if (off > file_size - 2048) { off = idx[idx_n - 1]; f = idx_n - 1; }
-    }
-    else { off = 0; f = 0; }
+    int known = idx_n < IDX_MAX ? idx_n : IDX_MAX;
+    if (f >= known) f = known - 1;   // (the helper hasn't got that far yet: go as far as it knows)
+    if (f < 0) f = 0;
+    off = known ? idx[f] : 0;
     reader_stop();
     fseek(vf, off, SEEK_SET);
     rb_len = rb_pos = 0;
     rb_eof = false;
     rb_base = off;
-    rd_frame = f;
     reader_start();
     for (int i = 0; i < 30 && uxQueueMessagesWaiting(frame_q) < 6 && !reader_done; i++) vTaskDelay(pdMS_TO_TICKS(10));
     return f;
@@ -298,7 +336,13 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
     rb_eof = false;
     rb_base = 0;
     if (!idx) idx = heap_caps_malloc(IDX_MAX * sizeof(uint32_t), MALLOC_CAP_SPIRAM);
-    idx_n = rd_frame = 0;
+    idx_n = 0;
+    idx_done = false;
+    idx_run = idx != NULL;
+    snprintf(idx_path, sizeof(idx_path), "%s", path);
+    // the other core, lowest priority: the picture decoding (this core) always goes first
+    if (idx_run) xTaskCreatePinnedToCore(index_task, "vindex", 4096, NULL, 1, NULL, 1);
+    else idx_done = true;
     ov_preview = -1;
     uint16_t *frames[2] = {
         jpeg_calloc_align(SCREEN_W * SCREEN_H * 2, 16),
@@ -391,7 +435,7 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
             audio_get_status(&as);
             double now_s = has_audio && as.sample_rate ? (double)as.pos_frames / as.sample_rate : vt;
             double total_s = has_audio && as.sample_rate && as.total_frames ? (double)as.total_frames / as.sample_rate
-                           : (idx_n > 1 ? (double)file_size / ((double)idx[idx_n - 1] / (idx_n - 1)) / fps : 0);
+                           : (double)idx_n / fps;
             double to = jump_abs ? ov_preview * total_s : now_s + jump_ms / 1000.0;
             ov_preview = -1;
             if (to < 0) to = 0;
@@ -492,7 +536,11 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
 
         if (esp_timer_get_time() - stat_t > 3000000)
         {
-            ESP_LOGI(TAG, "%.1f fps shown, %d dropped", shown * 1e6 / (esp_timer_get_time() - stat_t), dropped);
+            audio_status_t sa;
+            audio_get_status(&sa);
+            int sound_ms = sa.sample_rate ? (int)((uint64_t)sa.pos_frames * 1000 / sa.sample_rate) : -1;
+            ESP_LOGI(TAG, "%.1f fps shown, %d dropped, picture %d ms, sound %d ms (apart %d ms), speed %.2f", shown * 1e6 / (esp_timer_get_time() - stat_t),
+                     dropped, frame_no * 1000 / fps, sound_ms, sound_ms >= 0 ? frame_no * 1000 / fps - sound_ms : 0, audio_get_speed());
             shown = dropped = 0;
             stat_t = esp_timer_get_time();
         }
@@ -507,6 +555,8 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
     vSemaphoreDelete(free_bufs);
 
 done:
+    idx_run = false;
+    while (!idx_done) vTaskDelay(pdMS_TO_TICKS(5));
     if (frame_q)
     {
         // stop the reader and throw away the frames it already read

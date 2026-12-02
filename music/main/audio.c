@@ -237,7 +237,19 @@ static void audio_task(void *arg)
         // the speed: MIDI just plays its notes faster / slower; recorded sound goes through stretch.c (same pitch)
         float sp = play_speed;
         static float last_sp = 1.0f;
-        if ((sp != 1.0f) != (last_sp != 1.0f)) stretch_reset();   // switching into / out of the stretcher
+        if ((sp != 1.0f) != (last_sp != 1.0f))
+        {
+            // switching into / out of the stretcher. Out: the sound it had read ahead is skipped, so the clock
+            // (= where the video is) must skip it too, or the picture slowly falls behind the sound.
+            if (last_sp != 1.0f)
+            {
+                int skip = stretch_unused();
+                portENTER_CRITICAL(&st_lock);
+                st.pos_frames += skip;
+                portEXIT_CRITICAL(&st_lock);
+            }
+            stretch_reset();
+        }
         last_sp = sp;
         bool midi = decoder_is_midi();
         decoder_set_midi_tempo(midi ? sp : 1.0);
