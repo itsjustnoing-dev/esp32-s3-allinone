@@ -134,7 +134,7 @@ static void draw_seek_extras(int x, int y, int w, int pill_y, float frac)
     bool on = audio_get_speed() != 1.0f;
     gfx_round_rect(cx - pw / 2, pill_y, pw, 15, 7, on ? C_ACCENT : C_CARD2);
     gfx_text_center(cx, pill_y + 1, sp, F_BOLD_S, on ? C_SEL_TEXT : C_MUTED);
-    if (player_btn == 6) gfx_text_center(cx, pill_y + 16, "< > jump   click: speed", F_SMALL, C_DIM);
+    if (player_btn == 6) gfx_text_center(cx, pill_y + 16, "< > jump  click: speed  up: visualizer", F_SMALL, C_DIM);
 }
 
 static int set_sel = 0;
@@ -1001,6 +1001,155 @@ static void press_player_button(int b)
     else if (b == 4) toggle_loop();
 }
 
+// ------------------------------------------------------------------ the visualizer (full screen)
+// The music as moving pictures, made from the 8 frequency bands of the analyzer.
+// Left / right = style (Bars, Sun, Stars, Waves), click / A = pause, START = next song, SELECT = volume,
+// B / GPIO3 / up = back. Tap = next style.
+
+static uint16_t hue565(float h, float bright)   // h 0..1 around the color wheel
+{
+    h -= floorf(h);
+    float r = fabsf(h * 6 - 3) - 1, g = 2 - fabsf(h * 6 - 2), b = 2 - fabsf(h * 6 - 4);
+    r = r < 0 ? 0 : r > 1 ? 1 : r; g = g < 0 ? 0 : g > 1 ? 1 : g; b = b < 0 ? 0 : b > 1 ? 1 : b;
+    return RGB((int)(r * 255 * bright), (int)(g * 255 * bright), (int)(b * 255 * bright));
+}
+
+static void visualizer(void)
+{
+    static const char *const NAMES[4] = {"Bars", "Sun", "Stars", "Waves"};
+    static int style;
+    lcd_set_rotation(0);
+    float sm[EQ_BANDS] = {0}, caps[32] = {0}, bass_avg = 0.1f;
+    float sx[60], sy[60], sz[60];
+    for (int i = 0; i < 60; i++) { sx[i] = (esp_random() % 2000) / 1000.0f - 1; sy[i] = (esp_random() % 2000) / 1000.0f - 1; sz[i] = (esp_random() % 1000) / 1000.0f + 0.05f; }
+    int64_t title_until = now_ms() + 3000, last = now_ms();
+    float t = 0, hue = 0;
+    while (1)
+    {
+        ui_background();
+        hands_tick();
+        input_event_t ev = input_poll();
+        if (ev == EV_EXIT) exit_to_bootmenu();
+        if (ev == EV_BACK || ev == EV_STOP || ev == EV_UP || ev == EV_SWIPE_DOWN) break;
+        if (ev == EV_LEFT || ev == EV_SWIPE_RIGHT) { style = (style + 3) % 4; title_until = now_ms() + 1500; }
+        if (ev == EV_RIGHT || ev == EV_SWIPE_LEFT || ev == EV_TAP) { style = (style + 1) % 4; title_until = now_ms() + 1500; }
+        if (ev == EV_SELECT || ev == EV_PLAY) cmd_toggle();
+        if (ev == EV_NEXT) { cmd_next(); title_until = now_ms() + 3000; }
+        if (ev == EV_VOL_UP) change_volume(5);
+        if (ev == EV_VOL_DOWN) change_volume(-5);
+
+        int64_t now = now_ms();
+        float dt = (now - last) / 1000.0f;
+        if (dt > 0.1f) dt = 0.1f;
+        last = now;
+        t += dt;
+        audio_status_t a;
+        audio_get_status(&a);
+        bool playing = a.state == PLAYER_PLAYING;
+        float band[EQ_BANDS];
+        eq_bands(band);
+        for (int i = 0; i < EQ_BANDS; i++) { float v = playing ? band[i] : 0; sm[i] = sm[i] * 0.55f + v * 0.45f; }
+        float bass = (sm[0] + sm[1]) / 2, mid = (sm[3] + sm[4]) / 2, high = (sm[6] + sm[7]) / 2;
+        bass_avg = bass_avg * 0.97f + bass * 0.03f;
+        bool kick = bass > bass_avg * 1.35f && bass > 0.15f;   // a beat!
+        hue += dt * (0.03f + mid * 0.2f);
+
+        uint16_t *fb = lcd_framebuffer();
+        switch (style)
+        {
+        case 0: // mirrored rainbow bars with falling caps
+        {
+            gfx_clear(RGB(4, 6, 14));
+            for (int i = 0; i < 32; i++)
+            {
+                float pos = i * (EQ_BANDS - 1) / 31.0f;
+                int b0 = (int)pos;
+                float f = pos - b0, v = sm[b0] * (1 - f) + sm[b0 + 1 < EQ_BANDS ? b0 + 1 : b0] * f;
+                int h = (int)(v * 105);
+                if (h > 105) h = 105;
+                if (h > caps[i]) caps[i] = h; else caps[i] -= 60 * dt;
+                if (caps[i] < 0) caps[i] = 0;
+                uint16_t c = hue565(hue + i / 40.0f, 1);
+                int x = 4 + i * 10;
+                gfx_rect(x, 120 - h, 8, h, c);
+                gfx_rect(x, 121, 8, h / 2, hue565(hue + i / 40.0f, 0.35f));   // a reflection
+                gfx_rect(x, 116 - (int)caps[i], 8, 2, C_WHITE);
+            }
+            gfx_rect(0, 120, SCREEN_W, 1, RGB(40, 50, 70));
+            break;
+        }
+        case 1: // a sun: rays around a circle that jumps on every beat
+        {
+            uint16_t bg = kick ? RGB(28, 12, 40) : RGB(8, 6, 20);
+            for (int i = 0; i < SCREEN_W * SCREEN_H; i++) fb[i] = bg;
+            int cx = SCREEN_W / 2, cy = SCREEN_H / 2, r = 26 + (int)(bass * 30);
+            for (int k = 0; k < 48; k++)
+            {
+                float ang = k * 6.2832f / 48 + t * 0.4f;
+                float v = sm[k % EQ_BANDS] * 0.6f + sm[(k * 3) % EQ_BANDS] * 0.4f;
+                int len = 8 + (int)(v * 80);
+                for (int s = 0; s < len; s += 3)
+                {
+                    int x = cx + (int)(cosf(ang) * (r + 4 + s)), y = cy + (int)(sinf(ang) * (r + 4 + s));
+                    if (x >= 1 && y >= 1 && x < SCREEN_W - 2 && y < SCREEN_H - 2) gfx_rect(x, y, 3, 3, hue565(hue + k / 48.0f, 1 - s / 120.0f));
+                }
+            }
+            gfx_circle(cx, cy, r + 3, hue565(hue + 0.5f, 0.6f));
+            gfx_circle(cx, cy, r, hue565(hue, 1));
+            gfx_circle(cx, cy, r * 6 / 10, RGB(255, 245, 220));
+            break;
+        }
+        case 2: // stars flying at you, faster when it's loud
+        {
+            gfx_clear(RGB(0, 0, 6));
+            float speed = 0.3f + bass * 2.5f + mid;
+            for (int i = 0; i < 60; i++)
+            {
+                sz[i] -= dt * speed * 0.6f;
+                if (sz[i] < 0.05f) { sx[i] = (esp_random() % 2000) / 1000.0f - 1; sy[i] = (esp_random() % 2000) / 1000.0f - 1; sz[i] = 1; }
+                int x = SCREEN_W / 2 + (int)(sx[i] / sz[i] * 80), y = SCREEN_H / 2 + (int)(sy[i] / sz[i] * 60);
+                if (x < 0 || y < 0 || x >= SCREEN_W - 4 || y >= SCREEN_H - 4) { sz[i] = 0; continue; }
+                int s = 1 + (int)((1 - sz[i]) * 4);
+                gfx_rect(x, y, s, s, hue565(hue + i / 60.0f, 0.4f + (1 - sz[i]) * 0.6f));
+            }
+            if (kick) gfx_circle(SCREEN_W / 2, SCREEN_H / 2, 6 + (int)(bass * 20), hue565(hue, 1));
+            break;
+        }
+        case 3: // waves: low, middle and high sounds as three waves
+        {
+            gfx_clear(RGB(4, 8, 18));
+            float amp[3] = {bass, mid, high * 1.5f};
+            for (int w = 0; w < 3; w++)
+            {
+                uint16_t c = hue565(hue + w * 0.33f, 1);
+                int base = 70 + w * 50;
+                for (int x = 0; x < SCREEN_W; x += 2)
+                {
+                    float y = sinf(x * (0.02f + w * 0.015f) + t * (2 + w * 1.5f)) * amp[w] * 55 +
+                              sinf(x * 0.05f - t * 3) * amp[w] * 12;
+                    gfx_rect(x, base + (int)y, 2, 3, c);
+                    gfx_rect(x, base + (int)y + 3, 2, 2, hue565(hue + w * 0.33f, 0.35f));
+                }
+            }
+            break;
+        }
+        }
+        // the song name and the style for a few seconds
+        if (now < title_until || !playing)
+        {
+            const song_t *s = a.song_index >= 0 ? library_get(a.song_index) : NULL;
+            char line[80];
+            snprintf(line, sizeof(line), "%s%s", playing ? "" : "|| ", s ? s->name : "No song playing");
+            gfx_round_rect(10, 206, 300, 26, 13, RGB(10, 14, 26));
+            gfx_text(22, 211, line, F_BOLD_S, C_WHITE, 200);
+            gfx_text(306 - gfx_text_width(NAMES[style], F_SMALL), 212, NAMES[style], F_SMALL, C_ACCENT, 0);
+        }
+        lcd_flush();
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    dirty = true;
+}
+
 static void watch_video(int i)
 {
     video_result_t r;
@@ -1327,6 +1476,7 @@ static bool handle_tap_phone(int x, int y)
     if (screen == SCR_PLAYER)
     {
         if (y < 28 && x < 90) { go_back(); return true; }
+        if (y >= 42 && y < 152 && abs(x - W / 2) < 56) { visualizer(); return true; }   // the picture = visualizer
         if (y >= 222 && y < 246)
         {
             if (y >= 236 && abs(x - W / 2) < 22) cycle_speed();
@@ -1402,7 +1552,7 @@ static void handle_tap(int x, int y)
             change_volume((v < 0 ? 0 : v > 100 ? 100 : v) - cfg.volume);
             player_btn = 5;
         }
-        else if (y >= 28 && y < 124 && x < 100) { screen = SCR_LIBRARY; keep_visible(&lib_sel, &lib_top, library_count()); }
+        else if (y >= 28 && y < 124 && x < 100) visualizer();   // tap the picture = full screen visualizer
         break;
     case SCR_SETTINGS:
         if (y >= SET_Y && y < SET_Y + SET_COUNT * SET_H)
@@ -1501,7 +1651,7 @@ void ui_handle(input_event_t ev)
             else if (ev == EV_RIGHT) seek_by(5000);
             else if (ev == EV_SELECT) cycle_speed();
             else if (ev == EV_DOWN) player_btn = 2;
-            else if (ev == EV_UP) { player_btn = 2; screen = SCR_LIBRARY; keep_visible(&lib_sel, &lib_top, library_count()); }
+            else if (ev == EV_UP) { player_btn = 2; visualizer(); }   // up again = the full screen visualizer
         }
         else if (player_btn == 5)
         {
