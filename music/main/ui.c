@@ -14,6 +14,7 @@
 #include "pictures.h"
 #include "board.h"
 #include "syscfg.h"
+#include "link.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -387,8 +388,74 @@ static void draw_progress(int x, int y, int w, int h, float frac, uint16_t fg)
         gfx_round_rect(x, y, fw < h ? h : fw, h, h / 2, fg);
 }
 
+// ------------------------------------------------------------------ hand control (camera board AI)
+// Open hand = pause / play, thumb up = next song, thumb down = back, 1 finger = louder, 2 fingers (peace) = softer.
+// A gesture counts after it is held for half a second; volume repeats while the fingers stay up.
+static int hand_seen = -1;
+static int64_t hand_seen_until;
+static void cmd_next(void);
+static void cmd_prev(void);
+static void change_volume(int delta);
+static void show_toast(const char *msg);
+
+static void hands_tick(void)
+{
+    static bool on;
+    static int64_t next, held_since, last_fire;
+    static int last_g = -1, fired = -1, fails;
+    if (!cfg.hands) { on = false; return; }
+    int64_t now = now_ms();
+    if (now < next) return;
+    if (!on)
+    {
+        next = now + 4000;                 // no camera board: try again later
+        if (!link_ai_set(LKA_HAND)) return;
+        on = true;
+        fails = 0;
+    }
+    next = now + 120;
+    lk_ai_t a;
+    if (!link_ai_result(&a) || a.mode != LKA_HAND) { if (++fails > 30) on = false; return; }
+    fails = 0;
+    int g = LKG_NONE, best = 0;
+    for (int i = 0; i < a.count && i < LK_AI_MAX; i++)
+        if (a.obj[i].score >= 45 && a.obj[i].label_score >= 55 && a.obj[i].score > best) { best = a.obj[i].score; g = a.obj[i].label; }
+    if (g == LKG_OTHER || g == LKG_CALL || g == LKG_OK || g == LKG_THREE || g == LKG_FOUR) g = LKG_NONE;
+    if (g != last_g) { last_g = g; held_since = now; fired = -1; }
+    if (g == LKG_NONE) return;
+    hand_seen = g;
+    hand_seen_until = now + 700;
+    dirty = true;
+    if (now - held_since < 500) return;
+    bool repeat = g == LKG_ONE || g == LKG_TWO;
+    if (fired == g && (!repeat || now - last_fire < 450)) return;
+    fired = g;
+    last_fire = now;
+    switch (g)
+    {
+    case LKG_FIVE: audio_toggle_pause(); show_toast("Hand: pause / play"); break;
+    case LKG_LIKE: cmd_next(); show_toast("Thumb up: next song"); break;
+    case LKG_DISLIKE: cmd_prev(); show_toast("Thumb down: back"); break;
+    case LKG_ONE: change_volume(5); break;
+    case LKG_TWO: change_volume(-5); break;
+    }
+}
+
+static void draw_hand_badge(void)
+{
+    if (!cfg.hands) return;
+    int W = lcd_width(), x = W - 26, y = 2;
+    bool seen = now_ms() < hand_seen_until;
+    gfx_round_rect(x, y, 22, 18, 7, seen ? C_ACCENT : HEX(0x2A3240));
+    uint16_t c = seen ? C_SEL_TEXT : C_MUTED;
+    gfx_rect(x + 6, y + 8, 10, 7, c);                       // palm
+    for (int k = 0; k < 4; k++) gfx_rect(x + 6 + k * 3, y + 3, 2, 6, c);   // fingers
+    gfx_rect(x + 3, y + 8, 3, 2, c);                        // thumb
+}
+
 static void draw_toast(void)
 {
+    draw_hand_badge();
     if (now_ms() > toast_until)
         return;
     int w = gfx_text_width(toast, F_BOLD_S) + 28;
@@ -778,27 +845,27 @@ static void draw_player(void)
 
 // ------------------------------------------------------------------ SETTINGS
 
-enum { SET_SOUND, SET_MONO, SET_VOLUME, SET_LOOP, SET_SHUFFLE, SET_AUTOPLAY, SET_BT, SET_RESCAN, SET_COUNT };
-#define SET_Y 32
-#define SET_H 23
+enum { SET_SOUND, SET_MONO, SET_VOLUME, SET_LOOP, SET_SHUFFLE, SET_AUTOPLAY, SET_BT, SET_HANDS, SET_RESCAN, SET_COUNT };
+#define SET_Y 28
+#define SET_H 21
 
 static void draw_settings(void)
 {
     gfx_clear(C_BG);
     draw_header("Settings", NULL, true);
     static const char *names[SET_COUNT] = {"Sound", "One speaker (mono)", "Volume", "Repeat song", "Shuffle",
-                                           "Play the next song", "Bluetooth remote", "Look for new files"};
+                                           "Play the next song", "Bluetooth remote", "Hand control (camera)", "Look for new files"};
     for (int i = 0; i < SET_COUNT; i++)
     {
         int y = SET_Y + i * SET_H;
         bool sel = (i == set_sel);
-        if (sel) gfx_round_rect(4, y, 312, SET_H - 2, 8, C_CARD2);
-        gfx_text(14, y + 3, names[i], F_NORMAL, C_WHITE, 0);
+        if (sel) gfx_round_rect(4, y, 312, SET_H - 1, 8, C_CARD2);
+        gfx_text(14, y + 2, names[i], F_NORMAL, C_WHITE, 0);
         int rx = 306;
-        bool is_switch = i == SET_MONO || i == SET_LOOP || i == SET_SHUFFLE || i == SET_AUTOPLAY || i == SET_BT;
+        bool is_switch = i == SET_MONO || i == SET_LOOP || i == SET_SHUFFLE || i == SET_AUTOPLAY || i == SET_BT || i == SET_HANDS;
         if (is_switch)
         {
-            bool on = i == SET_MONO ? cfg.mono : i == SET_LOOP ? cfg.loop : i == SET_SHUFFLE ? cfg.shuffle : i == SET_AUTOPLAY ? cfg.autoplay : cfg.bluetooth;
+            bool on = i == SET_MONO ? cfg.mono : i == SET_LOOP ? cfg.loop : i == SET_SHUFFLE ? cfg.shuffle : i == SET_AUTOPLAY ? cfg.autoplay : i == SET_HANDS ? cfg.hands : cfg.bluetooth;
             gfx_round_rect(rx - 32, y + 3, 32, 15, 7, on ? C_ACCENT : HEX(0x3A4250));
             gfx_circle(on ? rx - 8 : rx - 24, y + 10, 5, C_WHITE);
             if (i == SET_BT && cfg.bluetooth && remote_connected()) gfx_text(rx - 106, y + 4, "connected", F_SMALL, C_BLUE, 0);
@@ -822,6 +889,7 @@ static void draw_settings(void)
     if (set_sel == SET_SOUND) snprintf(info, sizeof(info), "Speaker boost = fuller + louder on the little speaker");
     else if (set_sel == SET_MONO) snprintf(info, sizeof(info), "On: you hear BOTH sides of the song on one speaker");
     else if (set_sel == SET_BT) snprintf(info, sizeof(info), "Open remote.html in Chrome, connect \"ESP32 Media Player\"");
+    else if (set_sel == SET_HANDS) snprintf(info, sizeof(info), "Hand=pause  Thumb up/down=next/back  1/2 fingers=vol");
     else snprintf(info, sizeof(info), "%d songs (%d MP3, %d WAV, %d MIDI)   %d videos", library_count(),
                   library_count_kind(KIND_MP3), library_count_kind(KIND_WAV), library_count_kind(KIND_MIDI), video_count());
     gfx_rect(0, 218, SCREEN_W, 22, C_HEADER);
@@ -975,6 +1043,12 @@ static void settings_change(int dir, bool click)
     case SET_SHUFFLE: toggle_shuffle(); break;
     case SET_AUTOPLAY: cfg.autoplay = !cfg.autoplay; save_settings(); break;
     case SET_BT: set_bluetooth(!cfg.bluetooth); break;
+    case SET_HANDS:
+        cfg.hands = !cfg.hands;
+        save_settings();
+        if (!cfg.hands) link_ai_set(LKA_OFF);
+        show_toast(cfg.hands ? (link_ping(NULL) ? "Show your hand to the camera!" : "No camera board found") : "Hand control off");
+        break;
     case SET_RESCAN:
         if (!click) break;
         {
@@ -1484,6 +1558,7 @@ int ui_volume(int delta)
 void ui_tick(void)
 {
     ui_background();
+    hands_tick();
     int64_t now = now_ms();
     int period = screen == SCR_PLAYER ? 50 : screen == SCR_LIBRARY ? 150 : screen == SCR_HOME ? 120 : 500;
     if (toast_until && now < toast_until + 100) period = period > 100 ? 100 : period;

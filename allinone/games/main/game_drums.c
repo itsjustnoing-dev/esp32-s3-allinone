@@ -260,6 +260,47 @@ static void dice(int p)
         }
 }
 
+// Ready-made styles: a good beat in one click (the drums change, the bass / melody stay).
+static const struct { const char *name; int bpm; const char *k, *s, *c, *h, *o, *t, *b; } STYLES[] = {
+    {"Rock", 120, "x.......x.x.....", "....x.......x...", "", "x.x.x.x.x.x.x.x.", "", "..............xx", ""},
+    {"Hip hop", 90, "x......x..x.....", "....x.......x...", "....x.......x...", "x.x.x.x.x.x.xxx.", "......x.........", "", ""},
+    {"Dance", 126, "x...x...x...x...", "....x.......x...", "....x.......x...", "x.x.x.x.x.x.x.x.", "..x...x...x...x.", "", ""},
+    {"Funk", 104, "x..x..x...x..x..", "....x..x.x..x..x", "", "xxxxxxxxxxxxxxxx", "...........x....", "", ""},
+    {"Reggae", 76, "........x.......", "........x.......", "", "x.x.x.x.x.x.x.x.", "", "", "..x...x...x...x."},
+    {"March", 112, "x.......x.......", "x.xxx.x.x.xxx.x.", "", "", "", "", ""},
+    {"Slow", 70, "x.........x.....", "........x.......", "", "x...x...x...x...", "", "", ""},
+};
+#define STYLE_N (int)(sizeof(STYLES) / sizeof(STYLES[0]))
+
+static void apply_style(int p, int st)
+{
+    for (int t = 0; t < TRACKS; t++)
+    {
+        const char *src = NULL;
+        switch (kit->role[t])
+        {
+        case 'k': src = STYLES[st].k; break;
+        case 's': src = STYLES[st].s; break;
+        case 'c': src = STYLES[st].c; break;
+        case 'h': src = STYLES[st].h; break;
+        case 'o': src = kit->ins[t] == INS_CRASH ? "x..............." : STYLES[st].o; break;
+        case 't': src = STYLES[st].t; break;
+        case 'b': src = STYLES[st].b; break;
+        }
+        if (!src) continue;   // bass / melody: keep what is there
+        for (int i = 0; i < STEPS; i++) pat[p][t][i] = (int)strlen(src) > i && src[i] == 'x';
+    }
+    // no bass yet? a simple one on the kick
+    for (int t = 0; t < TRACKS; t++)
+        if (kit->role[t] == 'B')
+        {
+            bool any = false;
+            for (int i = 0; i < STEPS; i++) any |= pat[p][t][i] != 0;
+            if (!any) for (int i = 0; i < STEPS; i++) pat[p][t][i] = STYLES[st].k[i] == 'x' ? 1 : 0;
+        }
+    bpm = STYLES[st].bpm;
+}
+
 // ------------------------------------------------------------------ files
 
 static void slot_path(char *out, size_t n, int slot) { snprintf(out, n, DRUM_DIR "/%s%d.txt", kit->prefix, slot); }
@@ -436,6 +477,36 @@ static void build_ui(ui_t *u)
     for (int i = 0; i < 8; i++) ui_add(u, 2 + i * 40, y2, 37, 24, ID_SONG + i);
 }
 
+// what the thing under the cursor does (shown in the header)
+static const char *describe(int id)
+{
+    static char t[48];
+    if (id >= ID_CELL && id < ID_CELL + TRACKS * STEPS)
+    {
+        int tr = (id - ID_CELL) / STEPS;
+        snprintf(t, sizeof(t), MEL(tr) ? "%s: click = on/off, SELECT = note" : "%s: click = on / off", kit->names[tr]);
+        return t;
+    }
+    if (id >= ID_NAME && id < ID_NAME + TRACKS) { snprintf(t, sizeof(t), "%s: click = mute (silent)", kit->names[id - ID_NAME]); return t; }
+    if (id >= ID_PAT && id < ID_PAT + PATS) { snprintf(t, sizeof(t), "Pattern %c: 4 beats you can switch", 'A' + id - ID_PAT); return t; }
+    switch (id)
+    {
+    case ID_PLAY: return "Play / stop (or START)";
+    case ID_MODE: return "Loop = this pattern, Song = the list";
+    case ID_SLOWER: return "Slower";
+    case ID_FASTER: return "Faster";
+    case ID_SONG: return "Song: which patterns play in order";
+    case ID_COPY: return "Copy this pattern to the next one";
+    case ID_CLEAR: return "Clear this pattern";
+    case ID_DICE: return "Style: Rock, Hip hop, Dance... or random";
+    case ID_SAVE: return "Save on the SD card";
+    case ID_LOAD: return "Load a saved song";
+    case ID_WAV: return "Make a song file for the Media Player";
+    case ID_EXIT: return "Back to the Studio";
+    }
+    return "";
+}
+
 static void draw(ui_t *u)
 {
     gfx_clear(C_BG);
@@ -451,7 +522,9 @@ static void draw(ui_t *u)
             snprintf(s, sizeof(s), "Song: part %d of %d", live.shown_slot + 1, SLOTS);
         else snprintf(s, sizeof(s), "Pattern %c   %s", 'A' + edit_pat, live.playing ? "playing" : "");
         (void)pp;
-        gfx_text(118, 5, s, F_SMALL, C_MUTED, 196);
+        const char *d = describe(ui_focus_id(u));
+        if (d[0] && !live.playing) gfx_text(118, 5, d, F_SMALL, C_ACCENT, 198);
+        else gfx_text(118, 5, s, F_SMALL, C_MUTED, 196);
     }
     bool showing_other = live.playing && live.shown_pat != edit_pat;   // song plays a different pattern
     int fid = ui_focus_id(u);
@@ -504,7 +577,7 @@ static void draw(ui_t *u)
     gfx_text_center(271, y1 + 1, s, F_BOLD_S, C_WHITE);
     gfx_text_center(271, y1 + 13, "bpm", F_SMALL, C_DIM);
     small_button(290, y1, 26, 26, "+", C_CARD2, C_WHITE);
-    static const char *row2[8] = {"Song", "Copy", "Clear", "Dice", "Save", "Load", "WAV", "Exit"};
+    static const char *row2[8] = {"Song", "Copy", "Clear", "Style", "Save", "Load", "WAV", "Exit"};
     for (int i = 0; i < 8; i++)
         small_button(2 + i * 40, y2, 37, 24, i == 0 ? "Edit" : row2[i], i == 7 ? HEX(0x8A3434) : i == 3 ? C_ORANGE : C_CARD2,
                      i == 3 ? C_SEL_TEXT : C_WHITE);
@@ -756,7 +829,17 @@ void app_drums(int which)
                 changed = true;
             }
         }
-        else if (act == ID_DICE) { dice(edit_pat); changed = true; say("A random beat! Roll again?"); SFX_SELECT(); }
+        else if (act == ID_DICE)
+        {
+            static const char *names[STYLE_N + 1];
+            names[0] = "Random (dice)";
+            for (int i = 0; i < STYLE_N; i++) names[i + 1] = STYLES[i].name;
+            static int last_style = 0;
+            int c = choose_level("STYLE", C_ORANGE, names, STYLE_N + 1, last_style);
+            if (c == 0) { dice(edit_pat); changed = true; say("A random beat! Roll again?"); SFX_SELECT(); }
+            else if (c > 0) { apply_style(edit_pat, c - 1); changed = true; snprintf(status, sizeof(status), "%s beat! Press Play", STYLES[c - 1].name); status_until = millis() + 2500; SFX_SELECT(); }
+            if (c >= 0) last_style = c;
+        }
         else if (act == ID_SAVE)
         {
             int sl = slot_screen(true);

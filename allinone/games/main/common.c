@@ -2,6 +2,8 @@
 #include "games.h"
 #include "link.h"
 #include "transition.h"
+#include "help.h"
+#include "touch.h"
 #include <stdio.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
@@ -73,9 +75,13 @@ static void panel(int x, int y, int w, int h)
     gfx_round_rect(x, y, w, h, 10, C_HEADER);
 }
 
+const char *help_current;
+uint16_t help_color = C_ACCENT;
+
 pause_result_t game_pause_menu(const char *title)
 {
-    static const char *items[] = {"Resume", "Restart", "Quit to Games"};
+    static const char *items[] = {"Resume", "Restart", "Quit", "How to play"};
+    int n = help_current && help_text(help_current) ? 4 : 3;
     int sel = 0;
     // keep a copy of the game picture to draw the menu over it
     static uint16_t *backup;
@@ -85,20 +91,29 @@ pause_result_t game_pause_menu(const char *title)
     while (1)
     {
         if (backup) memcpy(lcd_framebuffer(), backup, SCREEN_W * SCREEN_H * 2);
-        panel(70, 52, 180, 140);
-        gfx_text_center(SCREEN_W / 2, 60, title, F_BOLD, C_ACCENT);
-        gfx_text_center(SCREEN_W / 2, 80, "PAUSED", F_SMALL, C_MUTED);
-        for (int i = 0; i < 3; i++)
+        int ph = 52 + n * 28, py = (SCREEN_H - ph) / 2;
+        panel(70, py, 180, ph);
+        gfx_text_center(SCREEN_W / 2, py + 8, title, F_BOLD, C_ACCENT);
+        gfx_text_center(SCREEN_W / 2, py + 28, "PAUSED", F_SMALL, C_MUTED);
+        for (int i = 0; i < n; i++)
         {
-            int y = 102 + i * 28;
+            int y = py + 48 + i * 28;
             bool s = i == sel;
-            if (s) gfx_round_rect(84, y, 152, 24, 7, C_WHITE);
-            gfx_text_center(SCREEN_W / 2, y + 3, items[i], F_NORMAL, s ? C_SEL_TEXT : C_WHITE);
+            gfx_round_rect(84, y, 152, 24, 12, s ? C_WHITE : C_CARD);
+            gfx_text_center(SCREEN_W / 2, y + 3, items[i], F_NORMAL, s ? C_SEL_TEXT : (i == 3 ? C_ACCENT : C_WHITE));
         }
         lcd_flush();
         input_event_t ev = game_input();
-        if (ev == EV_UP) { sel = (sel + 2) % 3; SFX_MOVE(); }
-        else if (ev == EV_DOWN) { sel = (sel + 1) % 3; SFX_MOVE(); }
+        int tx, ty;
+        if (touch_tap(&tx, &ty) && tx >= 84 && tx < 236 && ty >= py + 48 && ty < py + 48 + n * 28) { sel = (ty - py - 48) / 28; ev = EV_SELECT; }
+        if (ev == EV_UP) { sel = (sel + n - 1) % n; SFX_MOVE(); }
+        else if (ev == EV_DOWN) { sel = (sel + 1) % n; SFX_MOVE(); }
+        else if (ev == EV_SELECT && sel == 3)
+        {
+            if (backup) memcpy(lcd_framebuffer(), backup, SCREEN_W * SCREEN_H * 2);
+            help_show(help_current, help_color);
+            continue;
+        }
         else if (ev == EV_SELECT) { SFX_SELECT(); return (pause_result_t)sel; }
         else if (ev == EV_SELECT_LONG || ev == EV_STOP) return PAUSE_RESUME;
         vTaskDelay(pdMS_TO_TICKS(15));

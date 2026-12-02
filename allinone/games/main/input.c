@@ -304,6 +304,12 @@ int input_joy_x(void)
     return v < -100 ? -100 : v > 100 ? 100 : v;
 }
 
+bool input_btn(int b)
+{
+    static const gpio_num_t pins[6] = {PIN_BTN_STOP, PIN_BTN_A, PIN_BTN_B, PIN_BTN_START, PIN_BTN_SELECT, PIN_JOY_SW};
+    return b >= 0 && b < 6 && pin_level(pins[b]) == 0;
+}
+
 bool input_click_held(void)
 {
     ir_key_t k = ir_raw_mode ? IR_NONE : ir_held();

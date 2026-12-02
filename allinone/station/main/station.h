@@ -155,7 +155,7 @@ void wifi_link(int y);                      // "Not connected to WiFi, click her
 bool wait_for_wifi(const char *title);      // "Connecting to ..." until online (no click needed); false = B
 
 // ---------------------------------------------------------------- the extra tools (opened from the Boot Manager)
-enum { MODE_WEATHER = 0, MODE_AI = 1, MODE_TIMER = 2, MODE_FILES = 3, MODE_BROWSER = 4, MODE_TERMINAL = 5 };
+enum { MODE_WEATHER = 0, MODE_AI = 1, MODE_TIMER = 2, MODE_FILES = 3, MODE_BROWSER = 4, MODE_TERMINAL = 5, MODE_CALENDAR = 6, MODE_UPLOAD = 7 };
 bool sd_mount(void);
 bool sd_ok(void);
 void ai_app(void);
@@ -163,3 +163,5 @@ void timer_app(void);
 void files_app(void);
 void browser_app(void);
 void terminal_app(void);
+void calendar_app(void);
+void upload_app(void);

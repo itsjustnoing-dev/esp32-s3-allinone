@@ -16,3 +16,4 @@ CONFIG_FATFS_API_ENCODING_UTF_8=y
 CONFIG_FREERTOS_HZ=1000
 # Don't let a bad app image brick boot: bootloader falls back to factory (this menu)
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=n
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192

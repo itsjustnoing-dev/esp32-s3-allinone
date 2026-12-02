@@ -40,6 +40,7 @@
 #include "touch.h"
 #include "link.h"
 #include "syscfg.h"
+#include "calevents.h"
 
 #define C_BG     HEX(0x0B0F17)
 #define C_BAR    HEX(0x141B27)
@@ -71,8 +72,8 @@ typedef struct {
 } entry_t;
 
 static const entry_t entries[] = {
-    {"Games", "Chess, Reversi, Sudoku, DOOM and 25 more", "games", 0, K_APP, 0x3A6FE6},
-    {"Studio", "Paint, music makers, notes, dice and more", "games", 1, K_APP, 0xB05CE0},
+    {"Games", "Runner, Tilt Racer, Pet, Chess, DOOM and 30 more", "games", 0, K_APP, 0x3A6FE6},
+    {"Studio", "Pixel Art, Code Lab, Photo Booth, music makers...", "games", 1, K_APP, 0xB05CE0},
     {"Camera", "Photos, video, slow-mo and time-lapse", "games", 2, K_APP, 0x2C3440},
     {"Media", "Music, videos and pictures", "player", 0, K_APP, 0xF0505A},
     {"Weather", "Clock, weather and forecast", "station", 0, K_APP, 0x2E9BE8},
@@ -87,6 +88,8 @@ static const entry_t entries[] = {
     {"Browser", "Search and read the web (WiFi)", "station", 4, K_APP, 0x2A7FD4},
     {"Terminal", "Commands: ls, cd, ping, wget, calc...", "station", 5, K_APP, 0x1E2A22},
     {"Jokes", "Jokes, riddles and fun facts to make you laugh", NULL, 0, K_JOKES, 0xE8A21C},
+    {"Calendar", "Birthdays, events, school tests and holidays", "station", 6, K_APP, 0xE84A5F},
+    {"PC Transfer", "Send songs, videos and pictures over WiFi", "station", 7, K_APP, 0x16A394},
 };
 #define ENTRY_COUNT (int)(sizeof(entries) / sizeof(entries[0]))
 #define COLS 4
@@ -368,12 +371,56 @@ static void draw_glyph(int i, int cx, int cy)
         gfx_circle(cx, cy + 5, 6, K); gfx_rect(cx - 6, cy - 1, 13, 6, HEX(0xFFE066));
         gfx_circle(cx + 13, cy - 8, 3, HEX(0x6FC3FF));
         break;
+    case 15: // Calendar: a page with a red top and today's number
+    {
+        gfx_round_rect(cx - 14, cy - 13, 28, 27, 5, W);
+        gfx_round_rect(cx - 14, cy - 13, 28, 9, 4, HEX(0xFF4A4A)); gfx_rect(cx - 14, cy - 8, 28, 4, HEX(0xFF4A4A));
+        gfx_rect(cx - 8, cy - 16, 2, 6, HEX(0x505050)); gfx_rect(cx + 6, cy - 16, 2, 6, HEX(0x505050));
+        time_t t = time(NULL);
+        struct tm tm;
+        localtime_r(&t, &tm);
+        char d[4];
+        snprintf(d, sizeof(d), "%d", tm.tm_year + 1900 >= 2024 ? tm.tm_mday : 17);
+        gfx_text_center(cx, cy - 4, d, F_BOLDS, HEX(0x202020));
+        break;
+    }
+    case 16: // PC Transfer: a screen and an arrow down into a card
+        gfx_round_rect(cx - 15, cy - 13, 26, 18, 3, W); gfx_rect(cx - 12, cy - 10, 20, 12, HEX(0x0E3C38));
+        gfx_rect(cx - 5, cy + 5, 6, 3, W); gfx_rect(cx - 9, cy + 8, 14, 2, W);
+        gfx_round_rect(cx + 4, cy - 2, 12, 15, 2, HEX(0x2A2A30)); gfx_rect(cx + 6, cy - 2, 8, 3, HEX(0xE0B43A));
+        gfx_rect(cx + 9, cy - 16, 2, 8, HEX(0xFFE066)); gfx_triangle(cx + 6, cy - 9, cx + 14, cy - 9, cx + 10, cy - 4, HEX(0xFFE066));
+        break;
     case 13: // Terminal: a screen with ">_"
         gfx_round_rect(cx - 16, cy - 12, 32, 24, 4, HEX(0xC8D0DA)); gfx_rect(cx - 13, cy - 9, 26, 18, HEX(0x0A0F0A));
         gfx_triangle(cx - 10, cy - 5, cx - 10, cy + 1, cx - 5, cy - 2, HEX(0x40E070));
         gfx_rect(cx - 3, cy + 3, 8, 2, HEX(0x40E070));
         break;
     }
+}
+
+// ---------------------------------------------------------------- "Today: ..." from the Calendar
+static const char *today_note(void)
+{
+    static char note[64];
+    static int64_t next;
+    int64_t now = esp_timer_get_time();
+    if (now < next) return note[0] ? note : NULL;
+    next = now + 30000000;
+    note[0] = 0;
+    time_t t = time(NULL);
+    struct tm tm;
+    localtime_r(&t, &tm);
+    if (tm.tm_year + 1900 < 2024) return NULL;
+    static cal_event_t ev[CAL_MAX];
+    int n = cal_load(ev), found = 0;
+    for (int i = 0; i < n; i++)
+        if (cal_on_day(&ev[i], tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday))
+        {
+            if (!found) snprintf(note, sizeof(note), ev[i].kind == CAL_BIRTHDAY ? "Today: %s's birthday!" : "Today: %s", ev[i].name);
+            found++;
+        }
+    if (found > 1) { size_t l = strlen(note); snprintf(note + l, sizeof(note) - l, " (+%d)", found - 1); }
+    return note[0] ? note : NULL;
 }
 
 // ---------------------------------------------------------------- the home screen in 3 looks
@@ -392,6 +439,12 @@ static bool start_open;                        // PC: the Start menu is open
 static int start_sel;
 
 static bool in_dock(int e) { for (int i = 0; i < 4; i++) if (DOCK[i] == e) return true; return false; }
+// phone: 3 rows of apps fit above the dock, the rows scroll (cells keep their "virtual" place for the joystick)
+static int ptop, prows;
+#define P_ROW0 96
+#define P_ROWH 58
+static bool cell_shown(int k) { if (!phone() || k >= ncells - 4) return true; int r = (cells[k].y - P_ROW0) / P_ROWH; return r >= ptop && r < ptop + 3; }
+static int cell_y(int k) { return !phone() ? cells[k].y : k >= ncells - 4 ? 270 : cells[k].y - ptop * P_ROWH; }
 
 static void make_cells(void)
 {
@@ -403,17 +456,19 @@ static void make_cells(void)
         {
             if (in_dock(e)) continue;
             int c = k % 4, r = k / 4;
-            cells[ncells++] = (cell_t){c * 60 + 8, 96 + r * 58, 44, 44, e};
+            cells[ncells++] = (cell_t){c * 60 + 8, P_ROW0 + r * P_ROWH, 44, 44, e};
             k++;
         }
-        for (int i = 0; i < 4; i++) cells[ncells++] = (cell_t){i * 60 + 8, 270, 44, 44, DOCK[i]};
+        prows = (k + 3) / 4;
+        // the dock sits below the last row (for the joystick); it's drawn at the bottom of the screen
+        for (int i = 0; i < 4; i++) cells[ncells++] = (cell_t){i * 60 + 8, P_ROW0 + prows * P_ROWH, 44, 44, DOCK[i]};
     }
     else if (look() == LOOK_PC)
     {
         for (int e = 0; e < ENTRY_COUNT; e++)
         {
-            int c = e / 3, r = e % 3;   // columns from the top left, like a desktop
-            cells[ncells++] = (cell_t){c * 64 + 14, 8 + r * 70, 36, 36, e};
+            int c = e / 4, r = e % 4;   // columns from the top left, like a desktop
+            cells[ncells++] = (cell_t){c * 64 + 14, 6 + r * 52, 36, 36, e};
         }
         cells[ncells++] = (cell_t){4, 218, 54, 20, -1};
     }
@@ -486,21 +541,37 @@ static void draw_home_phone(void)
         gfx_text_big(W / 2 - tw / 2 + 1, 29, s, F_BOLD, HEX(0x000000), 2);
         gfx_text_big(W / 2 - tw / 2, 28, s, F_BOLD, C_BRIGHT, 2);
         strftime(s, sizeof(s), "%A %d %B", &tm);
-        wp_text_center(W / 2, 64, s, F_SMALL, C_BRIGHT);
+        const char *tn = today_note();
+        wp_text_center(W / 2, 64, tn && (esp_timer_get_time() / 3000000) % 2 ? tn : s, F_SMALL, tn ? HEX(0xFFE066) : C_BRIGHT);
     }
     else
     {
         wp_text_center(W / 2, 34, "Hello!", F_BOLD, C_BRIGHT);
         wp_text_center(W / 2, 58, "(the clock comes with WiFi)", F_SMALL, C_TEXT);
     }
-    // the apps
+    // the apps (the rows scroll so the chosen app is always on the screen)
+    int sk = cell_of(sel);
+    if (sel >= 0 && sk < ncells - 4)
+    {
+        int r = (cells[sk].y - P_ROW0) / P_ROWH;
+        if (r < ptop) ptop = r;
+        if (r > ptop + 2) ptop = r - 2;
+    }
     for (int k = 0; k < ncells; k++)
     {
         cell_t *c = &cells[k];
         bool dock = k >= ncells - 4;
         if (dock && k == ncells - 4) wp_shade(4, 262, W - 8, 56, 150);
-        tile(c->entry, c->x, c->y, 44, c->entry == sel, 13);
-        if (!dock) wp_text_center(c->x + 22, c->y + 45, entries[c->entry].title, F_SMALL, c->entry == sel ? C_BRIGHT : C_TEXT);
+        if (!cell_shown(k)) continue;
+        int y = cell_y(k);
+        tile(c->entry, c->x, y, 44, c->entry == sel, 13);
+        if (!dock) wp_text_center(c->x + 22, y + 45, entries[c->entry].title, F_SMALL, c->entry == sel ? C_BRIGHT : C_TEXT);
+    }
+    if (prows > 3)   // a little scroll bar
+    {
+        int track = 3 * P_ROWH - 8, bh = track * 3 / prows;
+        gfx_rect(W - 3, P_ROW0, 2, track, C_BAR);
+        gfx_rect(W - 3, P_ROW0 + (track - bh) * ptop / (prows - 3), 2, bh, accent);
     }
     // the name of the chosen app above the dock
     wp_text_center(W / 2, 246, entries[sel].title, F_BOLDS, accent);
@@ -595,6 +666,7 @@ static void draw_home(void)
                  bgm_paused() ? "play" : "pause");
         wp_text_center(SCREEN_W / 2, 224, t, F_SMALL, HEX(0xFF7EB6));
     }
+    else if (today_note() && (esp_timer_get_time() / 4000000) % 2) wp_text_center(SCREEN_W / 2, 224, today_note(), F_SMALL, HEX(0xFFE066));
     else wp_text_center(SCREEN_W / 2, 224, missing ? "(not installed yet)" : e->subtitle, F_SMALL, missing ? C_DIM : C_TEXT);
     static bool first = true;
     if (first) { first = false; trans_fade_in(); }   // the home screen fades in
@@ -629,7 +701,7 @@ static int home_move(input_event_t ev, bool tap, int tx, int ty)
     if (tap)
     {
         for (int i = 0; i < ncells; i++)
-            if (tx >= cells[i].x - 8 && tx < cells[i].x + cells[i].w + 8 && ty >= cells[i].y - 6 && ty < cells[i].y + cells[i].h + 16)
+            if (cell_shown(i) && tx >= cells[i].x - 8 && tx < cells[i].x + cells[i].w + 8 && ty >= cell_y(i) - 6 && ty < cell_y(i) + cells[i].h + 16)
             {
                 sel = cells[i].entry;
                 if (sel < 0) { start_open = true; start_sel = 0; return -1; }
@@ -1179,7 +1251,7 @@ void app_main(void)
             next_link = now + 2000000;
             if (check_link()) dirty = true;
         }
-        bool live = bgm_active() || topbar_alarm_on() || topbar_timer_left_ms() >= 0 || topbar_stopwatch_ms() >= 0;   // the top bar ticks
+        bool live = bgm_active() || topbar_alarm_on() || topbar_timer_left_ms() >= 0 || topbar_stopwatch_ms() >= 0 || today_note();   // the top bar ticks (or "Today: ..." blinks)
         if (now >= next_clock) { next_clock = now + (live ? 1000000 : 15000000); dirty = true; }   // the clock in the status bar
         if (dirty)
         {

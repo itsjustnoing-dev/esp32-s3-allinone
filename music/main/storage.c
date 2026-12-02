@@ -76,6 +76,7 @@ void storage_settings_load(settings_t *s)
     if (nvs_get_u8(h, "bluetooth", &b) == ESP_OK) s->bluetooth = b;
     if (nvs_get_u8(h, "eq", &b) == ESP_OK) s->eq = b;
     if (nvs_get_u8(h, "mono", &b) == ESP_OK) s->mono = b;
+    if (nvs_get_u8(h, "hands", &b) == ESP_OK) s->hands = b;
     nvs_close(h);
 }
 
@@ -91,6 +92,7 @@ void storage_settings_save(const settings_t *s)
     nvs_set_u8(h, "bluetooth", s->bluetooth);
     nvs_set_u8(h, "eq", s->eq);
     nvs_set_u8(h, "mono", s->mono);
+    nvs_set_u8(h, "hands", s->hands);
     nvs_commit(h);
     nvs_close(h);
 }

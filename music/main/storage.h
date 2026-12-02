@@ -9,6 +9,7 @@ typedef struct {
     bool bluetooth;  // phone/PC remote (BLE)
     int eq;          // sound enhancer preset (enhance.h)
     bool mono;       // one speaker: mix left + right
+    bool hands;      // hand gestures in front of the camera board control the music
 } settings_t;
 
 bool storage_mount_sd(void);

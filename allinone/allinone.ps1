@@ -27,17 +27,17 @@ function Build-Games  { idf.py -C $games build; if ($LASTEXITCODE) { exit 1 } }
 function Build-Station { python "$station\make_codepack.py"; idf.py -C $station build; if ($LASTEXITCODE) { exit 1 } }
 function Build-Player { idf.py -C $player build; if ($LASTEXITCODE) { exit 1 } }
 function Build-Cam    { idf.py -C $cam build; if ($LASTEXITCODE) { exit 1 } }
-function Build-Doom   { Push-Location $doom; python rg_tool.py --target esp32-s3-doom build launcher prboom-go; $c = $LASTEXITCODE; Pop-Location; if ($c) { exit 1 } }
+function Build-Doom   { Push-Location $doom; python rg_tool.py --target esp32-s3-doom build prboom-go; $c = $LASTEXITCODE; Pop-Location; if ($c) { exit 1 } }
 
 $parts = @{
     "boot"   = @("0x0", "$boot\build\bootloader\bootloader.bin",
                  "0x8000", "$boot\build\partition_table\partition-table.bin",
                  "0x10000", "$boot\build\bootmenu.bin")
-    "doom"   = @("0x110000", "$doom\launcher\build\launcher.bin",
-                 "0x290000", "$doom\prboom-go\build\prboom-go.bin")
+    # (the "launcher" slot 0x110000 now holds the Station's source-code pack, see "station")
+    "doom"   = @("0x290000", "$doom\prboom-go\build\prboom-go.bin")
     "player" = @("0x410000", "$player\build\music_player.bin")
     "games"  = @("0xD30000", "$games\build\games.bin")
-    "station" = @("0xE30000", "$station\build\station.bin")
+    "station" = @("0xE30000", "$station\build\station.bin", "0x110000", "$station\main\codepack.bin")
     # the ESP32-S3-CAM board, on its OWN port:  .\allinone.ps1 flash COM7 cam
     "cam"    = @("0x0", "$cam\build\bootloader\bootloader.bin",
                  "0x8000", "$cam\build\partition_table\partition-table.bin",

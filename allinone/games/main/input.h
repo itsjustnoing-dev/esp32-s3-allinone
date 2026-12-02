@@ -21,4 +21,7 @@ int input_stick_y(void);                 // -100 (up) .. 100 (down), joystick on
 bool input_fire_held(void);              // GPIO3 or B button down
 int input_joy_x(void);                   // like input_stick_x but never uses tilting
 bool input_click_held(void);
+// one button on its own (2-player games): true while it is held down
+enum { BTN_GPIO3 = 0, BTN_A, BTN_B, BTN_START, BTN_SELECT, BTN_CLICK };
+bool input_btn(int b);
 extern bool tilt_steer;                  // true: input_stick_x() also follows tilting (set by control_choose)             // joystick click or A button down

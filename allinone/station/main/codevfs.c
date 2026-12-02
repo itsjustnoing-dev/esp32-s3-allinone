@@ -11,8 +11,10 @@
 #include "esp_heap_caps.h"
 #include "miniz.h"
 
-extern const uint8_t pack_start[] asm("_binary_codepack_bin_start");
-extern const uint8_t pack_end[] asm("_binary_codepack_bin_end");
+#include "esp_partition.h"
+// The pack lives in its own flash slot (the old "launcher" slot, unused since DOOM starts by itself),
+// so it doesn't take space from this program. allinone.ps1 "flash ... station" writes it there.
+static const uint8_t *pack_start, *pack_end;
 
 typedef struct { const char *path; int plen; uint32_t off, size, csize; } pent_t;
 static pent_t *ents;
@@ -172,6 +174,15 @@ static int v_closedir(DIR *pdir)
 
 bool code_mount(void)
 {
+    if (!pack_start)
+    {
+        const esp_partition_t *part = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, "launcher");
+        const void *m;
+        esp_partition_mmap_handle_t mh;
+        if (!part || esp_partition_mmap(part, 0, part->size, ESP_PARTITION_MMAP_DATA, &m, &mh) != ESP_OK) return false;
+        pack_start = m;
+        pack_end = pack_start + part->size;
+    }
     const uint8_t *p = pack_start;
     if (pack_end - pack_start < 8 || memcmp(p, "CPK1", 4)) return false;
     count = rd32(p + 4);

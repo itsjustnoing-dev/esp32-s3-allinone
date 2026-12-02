@@ -181,10 +181,12 @@ void app_main(void)
 
     lcd_init();
     input_init();
-    static const char *const names[6] = {"Weather Station", "AI Assistant", "Timer", "File Explorer", "Browser", "Terminal"};
-    static const char *const subs[6] = {"Warming up the thermometer...", "Waking up Sparky...", "Winding up the clock...",
-                                        "Dusting off the folders...", "Connecting to the internet...", "Booting the shell..."};
-    if (mode < 0 || mode > 5) mode = MODE_WEATHER;
+    static const char *const names[8] = {"Weather Station", "AI Assistant", "Timer", "File Explorer", "Browser", "Terminal",
+                                         "Calendar", "PC Transfer"};
+    static const char *const subs[8] = {"Warming up the thermometer...", "Waking up Sparky...", "Winding up the clock...",
+                                        "Dusting off the folders...", "Connecting to the internet...", "Booting the shell...",
+                                        "Flipping to today...", "Opening the doors for your files..."};
+    if (mode < 0 || mode > 7) mode = MODE_WEATHER;
     gfx_clear(C_BG);
     gfx_text_center(SCREEN_W / 2, 100, names[mode], F_BOLD, C_ACCENT);
     gfx_text_center(SCREEN_W / 2, 124, subs[mode], F_SMALL, C_MUTED);
@@ -202,6 +204,8 @@ void app_main(void)
     if (mode == MODE_FILES) files_app();
     if (mode == MODE_BROWSER) browser_app();
     if (mode == MODE_TERMINAL) terminal_app();
+    if (mode == MODE_CALENDAR) calendar_app();
+    if (mode == MODE_UPLOAD) upload_app();
 
     dht_start();
     buf_old = heap_caps_malloc(SCREEN_W * SCREEN_H * 2, MALLOC_CAP_SPIRAM);

@@ -51,6 +51,17 @@ int choose_level(const char *title, uint16_t color, const char *const *names, in
 bool sd_mount(void);                           // the SD card at /sd (true = ready)
 
 // The games
+void game_runner(void);
+void game_racer(void);
+void game_pet(void);
+void game_hockey(void);
+void game_tug(void);
+void game_quickdraw(void);
+void app_pixel(void);
+void app_codelab(void);
+void app_booth(void);
+// Pixel Art's hero for the Runner: 16x16, 0 = see-through (true = there is one)
+bool hero_load(uint16_t *px, uint8_t *alpha);   // px[256] colors, alpha[256] 1 = drawn
 void game_blocks(void);
 void game_snake(void);
 void game_mines(void);
