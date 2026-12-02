@@ -11,6 +11,7 @@
 #include "freertos/queue.h"
 #include "driver/i2s_std.h"
 #include "devtest.h"
+#include "stretch.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
@@ -19,13 +20,14 @@ static const char *TAG = "audio";
 
 #define BLOCK_FRAMES 1024
 
-typedef enum { CMD_PLAY, CMD_TOGGLE, CMD_STOP, CMD_BEEP } cmd_type_t;
+typedef enum { CMD_PLAY, CMD_TOGGLE, CMD_STOP, CMD_BEEP, CMD_SEEK } cmd_type_t;
 typedef struct { cmd_type_t type; int index; uint32_t ms; } cmd_t;
 
 static QueueHandle_t queue;
 static i2s_chan_handle_t tx;
 static int current_rate = 44100;
 static volatile int volume_q15;
+static volatile float play_speed = 1.0f;   // 0.2 .. 2
 static volatile bool loop_on;
 static volatile bool finished_flag;
 static volatile float level;
@@ -139,9 +141,22 @@ static void handle_cmd(const cmd_t *c)
 {
     switch (c->type)
     {
+    case CMD_SEEK:
+        if (st.state == PLAYER_PLAYING || st.state == PLAYER_PAUSED)
+        {
+            if (st.state == PLAYER_PLAYING) fade_out();
+            uint64_t f = decoder_seek_ms(c->ms);
+            stretch_reset();
+            portENTER_CRITICAL(&st_lock);
+            st.pos_frames = (uint32_t)f;
+            portEXIT_CRITICAL(&st_lock);
+            fade_in_next = true;
+        }
+        break;
     case CMD_PLAY:
         if (st.state == PLAYER_PLAYING) fade_out();
         fade_in_next = true;
+        stretch_reset();
         if (open_song(c->index) && c->ms)
         {
             // continue where it was (coming back from the home screen)
@@ -219,7 +234,24 @@ static void audio_task(void *arg)
             continue;
 
         int64_t t0 = esp_timer_get_time();
-        int frames = decoder_read(buf, BLOCK_FRAMES);
+        // the speed: MIDI just plays its notes faster / slower; recorded sound goes through stretch.c (same pitch)
+        float sp = play_speed;
+        static float last_sp = 1.0f;
+        if ((sp != 1.0f) != (last_sp != 1.0f)) stretch_reset();   // switching into / out of the stretcher
+        last_sp = sp;
+        bool midi = decoder_is_midi();
+        decoder_set_midi_tempo(midi ? sp : 1.0);
+        int frames, moved;
+        if (sp != 1.0f && !midi)
+        {
+            stretch_set_speed(sp);
+            frames = stretch_process(buf, BLOCK_FRAMES, decoder_read, &moved);
+        }
+        else
+        {
+            frames = decoder_read(buf, BLOCK_FRAMES);
+            moved = midi ? (int)(frames * sp) : frames;
+        }
         {
             // Load meter: decode time vs. how long that audio lasts (>100% = can't keep up)
             static int64_t busy_us, audio_us, peak_pct, next_log;
@@ -298,7 +330,7 @@ static void audio_task(void *arg)
             i2s_channel_write(tx, buf, frames * 4, &written, portMAX_DELAY);
         }
         portENTER_CRITICAL(&st_lock);
-        st.pos_frames += frames;
+        st.pos_frames += moved;
         portEXIT_CRITICAL(&st_lock);
     }
 }
@@ -358,6 +390,13 @@ void audio_play_file(const char *path, song_kind_t kind)
     send(CMD_PLAY, AUDIO_EXTERNAL);
 }
 void audio_toggle_pause(void) { send(CMD_TOGGLE, 0); }
+void audio_seek_ms(uint32_t ms)
+{
+    cmd_t c = {.type = CMD_SEEK, .ms = ms};
+    xQueueSend(queue, &c, pdMS_TO_TICKS(100));
+}
+void audio_set_speed(float s) { play_speed = s; }
+float audio_get_speed(void) { return play_speed; }
 void topbar_beep(void) { if (queue) send(CMD_BEEP, 0); }
 void audio_stop(void) { send(CMD_STOP, 0); }
 void audio_set_loop(bool loop) { loop_on = loop; }

@@ -21,7 +21,10 @@ typedef struct {
 void audio_init(int volume);
 #define AUDIO_EXTERNAL (-2)           // song_index while a video soundtrack plays
 void audio_play(int song_index);
-void audio_play_at(int song_index, uint32_t ms);   // start at a position      // start a song from the beginning
+void audio_play_at(int song_index, uint32_t ms);
+void audio_seek_ms(uint32_t ms);       // jump to a spot in the song
+void audio_set_speed(float s);         // 0.2 .. 2 (1 = normal), same pitch
+float audio_get_speed(void);   // start at a position      // start a song from the beginning
 void audio_play_file(const char *path, song_kind_t kind); // play any file (video soundtracks)
 void audio_toggle_pause(void);        // play/pause (restarts a stopped song)
 void audio_stop(void);                // stop and go back to 00:00

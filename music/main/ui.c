@@ -59,7 +59,83 @@ static int64_t last_draw;
 static int home_sel = 0;                     // -1 = the now playing card
 static int lib_sel = 0, lib_top = 0;
 static int vid_sel = 0, vid_top = 0;
-static int player_btn = 2;                   // 0 shuffle, 1 prev, 2 play, 3 next, 4 loop, 5 volume
+static int player_btn = 2;                   // 0 shuffle, 1 prev, 2 play, 3 next, 4 loop, 5 volume, 6 the time bar
+
+// ---- the time bar (jump to the best part) and the speed
+static const float SPEEDS[] = {0.2f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f};
+#define SPEED_N 7
+static float seek_preview = -1;     // 0..1 while a finger drags the time bar
+static int64_t seek_target_ms = -1, seek_target_at;
+static void show_toast(const char *t);
+static int64_t now_ms(void);
+static void draw_progress(int x, int y, int w, int h, float frac, uint16_t fg);
+
+static void speed_text(char *out, int len)
+{
+    float sp = audio_get_speed();
+    if (sp == (int)sp) snprintf(out, len, "%dx", (int)sp);
+    else snprintf(out, len, "%gx", sp);
+}
+
+static void cycle_speed(void)
+{
+    float sp = audio_get_speed();
+    int k = 3;
+    for (int i = 0; i < SPEED_N; i++) if (SPEEDS[i] == sp) k = i;
+    k = (k + 1) % SPEED_N;
+    audio_set_speed(SPEEDS[k]);
+    char t[24], v[8];
+    speed_text(v, sizeof(v));
+    snprintf(t, sizeof(t), "Speed %s", v);
+    show_toast(t);
+}
+
+static void seek_to_frac(float f)
+{
+    audio_status_t a;
+    audio_get_status(&a);
+    if (!a.sample_rate || !a.total_frames) return;
+    if (f < 0) f = 0;
+    if (f > 0.995f) f = 0.995f;
+    seek_target_ms = (int64_t)(f * a.total_frames / a.sample_rate * 1000);
+    seek_target_at = now_ms();
+    audio_seek_ms((uint32_t)seek_target_ms);
+}
+
+static void seek_by(int ms)
+{
+    audio_status_t a;
+    audio_get_status(&a);
+    if (!a.sample_rate || !a.total_frames) return;
+    // pressed again quickly: go on from where the last jump went (the player may not be there yet)
+    int64_t from = (seek_target_ms >= 0 && now_ms() - seek_target_at < 600) ? seek_target_ms : (int64_t)a.pos_frames * 1000 / a.sample_rate;
+    int64_t tot = (int64_t)a.total_frames * 1000 / a.sample_rate, to = from + ms;
+    if (to < 0) to = 0;
+    if (to > tot - 500) to = tot - 500;
+    seek_target_ms = to;
+    seek_target_at = now_ms();
+    audio_seek_ms((uint32_t)to);
+}
+
+// the speed pill + the focus look of the time bar
+static void draw_seek_extras(int x, int y, int w, int pill_y, float frac)
+{
+    if (seek_preview >= 0) frac = seek_preview;
+    if (player_btn == 6 || seek_preview >= 0)
+    {
+        gfx_round_rect(x - 3, y - 3, w + 6, 11, 5, C_CARD2);
+        draw_progress(x, y, w, 5, frac, C_WHITE);
+        gfx_circle(x + (int)(w * (frac > 1 ? 1 : frac)), y + 2, 7, C_ACCENT);
+    }
+    char sp[8];
+    speed_text(sp, sizeof(sp));
+    int pw = gfx_text_width(sp, F_BOLD_S) + 14, cx = x + w / 2;
+    bool on = audio_get_speed() != 1.0f;
+    gfx_round_rect(cx - pw / 2, pill_y, pw, 15, 7, on ? C_ACCENT : C_CARD2);
+    gfx_text_center(cx, pill_y + 1, sp, F_BOLD_S, on ? C_SEL_TEXT : C_MUTED);
+    if (player_btn == 6) gfx_text_center(cx, pill_y + 16, "< > jump   click: speed", F_SMALL, C_DIM);
+}
+
 static int set_sel = 0;
 
 static settings_t cfg = {.volume = 70, .loop = false, .autoplay = true, .shuffle = false, .bluetooth = false, .eq = EQ_SPEAKER, .mono = true};
@@ -667,6 +743,7 @@ static void draw_player(void)
     fmt_time(t2, tot_s);
     if (!a.exact_length && a.total_frames) strcat(t2, "~");
     gfx_text(310 - gfx_text_width(t2, F_SMALL), 166, t2, F_SMALL, C_MUTED, 0);
+    draw_seek_extras(10, 158, 300, 166, frac);
 
     // buttons: shuffle, previous, PLAY, next, loop
     for (int b = 0; b < 5; b++)
@@ -1121,6 +1198,7 @@ static void draw_player_phone(void)
     fmt_time(t2, a.sample_rate ? a.total_frames / a.sample_rate : 0);
     gfx_text(14, 238, t1, F_SMALL, C_MUTED, 0);
     gfx_text(W - 14 - gfx_text_width(t2, F_SMALL), 238, t2, F_SMALL, C_MUTED, 0);
+    draw_seek_extras(14, 230, W - 28, 238, frac);
     // buttons
     for (int b = 0; b < 5; b++)
     {
@@ -1175,7 +1253,12 @@ static bool handle_tap_phone(int x, int y)
     if (screen == SCR_PLAYER)
     {
         if (y < 28 && x < 90) { go_back(); return true; }
-        if (y >= PH_PB_Y - 22 && y < PH_PB_Y + 22)
+        if (y >= 222 && y < 246)
+        {
+            if (y >= 236 && abs(x - W / 2) < 22) cycle_speed();
+            else seek_to_frac((x - 14) / (float)(W - 28));
+        }
+        else if (y >= PH_PB_Y - 22 && y < PH_PB_Y + 22)
         {
             for (int b = 0; b < 5; b++)
                 if (abs(x - pb_x_tall[b]) < 22) { player_btn = b; press_player_button(b); }
@@ -1229,7 +1312,12 @@ static void handle_tap(int x, int y)
         }
         break;
     case SCR_PLAYER:
-        if (y >= PB_Y - 8 && y < PB_Y + 36)
+        if (y >= 150 && y < 182)
+        {
+            if (y >= 164 && abs(x - 160) < 22) cycle_speed();   // the speed pill
+            else seek_to_frac((x - 10) / 300.0f);               // the time bar
+        }
+        else if (y >= PB_Y - 8 && y < PB_Y + 36)
         {
             for (int b = 0; b < 5; b++)
                 if (abs(x - pb_x[b]) < 26) { player_btn = b; press_player_button(b); }
@@ -1332,7 +1420,16 @@ void ui_handle(input_event_t ev)
         break;
 
     case SCR_PLAYER:
-        if (player_btn == 5)
+        if (player_btn == 6)
+        {
+            // the time bar: jump back / forward, click = speed
+            if (ev == EV_LEFT) seek_by(-5000);
+            else if (ev == EV_RIGHT) seek_by(5000);
+            else if (ev == EV_SELECT) cycle_speed();
+            else if (ev == EV_DOWN) player_btn = 2;
+            else if (ev == EV_UP) { player_btn = 2; screen = SCR_LIBRARY; keep_visible(&lib_sel, &lib_top, library_count()); }
+        }
+        else if (player_btn == 5)
         {
             if (ev == EV_LEFT) change_volume(-5);
             else if (ev == EV_RIGHT) change_volume(5);
@@ -1343,7 +1440,7 @@ void ui_handle(input_event_t ev)
             if (ev == EV_LEFT) player_btn = (player_btn + 4) % 5;
             else if (ev == EV_RIGHT) player_btn = (player_btn + 1) % 5;
             else if (ev == EV_DOWN) player_btn = 5;
-            else if (ev == EV_UP) { screen = SCR_LIBRARY; keep_visible(&lib_sel, &lib_top, library_count()); }
+            else if (ev == EV_UP) player_btn = 6;   // up to the time bar
             else if (ev == EV_SELECT) press_player_button(player_btn);
         }
         break;
@@ -1408,8 +1505,17 @@ void ui_tick(void)
     }
     lcd_flush();
 
-    // dragging the volume bar on Now Playing
+    // dragging the time bar on Now Playing: show where, jump when the finger lifts
     int x, y;
+    if (screen == SCR_PLAYER)
+    {
+        bool tall = tall_now();
+        int bx = tall ? 14 : 10, bw = tall ? lcd_width() - 28 : 300, by = tall ? 230 : 158;
+        bool t = input_touching(&x, &y);
+        if (t && y >= by - 10 && y < by + 8) { seek_preview = (x - bx) / (float)bw; if (seek_preview < 0) seek_preview = 0; if (seek_preview > 1) seek_preview = 1; dirty = true; }
+        else if (!t && seek_preview >= 0) { seek_to_frac(seek_preview); seek_preview = -1; dirty = true; }
+    }
+    // dragging the volume bar on Now Playing
     if (screen == SCR_PLAYER && input_touching(&x, &y) && y >= (tall_now() ? 292 : 214))
     {
         int v = tall_now() ? (x - 30) * 100 / (lcd_width() - 70) : (x - 30) * 100 / 248;

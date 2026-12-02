@@ -19,4 +19,6 @@ bool decoder_open(const song_t *song, decoder_info_t *info, char *err, int err_l
 // Decode up to max_frames stereo frames (interleaved L,R int16). Returns frames, 0 at end.
 int decoder_read(int16_t *out, int max_frames);
 void decoder_close(void);
-uint64_t decoder_seek_ms(uint32_t ms);   // jump to a position (returns the frame it landed on)
+uint64_t decoder_seek_ms(uint32_t ms);
+bool decoder_is_midi(void);
+void decoder_set_midi_tempo(double t);   // MIDI speed (1 = normal)   // jump to a position (returns the frame it landed on)

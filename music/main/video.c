@@ -63,12 +63,20 @@ static FILE *vf;
 static uint8_t *rb;
 static size_t rb_len, rb_pos;
 static bool rb_eof;
+static long rb_base;          // file position of rb[0]
+static long last_soi;         // file position of the last frame next_frame() gave
+// where every picture starts in the file (filled while playing): jumping back is exact, forward is a good guess
+#define IDX_MAX 30000
+static uint32_t *idx;
+static int idx_n, rd_frame;
+static float ov_preview = -1;   // 0..1 while a finger drags the time bar
 
 static void rb_fill(size_t keep_from)
 {
     if (keep_from > 0)
     {
         memmove(rb, rb + keep_from, rb_len - keep_from);
+        rb_base += keep_from;
         rb_len -= keep_from;
         rb_pos -= keep_from;
     }
@@ -111,6 +119,7 @@ static bool next_frame(uint8_t **ptr, int *len)
         {
             *ptr = rb + soi;
             *len = eoi + 2 - soi;
+            last_soi = rb_base + soi;
             rb_pos = eoi + 2;
             return true;
         }
@@ -140,6 +149,8 @@ static void reader_task(void *arg)
         vframe_t f = {NULL, 0};
         if (next_frame(&jpg, &len))
         {
+            if (idx && rd_frame == idx_n && idx_n < IDX_MAX) idx[idx_n++] = (uint32_t)last_soi;
+            rd_frame++;
             f.data = heap_caps_malloc(len, MALLOC_CAP_SPIRAM);
             if (!f.data) { vTaskDelay(pdMS_TO_TICKS(5)); continue; }
             memcpy(f.data, jpg, len);
@@ -192,13 +203,73 @@ static void draw_overlay(const char *name, bool paused, int volume)
     gfx_round_rect(8, 218, 220, 5, 2, HEX(0x26364B));
     if (tot)
         gfx_round_rect(8, 218, 220 * (pos > tot ? tot : pos) / tot + 1, 5, 2, HEX(0x39D6C2));
+    if (ov_preview >= 0) gfx_circle(8 + (int)(220 * ov_preview), 220, 6, HEX(0xFFFFFF));
     char t1[16], t2[16], t[40];
     fmt_time(t1, pos);
     fmt_time(t2, tot);
     snprintf(t, sizeof(t), "%s / %s", t1, t2);
     gfx_text(236, 213, t, &font_DejaVu12, HEX(0xFFFFFF), 0);
-    gfx_text(8, 225, paused ? "PAUSED - click to play" : "Click: pause   Stop button: back", &font_DejaVu12,
+    gfx_text(8, 225, paused ? "PAUSED - click to play" : "< > jump  SELECT: speed  click: pause", &font_DejaVu12,
              paused ? HEX(0xFFB454) : HEX(0x91A9C2), 0);
+    float sp = audio_get_speed();
+    if (sp != 1.0f)
+    {
+        char s[12];
+        snprintf(s, sizeof(s), "%gx", sp);
+        gfx_round_rect(270, 224, 42, 14, 7, HEX(0x39D6C2));
+        gfx_text_center(291, 224, s, &font_VeraBold11, HEX(0x091321));
+    }
+}
+
+// ------------------------------------------------------------------ jumping + speed
+
+
+static void reader_stop(void)
+{
+    reader_run = false;
+    while (!reader_done) vTaskDelay(pdMS_TO_TICKS(2));
+    vframe_t left;
+    while (xQueueReceive(frame_q, &left, 0) == pdTRUE) free(left.data);
+}
+
+static void reader_start(void)
+{
+    reader_run = true;
+    reader_done = false;
+    xTaskCreatePinnedToCore(reader_task, "vread", 4096, NULL, 7, NULL, 0);
+}
+
+// go to picture number f; returns the picture number it really went to
+static int seek_frame(int f, long file_size)
+{
+    if (f < 0) f = 0;
+    long off;
+    if (f < idx_n) off = idx[f];   // been there: exact
+    else if (idx_n > 1)
+    {
+        double avg = (double)idx[idx_n - 1] / (idx_n - 1);   // not read yet: a good guess from the average picture size
+        off = idx[idx_n - 1] + (long)((f - (idx_n - 1)) * avg);
+        if (off > file_size - 2048) { off = idx[idx_n - 1]; f = idx_n - 1; }
+    }
+    else { off = 0; f = 0; }
+    reader_stop();
+    fseek(vf, off, SEEK_SET);
+    rb_len = rb_pos = 0;
+    rb_eof = false;
+    rb_base = off;
+    rd_frame = f;
+    reader_start();
+    for (int i = 0; i < 30 && uxQueueMessagesWaiting(frame_q) < 6 && !reader_done; i++) vTaskDelay(pdMS_TO_TICKS(10));
+    return f;
+}
+
+static void video_cycle_speed(void)
+{
+    static const float SP[] = {0.2f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f};
+    float now = audio_get_speed();
+    int k = 3;
+    for (int i = 0; i < 7; i++) if (SP[i] == now) k = i;
+    audio_set_speed(SP[(k + 1) % 7]);
 }
 
 // ------------------------------------------------------------------ playback
@@ -219,9 +290,16 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
     vf = fopen(path, "rb");
     if (!vf) return VIDEO_DONE;
     setvbuf(vf, NULL, _IOFBF, 32 * 1024);
+    fseek(vf, 0, SEEK_END);
+    long file_size = ftell(vf);
+    fseek(vf, 0, SEEK_SET);
     rb = heap_caps_malloc(RB_SIZE, MALLOC_CAP_SPIRAM);
     rb_len = rb_pos = 0;
     rb_eof = false;
+    rb_base = 0;
+    if (!idx) idx = heap_caps_malloc(IDX_MAX * sizeof(uint32_t), MALLOC_CAP_SPIRAM);
+    idx_n = rd_frame = 0;
+    ov_preview = -1;
     uint16_t *frames[2] = {
         jpeg_calloc_align(SCREEN_W * SCREEN_H * 2, 16),
         jpeg_calloc_align(SCREEN_W * SCREEN_H * 2, 16),
@@ -268,17 +346,20 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
     bool paused = false, need_repaint = false, file_end = false;
     int frame_no = 0, cur = 0, shown = 0, dropped = 0, last_shown = -1;
     int64_t stat_t = start;
+    double vt = 0;                              // the video's own clock (when it has no soundtrack)
+    int64_t vt_last = esp_timer_get_time();
 
     while (1)
     {
         // ---- input
         input_event_t ev = input_poll();
         // touch: tap = pause, swipe down = back, swipe left = next video, swipe up / right = louder / quieter
-        if (ev == EV_TAP) ev = EV_SELECT;
+        int tx, ty;
+        if (ev == EV_TAP) { input_tap_pos(&tx, &ty); ev = ty >= 206 ? EV_NONE : EV_SELECT; }   // (a tap on the time bar jumps, below)
         else if (ev == EV_SWIPE_DOWN) ev = EV_BACK;
         else if (ev == EV_SWIPE_LEFT) ev = EV_NEXT;
-        else if (ev == EV_SWIPE_UP) ev = EV_VOL_UP;
-        else if (ev == EV_SWIPE_RIGHT) ev = EV_VOL_DOWN;
+        else if (ev == EV_SWIPE_UP) ev = EV_UP;
+        else if (ev == EV_SWIPE_RIGHT) ev = EV_DOWN;
         if (ev == EV_EXIT) { result = VIDEO_EXIT_REQUESTED; break; }
         if (ev == EV_STOP || ev == EV_BACK) break;
         if (ev == EV_NEXT) { result = VIDEO_NEXT; break; }
@@ -290,9 +371,42 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
             else start += esp_timer_get_time() - paused_at;
             need_repaint = true;
         }
-        if (ev == EV_UP || ev == EV_DOWN || ev == EV_VOL_UP || ev == EV_VOL_DOWN)
+        // jump: left / right, or a finger on the time bar (it jumps when the finger lifts)
+        int jump_ms = 0;
+        bool jump_abs = false;
+        if (ev == EV_LEFT) jump_ms = -5000;
+        if (ev == EV_RIGHT) jump_ms = 5000;
+        if (input_touching(&tx, &ty) && ty >= 206)
         {
-            *volume += (ev == EV_UP || ev == EV_VOL_UP) ? 5 : -5;
+            ov_preview = (tx - 8) / 220.0f;
+            if (ov_preview < 0) ov_preview = 0;
+            if (ov_preview > 1) ov_preview = 1;
+            overlay_until = esp_timer_get_time() + 2500000;
+            need_repaint = true;
+        }
+        else if (ov_preview >= 0) { jump_abs = true; }
+        if (jump_ms || jump_abs)
+        {
+            audio_status_t as;
+            audio_get_status(&as);
+            double now_s = has_audio && as.sample_rate ? (double)as.pos_frames / as.sample_rate : vt;
+            double total_s = has_audio && as.sample_rate && as.total_frames ? (double)as.total_frames / as.sample_rate
+                           : (idx_n > 1 ? (double)file_size / ((double)idx[idx_n - 1] / (idx_n - 1)) / fps : 0);
+            double to = jump_abs ? ov_preview * total_s : now_s + jump_ms / 1000.0;
+            ov_preview = -1;
+            if (to < 0) to = 0;
+            if (total_s > 1 && to > total_s - 1) to = total_s - 1;
+            frame_no = seek_frame((int)(to * fps), file_size);
+            file_end = false;
+            if (has_audio) audio_seek_ms((uint32_t)(frame_no * 1000.0 / fps));
+            vt = (double)frame_no / fps;
+            overlay_until = esp_timer_get_time() + 2500000;
+            need_repaint = true;
+        }
+        if (ev == EV_VOL_UP) { video_cycle_speed(); overlay_until = esp_timer_get_time() + 2500000; need_repaint = true; }   // SELECT button
+        if (ev == EV_UP || ev == EV_DOWN || ev == EV_VOL_DOWN)
+        {
+            *volume += ev == EV_UP ? 5 : -5;
             if (*volume < 0) *volume = 0;
             if (*volume > 100) *volume = 100;
             volume_changed(*volume);
@@ -311,7 +425,12 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
             t = (double)a.pos_frames / a.sample_rate;
         }
         else
-            t = (paused ? paused_at - start : esp_timer_get_time() - start) / 1e6;
+        {
+            int64_t nu = esp_timer_get_time();
+            if (!paused) vt += (nu - vt_last) / 1e6 * audio_get_speed();
+            vt_last = nu;
+            t = vt;
+        }
 
         bool overlay = paused || esp_timer_get_time() < overlay_until;
         if (paused)

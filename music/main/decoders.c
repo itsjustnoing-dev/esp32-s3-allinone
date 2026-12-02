@@ -338,6 +338,7 @@ static tsf *synth;
 static const char *synth_source = "";
 static tml_message *midi_first, *midi_msg;
 static double midi_ms;
+static double midi_tempo = 1.0;   // playback speed for MIDI: the notes simply come faster / slower
 static unsigned int midi_length_ms;
 
 // The full General MIDI SoundFont lives in its own flash partition and is read in place.
@@ -395,7 +396,7 @@ static int midi_read(int16_t *out, int max_frames)
     {
         if (!midi_msg && midi_ms > midi_length_ms + MIDI_TAIL_MS)
             break;
-        midi_ms += MIDI_BLOCK * 1000.0 / MIDI_RATE;
+        midi_ms += MIDI_BLOCK * 1000.0 / MIDI_RATE * midi_tempo;
         for (; midi_msg && midi_ms >= midi_msg->time; midi_msg = midi_msg->next)
         {
             switch (midi_msg->type)
@@ -495,6 +496,9 @@ int decoder_read(int16_t *out, int max_frames)
 }
 
 // jump to a position (to continue a song after switching programs). Returns the frame it landed on.
+bool decoder_is_midi(void) { return read_fn == midi_read; }
+void decoder_set_midi_tempo(double t) { midi_tempo = t; }
+
 uint64_t decoder_seek_ms(uint32_t ms)
 {
     if (read_fn == mp3_read && mp3.f && mp3_total && mp3_rate)
@@ -517,6 +521,14 @@ uint64_t decoder_seek_ms(uint32_t ms)
     if (read_fn == midi_read && midi_first)
     {
         // run through the song without playing notes, but keep the instruments and controls
+        if (ms < midi_ms)
+        {
+            // back: start from the beginning again
+            tsf_note_off_all(synth);
+            midi_msg = midi_first;
+            for (int ch = 0; ch < 16; ch++) tsf_channel_set_presetnumber(synth, ch, 0, ch == 9);
+        }
+        else tsf_note_off_all(synth);
         midi_ms = ms;
         for (; midi_msg && midi_msg->time < ms; midi_msg = midi_msg->next)
         {
