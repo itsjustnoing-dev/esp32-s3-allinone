@@ -2,6 +2,7 @@
 // They show up the first time a game is opened, in every pause menu, and with START in the menu.
 // Text format: "what it's about|key=what it does|key=what it does..."
 #include "games.h"
+#include "theme.h"   // menus follow Dark / Light + accent (the games keep their colors)
 #include "help.h"
 #include <stdio.h>
 #include <string.h>
@@ -12,56 +13,56 @@
 
 static const struct { const char *name, *text; } HELP[] = {
     // ---- games
-    {"DOOM", "The famous 3D shooter. The WAD files are on the SD card (roms/doom).|GPIO3=fire|A=use, open doors|B=next weapon|Hold click=run|START=menu|SELECT=map"},
-    {"Runner", "Run as far as you can! Jump over boxes, duck under birds, grab the coins. Your Pixel Art hero can run too!|Click / A / up=jump (in the air: jump again)|Down=duck (in the air: drop fast)|START=pause"},
-    {"Tilt Racer", "Race down the road, pass the cars and reach every checkpoint before the time runs out.|Tilt / stick=steer|A / click=NITRO boost|B / GPIO3=brake|START=pause"},
-    {"Air Hockey", "Hit the puck into the other goal. First to 7! Play the CPU, or a friend who plays with touch.|Stick=move your mallet (left)|Player 2=drag on the right half|START=pause"},
-    {"Tug of War", "Press your button as fast as you can to pull the rope to your side!|Player 1 (left)=GPIO3 button|Player 2 (right)=A button|START=pause"},
-    {"Quick Draw", "Wait... wait... at DRAW! press your button first. Too early = you lose the round!|Player 1 (left)=GPIO3 button|Player 2 (right)=A button|1 player=it measures how fast you are"},
-    {"Pet", "Your own little pet! It gets hungry, bored, tired and dirty, also while the device is off. Take good care and it grows up.|Left / right=choose|Click / A=do it|Tap the pet=pat it|B=back"},
-    {"Blocks", "Stack the falling blocks. A full row disappears. Don't let them reach the top!|Left / right=move|Up / click=turn|Down=faster|GPIO3 / B=drop|START=pause"},
-    {"Snake", "Eat the food to grow longer. Don't bite yourself!|Stick=steer|START=pause"},
-    {"Mines", "Open every square that has no mine. A number tells how many mines touch that square.|Stick=move|Click / A=open|GPIO3 / B=flag|START=pause"},
-    {"Maze", "Find the yellow exit. Every level the maze gets bigger.|Stick=walk|START=pause"},
-    {"Chess", "Checkmate the other king! Play the CPU or a friend.|Stick=move|Click=pick a piece, click again to move|B=undo|START=menu|Touch=tap the squares"},
-    {"Reversi", "Trap discs between two of yours: they flip to your color. Most discs at the end wins.|Stick=move|Click=put a disc|B=undo|START=menu"},
-    {"Whack-a-Mole", "Bonk the moles! A gold mole = 3 points. Don't hit the bombs!|Stick=move the hammer|Click / A=whack|Touch=tap a hole"},
-    {"Sudoku", "Every row, column and box gets 1 to 9 exactly once.|Stick=move|Click=number pad|B=clear|START=menu"},
+    {"DOOM", "The famous 3D shooter. The WAD files are on the SD card (roms/doom).|A=fire|B=use, open doors|C=next weapon|Hold click=run|MENU=menu|MODE=map"},
+    {"Runner", "Run as far as you can! Jump over boxes, duck under birds, grab the coins. Your Pixel Art hero can run too!|Click / B / up=jump (in the air: jump again)|Down=duck (in the air: drop fast)|MENU=pause"},
+    {"Tilt Racer", "Race down the road, pass the cars and reach every checkpoint before the time runs out.|Tilt / stick=steer|B / click=NITRO boost|C / A=brake|MENU=pause"},
+    {"Air Hockey", "Hit the puck into the other goal. First to 7! Play the CPU, or a friend who plays with touch.|Stick=move your mallet (left)|Player 2=drag on the right half|MENU=pause"},
+    {"Tug of War", "Press your button as fast as you can to pull the rope to your side!|Player 1 (left)=A button|Player 2 (right)=B button|MENU=pause"},
+    {"Quick Draw", "Wait... wait... at DRAW! press your button first. Too early = you lose the round!|Player 1 (left)=A button|Player 2 (right)=B button|1 player=it measures how fast you are"},
+    {"Pet", "Your own little pet! It gets hungry, bored, tired and dirty, also while the device is off. Take good care and it grows up.|Left / right=choose|Click / B=do it|Tap the pet=pat it|C=back"},
+    {"Blocks", "Stack the falling blocks. A full row disappears. Don't let them reach the top!|Left / right=move|Up / click=turn|Down=faster|A / C=drop|MENU=pause"},
+    {"Snake", "Eat the food to grow longer. Don't bite yourself!|Stick=steer|MENU=pause"},
+    {"Mines", "Open every square that has no mine. A number tells how many mines touch that square.|Stick=move|Click / B=open|A / C=flag|MENU=pause"},
+    {"Maze", "Find the yellow exit. Every level the maze gets bigger.|Stick=walk|MENU=pause"},
+    {"Chess", "Checkmate the other king! Play the CPU or a friend.|Stick=move|Click=pick a piece, click again to move|C=undo|MENU=menu|Touch=tap the squares"},
+    {"Reversi", "Trap discs between two of yours: they flip to your color. Most discs at the end wins.|Stick=move|Click=put a disc|C=undo|MENU=menu"},
+    {"Whack-a-Mole", "Bonk the moles! A gold mole = 3 points. Don't hit the bombs!|Stick=move the hammer|Click / B=whack|Touch=tap a hole"},
+    {"Sudoku", "Every row, column and box gets 1 to 9 exactly once.|Stick=move|Click=number pad|C=clear|MENU=menu"},
     {"Tic Tac Toe", "Three in a row wins!|Stick=move|Click=put your X"},
-    {"Bricks", "Bounce the ball and break every brick.|Stick or tilt=move the bat|Click=launch the ball|START=pause"},
-    {"Flashcards", "Learn with cards from the SD card (/flashcards).|Click=flip the card|Left / right=back / next|Up=I knew it|Down=not yet (comes back)|START=menu"},
-    {"Paddle", "Table tennis against the CPU. First to 7! Where the ball hits the bat changes its angle.|Stick or tilt=move|START=pause"},
-    {"Hopper", "Hop through the gaps between the pillars.|Click / A / B=hop|START=pause"},
-    {"Star Shooter", "Stop the alien waves! Your ship shoots by itself. Blue star = double shot, heart = extra life.|Stick or tilt=fly (also up / down)|START=pause"},
-    {"Tiles", "Slide the tiles: two the same merge (2+2=4). Can you make 2048?|Stick=slide|GPIO3 / B=undo|START=pause"},
+    {"Bricks", "Bounce the ball and break every brick.|Stick or tilt=move the bat|Click=launch the ball|MENU=pause"},
+    {"Flashcards", "Learn with cards from the SD card (/flashcards).|Click=flip the card|Left / right=back / next|Up=I knew it|Down=not yet (comes back)|MENU=menu"},
+    {"Paddle", "Table tennis against the CPU. First to 7! Where the ball hits the bat changes its angle.|Stick or tilt=move|MENU=pause"},
+    {"Hopper", "Hop through the gaps between the pillars.|Click / B / C=hop|MENU=pause"},
+    {"Star Shooter", "Stop the alien waves! Your ship shoots by itself. Blue star = double shot, heart = extra life.|Stick or tilt=fly (also up / down)|MENU=pause"},
+    {"Tiles", "Slide the tiles: two the same merge (2+2=4). Can you make 2048?|Stick=slide|A / C=undo|MENU=pause"},
     {"Memory", "Watch the lights, then do the same pattern. It gets one longer every round.|Stick=push towards a light"},
     {"Four in a Row", "Four of your color in a line wins: across, down or slanted.|Left / right=column|Click=drop"},
-    {"Marble Maze", "Tilt the device to roll the marble to the green goal. Watch out for the holes!|Tilt=roll (or the stick)|START=pause"},
+    {"Marble Maze", "Tilt the device to roll the marble to the green goal. Watch out for the holes!|Tilt=roll (or the stick)|MENU=pause"},
     {"Fortune Ball", "Ask a yes / no question, then shake the device for the answer.|Shake / click=answer"},
     {"Spirit Level", "Is your table straight? The bubble shows it.|Hold click=new tilt setup"},
-    {"Sorcery Clash", "A 3D arena: train your star moves on the dummy.|Stick=walk and turn|A=punch|Click=dash|Hold B + stick=moves 1 to 4|GPIO3=special|SELECT=ultimate (bar full)"},
-    {"Block World", "Dig, collect, build and craft in a world of blocks.|Stick=walk, up=jump|A (hold)=dig|GPIO3=place|SELECT=next block|Hold B + stick=cursor|START=craft, save"},
+    {"Sorcery Clash", "A 3D arena: train your star moves on the dummy.|Stick=walk and turn|B=punch|Click=dash|Hold C + stick=moves 1 to 4|A=special|MODE=ultimate (bar full)"},
+    {"Block World", "Dig, collect, build and craft in a world of blocks.|Stick=walk, up=jump|B (hold)=dig|A=place|MODE=next block|Hold C + stick=cursor|MENU=craft, save"},
     {"Gem Match", "Swap two gems to make lines of 3. Four = striped gem, five = rainbow gem!|Click=pick a gem|Stick=swap that way|Touch=tap two gems"},
-    {"Ragdoll Lab", "A physics box: drop things, grab them, throw them, blow them up!|Stick=move the hand|A / click (hold)=use|Shake / tilt=throw everything around"},
-    {"Circuit Lab", "Build circuits with batteries, LEDs, motors and buzzers. No resistor? The LED burns!|Stick=move|A=place / use|SELECT=next part|GPIO3=turn|B=remove|START=menu"},
+    {"Ragdoll Lab", "A physics box: drop things, grab them, throw them, blow them up!|Stick=move the hand|B / click (hold)=use|Shake / tilt=throw everything around"},
+    {"Circuit Lab", "Build circuits with batteries, LEDs, motors and buzzers. No resistor? The LED burns!|Stick=move|B=place / use|MODE=next part|A=turn|C=remove|MENU=menu"},
     // ---- studio
-    {"Camera", "Photos, video, slow-mo and time-lapse with the camera board.|Left / right=mode|Click=photo / record|START=settings|B=back"},
-    {"Photo Booth", "4 photos with a countdown and a cool filter. They are saved as a photo strip in /pictures/booth.|Left / right=filter|Click=start (3, 2, 1...)|B=back"},
-    {"AI Vision", "A tiny AI looks through the camera: faces (and moods) or hands (and gestures).|Left / right=faces or hands|Click=learn my normal face|B=back"},
-    {"Paint", "Draw and save real pictures (PNG) on the SD card.|Stick=move|Hold click / A=draw|START=tools and colors|B=undo|SELECT=eraser|Touch=draw with a finger"},
-    {"Pixel Art", "Draw small pixel pictures (16 x 16). Save one as the hero of Runner!|Stick=move|Click / A=paint|B=pick the color under the cursor|START=menu (tools, save, hero, PNG)|Hold B=back (it saves)|Touch=draw"},
-    {"Code Lab", "Program the robot with blocks! Reach the star. Or draw with the turtle.|Up / down=place in the program|Left / right=choose a block|Click=add it|B=delete|SELECT=change the number|START=run"},
-    {"Notepad", "Type texts, saved on the SD card in /texts.|Stick=choose a key|Click=type it|B=delete|SELECT=shift|START=menu"},
-    {"Beat Lab", "Make beats! Every row is a sound, every square a step in time.|Stick=choose a square|Click=on / off|START=play / stop|SELECT=other note|B=menu (save, patterns, speed)|Touch=tap the squares"},
-    {"Band Machine", "Drums, bass, guitar, piano... make a whole band play.|Stick=choose a square|Click=on / off|START=play / stop|SELECT=other note|B=menu|Touch=tap the squares"},
-    {"Voice Box", "Beatbox and choir: every sound is a voice.|Stick=choose a square|Click=on / off|START=play / stop|SELECT=other note|B=menu"},
-    {"Chip Tune", "8-bit music like old game consoles.|Stick=choose a square|Click=on / off|START=play / stop|SELECT=other note|B=menu"},
-    {"Melody Maker", "Put notes on the grid: up = higher, right = later. 4 instruments and drums.|Stick=move|Click=add / remove a note|SELECT=note length|START=play / stop|B=menu"},
-    {"Piano", "Play 16 instruments, or learn a song (the next key lights up).|Left / right=key|Hold click=play|Up / down=octave|SELECT=instrument|START=learn a song|Touch=the keys"},
+    {"Camera", "Photos, video, slow-mo and time-lapse with the camera board.|Left / right=mode|Click=photo / record|MENU=settings|C=back"},
+    {"Photo Booth", "4 photos with a countdown and a cool filter. They are saved as a photo strip in /pictures/booth.|Left / right=filter|Click=start (3, 2, 1...)|C=back"},
+    {"AI Vision", "A tiny AI looks through the camera: faces (and moods) or hands (and gestures).|Left / right=faces or hands|Click=learn my normal face|C=back"},
+    {"Paint", "Draw and save real pictures (PNG) on the SD card.|Stick=move|Hold click / B=draw|MENU=tools and colors|C=undo|MODE=eraser|Touch=draw with a finger"},
+    {"Pixel Art", "Draw small pixel pictures (16 x 16). Save one as the hero of Runner!|Stick=move|Click / B=paint|C=pick the color under the cursor|MENU=menu (tools, save, hero, PNG)|Hold C=back (it saves)|Touch=draw"},
+    {"Code Lab", "Program the robot with blocks! Reach the star. Or draw with the turtle.|Up / down=place in the program|Left / right=choose a block|Click=add it|C=delete|MODE=change the number|MENU=run"},
+    {"Notepad", "Type texts, saved on the SD card in /texts.|Stick=choose a key|Click=type it|C=delete|MODE=shift|MENU=menu"},
+    {"Beat Lab", "Make beats! Every row is a sound, every square a step in time.|Stick=choose a square|Click=on / off|MENU=play / stop|MODE=other note|C=menu (save, patterns, speed)|Touch=tap the squares"},
+    {"Band Machine", "Drums, bass, guitar, piano... make a whole band play.|Stick=choose a square|Click=on / off|MENU=play / stop|MODE=other note|C=menu|Touch=tap the squares"},
+    {"Voice Box", "Beatbox and choir: every sound is a voice.|Stick=choose a square|Click=on / off|MENU=play / stop|MODE=other note|C=menu"},
+    {"Chip Tune", "8-bit music like old game consoles.|Stick=choose a square|Click=on / off|MENU=play / stop|MODE=other note|C=menu"},
+    {"Melody Maker", "Put notes on the grid: up = higher, right = later. 4 instruments and drums.|Stick=move|Click=add / remove a note|MODE=note length|MENU=play / stop|C=menu"},
+    {"Piano", "Play 16 instruments, or learn a song (the next key lights up).|Left / right=key|Hold click=play|Up / down=octave|MODE=instrument|MENU=learn a song|Touch=the keys"},
     {"Calculator", "Plus, minus, times, divided by.|Stick + click=press a button|Touch=tap the buttons"},
     {"Dice & Coin", "Roll dice, flip a coin, pick a number or spin the wheel.|Left / right=which one|Click=roll|Up / down=how many|Shake=roll too"},
-    {"Text Reader", "Read the .txt files in /texts.|Up / down=scroll|Left / right=page|START=text size|B=back"},
-    {"IR Remote", "Press the buttons of the remote: they light up here with their code.|B=back"},
+    {"Text Reader", "Read the .txt files in /texts.|Up / down=scroll|Left / right=page|MENU=text size|C=back"},
+    {"IR Remote", "Press the buttons of the remote: they light up here with their code.|C=back"},
 };
 
 const char *help_text(const char *name)
@@ -132,16 +133,16 @@ void help_show(const char *name, uint16_t color)
     }
     int x = 16, y = 14, w = SCREEN_W - 32, h = SCREEN_H - 28;
     gfx_round_rect(x - 2, y - 2, w + 4, h + 4, 14, color);
-    gfx_round_rect(x, y, w, h, 12, C_HEADER);
+    gfx_round_rect(x, y, w, h, 12, th.bar);
     // title with a "?" badge
     gfx_circle(x + 18, y + 17, 10, color);
-    gfx_text_center(x + 18, y + 9, "?", F_BOLD, C_SEL_TEXT);
+    gfx_text_center(x + 18, y + 9, "?", F_BOLD, th.on_accent);
     char title[48];
     snprintf(title, sizeof(title), "How to play: %s", name);
-    gfx_text(x + 34, y + 8, title, F_BOLD, C_WHITE, w - 44);
+    gfx_text(x + 34, y + 8, title, F_BOLD, th.bright, w - 44);
     const char *bar = strchr(t, '|');
     int len = bar ? (int)(bar - t) : (int)strlen(t);
-    int ty = wrap(x + 12, y + 34, w - 24, t, len, F_SMALL, C_MUTED, 14) + 6;
+    int ty = wrap(x + 12, y + 34, w - 24, t, len, F_SMALL, th.muted, 14) + 6;
     // the buttons: key on the left (in a pill), what it does on the right
     while (bar && ty < y + h - 30)
     {
@@ -157,13 +158,13 @@ void help_show(const char *name, uint16_t color)
         *eq = 0;
         int kw = gfx_text_width(item, F_BOLD_S) + 12;
         if (kw > 140) kw = 140;
-        gfx_round_rect(x + 12, ty, kw, 16, 8, C_CARD2);
+        gfx_round_rect(x + 12, ty, kw, 16, 8, th.card2);
         gfx_text(x + 18, ty + 2, item, F_BOLD_S, color, kw - 10);
-        gfx_text(x + 20 + kw, ty + 1, eq + 1, F_SMALL, C_WHITE, w - kw - 34);
+        gfx_text(x + 20 + kw, ty + 1, eq + 1, F_SMALL, th.bright, w - kw - 34);
         ty += 19;
     }
     gfx_round_rect(SCREEN_W / 2 - 60, y + h - 24, 120, 18, 9, color);
-    gfx_text_center(SCREEN_W / 2, y + h - 23, "Got it!", F_BOLD_S, C_SEL_TEXT);
+    gfx_text_center(SCREEN_W / 2, y + h - 23, "Got it!", F_BOLD_S, th.on_accent);
     lcd_flush();
     vTaskDelay(pdMS_TO_TICKS(250));
     for (int i = 0; i < 20; i++) { input_poll(); vTaskDelay(pdMS_TO_TICKS(5)); }   // forget the press that opened it
@@ -188,6 +189,6 @@ void help_first_time(const char *name, uint16_t color)
     snprintf(key, sizeof(key), "h%08lx", (unsigned long)(h & 0x0FFFFFFF));
     if (score_load(key, 0)) return;
     score_save(key, 1);
-    gfx_clear(C_BG);
+    gfx_clear(th.bg);
     help_show(name, color);
 }

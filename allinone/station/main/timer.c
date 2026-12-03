@@ -13,7 +13,9 @@
 #define MAX_LAPS 30
 #define TABS 4
 static int64_t us(void) { return esp_timer_get_time(); }
-static const uint16_t TAB_COL[TABS] = {C_ACCENT, C_ORANGE, C_RED, C_PURPLE};
+static const uint16_t TAB_COL_[TABS] = {0, C_ORANGE, C_RED, C_PURPLE};
+#define TAB_COL (tab_colors())
+static const uint16_t *tab_colors(void) { static uint16_t c[TABS]; for (int i = 0; i < TABS; i++) c[i] = i ? TAB_COL_[i] : C_ACCENT; return c; }
 
 // stopwatch
 static bool sw_running;
@@ -62,7 +64,7 @@ static const char *const FOCUS_LINES[] = {
 static void big_time(int y, int mm, int ss, int underline, uint16_t on)
 {
     const int W = 40, H = 70, T = 8, GAP = 8;
-    uint16_t off = HEX(0x132238);
+    uint16_t off = C_CARD2;
     int x = (SCREEN_W - (4 * W + 2 * GAP + 28)) / 2;
     seg_digit(x, y, W, H, T, mm / 10 % 10, on, off);
     seg_digit(x + W + GAP, y, W, H, T, mm % 10, on, off);
@@ -137,7 +139,7 @@ static void draw_stopwatch(void)
         gfx_round_rect(x, y, 146, 20, 6, i == 0 ? C_CARD2 : C_CARD);
         gfx_text(x + 8, y + 3, b, F_SMALL, nlaps > 1 && k == best ? C_YELLOW : i == 0 ? C_WHITE : C_MUTED, 0);
     }
-    draw_footer("Click: go/stop   Down: lap   Hold: reset   START: next");
+    draw_footer("Click: go/stop   Down: lap   Hold: reset   MENU: next");
 }
 
 static void draw_timer(void)
@@ -174,7 +176,7 @@ static void draw_timer(void)
             x += w + 4;
         }
     }
-    draw_footer(t_running ? "Click: pause/go   Hold: stop   START: next" : "Click: start   SELECT: presets   START: next");
+    draw_footer(t_running ? "Click: pause/go   Hold: stop   MENU: next" : "Click: start   MODE: presets   MENU: next");
 }
 
 static void tomato(int cx, int cy, int r, bool full)
@@ -210,7 +212,7 @@ static void draw_focus(void)
     }
     char h[64];
     if (!f_running) snprintf(h, sizeof(h), "Up/Down: work %d min   Click: start", f_work);
-    else snprintf(h, sizeof(h), "Click: pause/go   Hold: stop   START: next");
+    else snprintf(h, sizeof(h), "Click: pause/go   Hold: stop   MENU: next");
     draw_footer(h);
 }
 

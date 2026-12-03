@@ -129,7 +129,7 @@ static void draw(int pad_sel)
         if (n == 9) gfx_rect(x - 1, y + 6, 10, 2, C_GREEN);
     }
     gfx_text(px, 168, "click: number", F_SMALL, C_DIM, 0);
-    gfx_text(px, 182, "B: clear", F_SMALL, C_DIM, 0);
+    gfx_text(px, 182, "C: clear", F_SMALL, C_DIM, 0);
     gfx_text(px, 196, "hold: menu", F_SMALL, C_DIM, 0);
     if (pad_sel >= 0)
     {

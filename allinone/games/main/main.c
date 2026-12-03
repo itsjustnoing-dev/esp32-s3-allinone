@@ -12,6 +12,7 @@
 #include "touch.h"
 #include "topbar.h"
 #include "help.h"
+#include "theme.h"
 
 typedef struct {
     const char *name;
@@ -464,38 +465,39 @@ static void draw_tile(int i, int x, int y, bool s)
 {
     const game_t *g = &list[i];
     uint16_t bg = HEX(g->color);
-    if (s) gfx_round_rect(x - 3, y - 3, TILE + 6, TILE + 6, 13, C_WHITE);
-    gfx_round_rect(x + 1, y + 3, TILE, TILE, 11, HEX(0x03070D));      // shadow
+    if (s) gfx_round_rect(x - 3, y - 3, TILE + 6, TILE + 6, 13, th.bright);
+    gfx_round_rect(x + 1, y + 3, TILE, TILE, 11, th.light ? HEX(0xC3CCD8) : HEX(0x03070D));      // shadow
     gfx_round_rect(x, y, TILE, TILE, 11, bg);
     gfx_round_rect(x + 3, y + 2, TILE - 6, TILE / 2 - 2, 9, mix(g->color, 300));   // a soft shine on the top half
     gfx_rect(x + 3, y + TILE / 2 - 6, TILE - 6, 6, mix(g->color, 300));
     gfx_rect(x + 2, y + TILE / 2, TILE - 4, TILE / 2 - 4, bg);
     gfx_round_rect(x + 2, y + TILE / 2, TILE - 4, TILE / 2 - 2, 9, bg);
-    icon(g->icon, x + TILE / 2, y + TILE / 2, C_WHITE, bg);
+    icon(g->icon, x + TILE / 2, y + TILE / 2, HEX(0xFFFFFF), bg);
     if (g->fresh)
     {
         gfx_round_rect(x + TILE - 22, y - 5, 26, 11, 5, HEX(0xFF3B5C));
-        gfx_text(x + TILE - 19, y - 6, "NEW", F_BOLD_S, C_WHITE, 0);
+        gfx_text(x + TILE - 19, y - 6, "NEW", F_BOLD_S, HEX(0xFFFFFF), 0);
     }
 }
 
 static void draw_menu(void)
 {
     bool studio_list = list != games;
-    uint16_t theme = studio_list ? C_PURPLE : C_ACCENT;
-    gfx_clear(C_BG);
+    uint16_t theme = studio_list ? C_PURPLE : th.accent;   // (Dark / Light + accent: Boot Manager > Settings)
+    uint16_t gold = th.light ? HEX(0xB07800) : C_YELLOW;
+    gfx_clear(th.bg);
     // a soft glow behind the header
-    for (int k = 0; k < 4; k++) gfx_circle(40 + k * 90, -30, 70 - k * 6, k % 2 ? HEX(0x0C1A2C) : HEX(0x0E1D31));
-    gfx_text(10, 3, list_title, F_BOLD, C_WHITE, 0);
+    for (int k = 0; k < 4; k++) gfx_circle(40 + k * 90, -30, 70 - k * 6, th.light ? (k % 2 ? HEX(0xE4EAF2) : HEX(0xE9EEF5)) : (k % 2 ? HEX(0x0C1A2C) : HEX(0x0E1D31)));
+    gfx_text(10, 3, list_title, F_BOLD, th.bright, 0);
     char t[48];
     int idx = vis_n ? sel : 0;
     snprintf(t, sizeof(t), "%d / %d", vis_n ? idx + 1 : 0, vis_n);
-    gfx_text(16 + gfx_text_width(list_title, F_BOLD), 5, t, F_SMALL, C_DIM, 0);
+    gfx_text(16 + gfx_text_width(list_title, F_BOLD), 5, t, F_SMALL, th.dim, 0);
     const char *snd = sfx_enabled() ? "Sound on" : "Sound off";
     int sw = gfx_text_width(snd, F_SMALL) + 14;
-    gfx_round_rect(SCREEN_W - 6 - sw, 3, sw, 16, 8, sfx_enabled() ? HEX(0x1E4A36) : C_CARD);
-    gfx_text(SCREEN_W + 1 - sw, 4, snd, F_SMALL, sfx_enabled() ? C_GREEN : C_MUTED, 0);
-    gfx_text(SCREEN_W - 14 - sw - gfx_text_width("START: help", F_SMALL), 5, "START: help", F_SMALL, C_DIM, 0);
+    gfx_round_rect(SCREEN_W - 6 - sw, 3, sw, 16, 8, sfx_enabled() ? (th.light ? HEX(0xD3F2E2) : HEX(0x1E4A36)) : th.card);
+    gfx_text(SCREEN_W + 1 - sw, 4, snd, F_SMALL, sfx_enabled() ? C_GREEN : th.muted, 0);
+    gfx_text(SCREEN_W - 14 - sw - gfx_text_width("MENU: help", F_SMALL), 5, "MENU: help", F_SMALL, th.dim, 0);
 
     // tabs
     int x = 6;
@@ -504,9 +506,9 @@ static void draw_menu(void)
         int w = gfx_text_width(tabs[i], F_BOLD_S) + 9;
         tab_x[i] = x; tab_w[i] = w;
         bool on = i == tab;
-        if (on && tab_focus) gfx_round_rect(x - 2, TAB_Y - 2, w + 4, TAB_H + 4, 11, C_WHITE);
-        gfx_round_rect(x, TAB_Y, w, TAB_H, 9, on ? theme : C_CARD);
-        gfx_text(x + 5, TAB_Y + 2, tabs[i], F_BOLD_S, on ? C_SEL_TEXT : C_MUTED, 0);
+        if (on && tab_focus) gfx_round_rect(x - 2, TAB_Y - 2, w + 4, TAB_H + 4, 11, th.bright);
+        gfx_round_rect(x, TAB_Y, w, TAB_H, 9, on ? theme : th.card);
+        gfx_text(x + 5, TAB_Y + 2, tabs[i], F_BOLD_S, on ? (studio_list ? HEX(0x0B0F17) : th.on_accent) : th.muted, 0);
         x += w + 3;
     }
 
@@ -522,24 +524,24 @@ static void draw_menu(void)
         bool s = k == sel && !tab_focus;
         draw_tile(i, cx - TILE / 2, y - (s ? 1 : 0), s);
         const char *lab = list[i].label ? list[i].label : list[i].name;
-        gfx_text_center(cx, y + TILE + 1, lab, s ? F_BOLD_S : F_SMALL, s ? C_WHITE : C_MUTED);
+        gfx_text_center(cx, y + TILE + 1, lab, s ? F_BOLD_S : F_SMALL, s ? th.bright : th.muted);
     }
     if (rows > VIS_ROWS)
     {
         int track = VIS_ROWS * CELL_H - 6, bh = track * VIS_ROWS / rows;
-        gfx_round_rect(SCREEN_W - 4, GRID_Y + 2, 3, track, 1, C_CARD);
+        gfx_round_rect(SCREEN_W - 4, GRID_Y + 2, 3, track, 1, th.card2);
         gfx_round_rect(SCREEN_W - 4, GRID_Y + 2 + (track - bh) * top_row / (rows - VIS_ROWS), 3, bh, 1, theme);
     }
 
     // the info bar
-    gfx_rect(0, INFO_Y, SCREEN_W, SCREEN_H - INFO_Y, C_HEADER);
-    gfx_rect(0, INFO_Y, SCREEN_W, 1, C_LINE);
+    gfx_rect(0, INFO_Y, SCREEN_W, SCREEN_H - INFO_Y, th.bar);
+    gfx_rect(0, INFO_Y, SCREEN_W, 1, th.line);
     if (vis_n)
     {
         const game_t *g = &list[vis[sel]];
         gfx_round_rect(6, INFO_Y + 5, 4, 22, 2, HEX(g->color) == 0 ? theme : mix(g->color, 380));
-        gfx_text(16, INFO_Y + 2, g->name, F_BOLD_S, C_WHITE, 150);
-        gfx_text(16, INFO_Y + 16, g->about, F_SMALL, C_MUTED, 296);
+        gfx_text(16, INFO_Y + 2, g->name, F_BOLD_S, th.bright, 150);
+        gfx_text(16, INFO_Y + 16, g->about, F_SMALL, th.muted, 296);
         if (g->best_key)
         {
             int v = score_load(g->best_key, -1);
@@ -547,8 +549,8 @@ static void draw_menu(void)
             {
                 snprintf(t, sizeof(t), g->best_fmt, v);
                 int tw = gfx_text_width(t, F_BOLD_S);
-                gfx_triangle(SCREEN_W - 18 - tw, INFO_Y + 12, SCREEN_W - 14 - tw, INFO_Y + 4, SCREEN_W - 10 - tw, INFO_Y + 12, C_YELLOW);
-                gfx_text(SCREEN_W - 6 - tw, INFO_Y + 2, t, F_BOLD_S, C_YELLOW, 0);
+                gfx_triangle(SCREEN_W - 18 - tw, INFO_Y + 12, SCREEN_W - 14 - tw, INFO_Y + 4, SCREEN_W - 10 - tw, INFO_Y + 12, gold);
+                gfx_text(SCREEN_W - 6 - tw, INFO_Y + 2, t, F_BOLD_S, gold, 0);
             }
         }
     }

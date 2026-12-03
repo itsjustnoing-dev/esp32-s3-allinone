@@ -12,12 +12,13 @@
 #include "esp_random.h"
 #include "esp_timer.h"
 
-#define C_BG     HEX(0x0B0F17)
-#define C_CARD   HEX(0x1B2433)
-#define C_CARD2  HEX(0x24304A)
-#define C_TEXT   HEX(0xC9D3E0)
-#define C_BRIGHT HEX(0xFFFFFF)
-#define C_DIM    HEX(0x6C7A8E)
+#include "theme.h"
+#define C_BG     th.bg       // Dark / Light: see theme.h
+#define C_CARD   th.card
+#define C_CARD2  th.card2
+#define C_TEXT   th.text
+#define C_BRIGHT th.bright
+#define C_DIM    th.dim
 #define F_SMALL  (&font_DejaVu12)
 #define F_TEXT   (&font_DejaVu15)
 #define F_BOLD   (&font_VeraBold14)
@@ -235,7 +236,7 @@ void jokes_app(uint16_t accent)
         }
         else if ((t / 500) % 2) gfx_text_center(SCREEN_W / 2, 186, "click for the answer", F_SMALL, C_DIM);
         char foot[64];
-        snprintf(foot, sizeof(foot), "click: answer   >: next   ^v: kind   B: back   #%d", shown + 1);
+        snprintf(foot, sizeof(foot), "click: answer   >: next   ^v: kind   C: back   #%d", shown + 1);
         gfx_text_center(SCREEN_W / 2, 222, foot, F_SMALL, C_DIM);
         lcd_flush();
 

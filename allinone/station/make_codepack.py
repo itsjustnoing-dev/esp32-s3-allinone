@@ -86,3 +86,6 @@ if old != blob:
     with open(out, "wb") as f:
         f.write(blob)
 print("codepack: %d files, %d KB packed" % (len(entries), len(blob) // 1024))
+# the emoji pictures start 0xE0000 into the same flash slot (see emoji.c)
+if len(blob) > 0xE0000:
+    raise SystemExit("codepack.bin is too big: it would overwrite the emoji (max 896 KB)")

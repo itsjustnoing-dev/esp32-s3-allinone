@@ -124,7 +124,7 @@ static void draw(const char *msg)
     char t[48];
     snprintf(t, sizeof(t), "%s%s   slot %d", TN[tool], mirror ? " + mirror" : "", slot);
     gfx_text(104, 6, t, F_SMALL, C_MUTED, 0);
-    gfx_text(SCREEN_W - 8 - gfx_text_width("START: menu", F_SMALL), 6, "START: menu", F_SMALL, C_DIM, 0);
+    gfx_text(SCREEN_W - 8 - gfx_text_width("MENU: menu", F_SMALL), 6, "MENU: menu", F_SMALL, C_DIM, 0);
     // the grid (checkers = see-through)
     for (int y = 0; y < N; y++)
         for (int x = 0; x < N; x++)
@@ -157,7 +157,7 @@ static void draw(const char *msg)
         }
     gfx_text(282, 190, "1x 2x", F_SMALL, C_DIM, 0);
     gfx_rect(0, 222, SCREEN_W, 18, C_HEADER);
-    gfx_text_center(SCREEN_W / 2, 224, msg ? msg : "Click: paint   B: pick color   START: menu", F_SMALL, msg ? C_YELLOW : C_MUTED);
+    gfx_text_center(SCREEN_W / 2, 224, msg ? msg : "Click: paint   C: pick color   MENU: menu", F_SMALL, msg ? C_YELLOW : C_MUTED);
     lcd_flush();
 }
 

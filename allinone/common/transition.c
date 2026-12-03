@@ -1,4 +1,5 @@
 // Smooth animations between programs (see transition.h). Every program has the same lcd.h / gfx.h.
+#include "theme.h"
 #include "transition.h"
 #include "lcd.h"
 #include "gfx.h"
@@ -40,7 +41,7 @@ void trans_home(void)
     uint16_t *copy = heap_caps_malloc(SCREEN_W * SCREEN_H * 2, MALLOC_CAP_SPIRAM);
     if (!fb) return;
     if (copy) memcpy(copy, fb, SCREEN_W * SCREEN_H * 2);
-    uint16_t card = HEX(0x1B2433), acc = HEX(0x39D6C2);
+    uint16_t card = th.card, acc = th.accent;
     for (int step = 1; step <= 6; step++)
     {
         if (copy) scaled_copy(fb, copy, 256 - step * 30);   // the app gets darker...
@@ -50,12 +51,12 @@ void trans_home(void)
         if (step >= 4)
         {
             house(SCREEN_W / 2, SCREEN_H / 2 - 6, acc, card);
-            if (step == 6) gfx_text_center(SCREEN_W / 2, SCREEN_H / 2 + 14, "Home", &font_VeraBold14, HEX(0xFFFFFF));
+            if (step == 6) gfx_text_center(SCREEN_W / 2, SCREEN_H / 2 + 14, "Home", &font_VeraBold14, th.bright);
         }
         lcd_flush();
     }
     // three dots while the chip restarts
-    for (int i = 0; i < 3; i++) gfx_circle(SCREEN_W / 2 - 10 + i * 10, SCREEN_H / 2 + 38, 2, i == 1 ? acc : HEX(0x6C7A8E));
+    for (int i = 0; i < 3; i++) gfx_circle(SCREEN_W / 2 - 10 + i * 10, SCREEN_H / 2 + 38, 2, i == 1 ? acc : th.dim);
     lcd_flush();
     free(copy);
 }

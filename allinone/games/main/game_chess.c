@@ -539,7 +539,7 @@ static void draw(bool thinking)
     }
     if (note) gfx_text(px, 130, note, F_BOLD_S, C_ORANGE, pw);
     gfx_text(px, 178, "click: pick", F_SMALL, C_DIM, pw);
-    gfx_text(px, 192, "B: undo", F_SMALL, C_DIM, pw);
+    gfx_text(px, 192, "C: undo", F_SMALL, C_DIM, pw);
     gfx_text(px, 206, "hold: menu", F_SMALL, C_DIM, pw);
     game_frame();
 }

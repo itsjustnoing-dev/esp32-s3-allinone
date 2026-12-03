@@ -13,17 +13,18 @@
 
 static const char *const keys[SYS_COUNT] = {
     "touch", "joy", "btns", "stop", "ir", "mpu", "dht", "sound", "cam", "wifi",
-    "linkspd", "autostart", "autodelay", "theme", "clock24", "statusbar", "volume", "topbar", "look",
+    "linkspd", "autostart", "autodelay", "theme", "clock24", "statusbar", "volume", "topbar", "look", "mode",
 };
 static const int32_t defs[SYS_COUNT] = {
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-    2, 0, 5, 0, 1, 0, -1, 0, 0,
+    2, 0, 5, 0, 1, 0, -1, 0, 0, 0,
 };
 static int32_t vals[SYS_COUNT];
 static bool loaded;
 
-const char *const sys_theme_name[SYS_THEMES] = {"Ocean", "Mint", "Grape", "Sunset", "Cherry", "Lime"};
-static const unsigned theme_rgb[SYS_THEMES] = {0x3A8EE6, 0x39D6C2, 0xA97CFF, 0xFF9F43, 0xFF5C7A, 0x8BD346};
+// (the order keeps the old choices: Ocean = Blue, Mint = Teal, Grape = Purple, Sunset = Orange, Cherry = Red, Lime = Green)
+const char *const sys_theme_name[SYS_THEMES] = {"Blue", "Teal", "Purple", "Orange", "Red", "Green", "Pink", "Yellow"};
+static const unsigned theme_rgb[SYS_THEMES] = {0x3A8EE6, 0x39D6C2, 0xA97CFF, 0xFF9F43, 0xFF5C5C, 0x5BD16A, 0xFF6FB5, 0xFFD43B};
 
 unsigned sys_theme_rgb(int t) { return theme_rgb[t >= 0 && t < SYS_THEMES ? t : 0]; }
 

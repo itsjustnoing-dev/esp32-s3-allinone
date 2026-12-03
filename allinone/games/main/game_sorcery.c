@@ -194,7 +194,7 @@ enum { A_NONE, A_PUNCH, A_FLURRY, A_KICK, A_PULL, A_BURST, A_MAXBLUE, A_MAXRED, 
 static int act, act_stage, m1, punch_hand, cut_chars;
 static float act_t, act_len, m1_reset, punch_lock;
 static float cd[4], spc_cd;
-static const char *move_key[4] = {"B+Up", "B+Right", "B+Down", "B+Left"};
+static const char *move_key[4] = {"C+Up", "C+Right", "C+Down", "C+Left"};
 static float meter, awake_t, domain_t, dash_t, dash_cd, dash_dir, php;
 static bool domain_used, meter_dinged, low_told;
 static int combo;
@@ -554,7 +554,7 @@ static void hit_dummy(float dmg, float kx, float ky, float kz, float tk, int snd
     if (!awk() && act != A_AWAKEN)
     {
         meter += di * 0.9f;
-        if (meter >= 100) { meter = 100; if (!meter_dinged) { meter_dinged = true; play(S_DING); show_hint("Your ult bar is full: press SELECT!"); } }
+        if (meter >= 100) { meter = 100; if (!meter_dinged) { meter_dinged = true; play(S_DING); show_hint("Your ult bar is full: press MODE!"); } }
     }
     if (awk() && !low_told && d.hp > 0 && d.hp <= LOW_HP) { low_told = true; show_hint("Low HP! MAX Gravity / MAX Blast are special now"); }
     d.flash = 0.12f;
@@ -1131,7 +1131,7 @@ static void update_act(float dt)
             {
                 new_orb(K_MAXRED, px + dirx * 0.5f, py + diry * 0.5f, 0.45f, dirx * 15, diry * 15, 2.2f, 0.24f);
                 play(S_MAXRED);
-                show_hint("GPIO3 = call it back!");
+                show_hint("A = call it back!");
             }
             shake = 5;
         }
@@ -2197,7 +2197,7 @@ static void draw_hud(uint16_t *fb, bool b_held)
     // Star Sight (the ultimate bar) and your health
     bool full = meter >= 100;
     char lab[40];
-    snprintf(lab, sizeof(lab), awk() ? "%s - ON" : full ? "%s - press SELECT!" : "%s", ult_name[ch]);
+    snprintf(lab, sizeof(lab), awk() ? "%s - ON" : full ? "%s - press MODE!" : "%s", ult_name[ch]);
     uint16_t lc = awk() ? ult_col[ch] : full ? ((now / 250) % 2 ? C_WHITE : C_YELLOW) : HEX(0xC8B8F0);
     gfx_text_center(W / 2 + 1, 177, lab, F_BOLD_S, 0);
     gfx_text_center(W / 2, 176, lab, F_BOLD_S, lc);
@@ -2238,7 +2238,7 @@ static void draw_hud(uint16_t *fb, bool b_held)
         gfx_rect(x, y, w, 2, ready ? mc : C_DIM);
         if (rec && (now / 150) % 2) gfx_frame(x, y, w, h, 1, mc);
         gfx_text(x + 3, y + 3, rec ? "Recall" : spc_name[ch], F_SMALL, ready ? C_WHITE : C_DIM, w - 4);
-        gfx_text(x + 3, y + 14, "GPIO3", F_SMALL, HEX(0x6A7A90), w - 4);
+        gfx_text(x + 3, y + 14, "A", F_SMALL, HEX(0x6A7A90), w - 4);
         if (!ready)
         {
             int hh = (int)(h * fminf(1, spc_cd / SPC_CD));
@@ -2360,14 +2360,14 @@ static bool title(void)
         gfx_triangle(W - 22, 88, W - 34, 76, W - 34, 100, C_WHITE);
         for (int i = 0; i < NCH; i++) gfx_circle(W / 2 - 12 + i * 12, 120, 3, i == ch ? ch_col[ch] : C_DIM);
         static const char *lines[] = {
-            "Stick: walk + turn      A: punch",
-            "Hold B + push the stick: moves 1-4",
-            "GPIO3: special     Joystick click: dash",
-            "SELECT: ult when the bar is full",
-            "START: pause",
+            "Stick: walk + turn      B: punch",
+            "Hold C + push the stick: moves 1-4",
+            "A: special     Joystick click: dash",
+            "MODE: ult when the bar is full",
+            "MENU: pause",
         };
         for (int i = 0; i < 5; i++) gfx_text(30, 130 + i * 15, lines[i], F_SMALL, C_WHITE, 0);
-        if ((millis() / 500) % 2) gfx_text_center(W / 2, 210, "Left/Right: fighter   A: fight!   B: back", F_BOLD_S, C_YELLOW);
+        if ((millis() / 500) % 2) gfx_text_center(W / 2, 210, "Left/Right: fighter   B: fight!   C: back", F_BOLD_S, C_YELLOW);
         lcd_flush();
         input_event_t ev = game_input();
         int tx, ty;

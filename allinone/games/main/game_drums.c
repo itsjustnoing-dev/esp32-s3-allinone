@@ -484,14 +484,14 @@ static const char *describe(int id)
     if (id >= ID_CELL && id < ID_CELL + TRACKS * STEPS)
     {
         int tr = (id - ID_CELL) / STEPS;
-        snprintf(t, sizeof(t), MEL(tr) ? "%s: click = on/off, SELECT = note" : "%s: click = on / off", kit->names[tr]);
+        snprintf(t, sizeof(t), MEL(tr) ? "%s: click = on/off, MODE = note" : "%s: click = on / off", kit->names[tr]);
         return t;
     }
     if (id >= ID_NAME && id < ID_NAME + TRACKS) { snprintf(t, sizeof(t), "%s: click = mute (silent)", kit->names[id - ID_NAME]); return t; }
     if (id >= ID_PAT && id < ID_PAT + PATS) { snprintf(t, sizeof(t), "Pattern %c: 4 beats you can switch", 'A' + id - ID_PAT); return t; }
     switch (id)
     {
-    case ID_PLAY: return "Play / stop (or START)";
+    case ID_PLAY: return "Play / stop (or MENU)";
     case ID_MODE: return "Loop = this pattern, Song = the list";
     case ID_SLOWER: return "Slower";
     case ID_FASTER: return "Faster";
@@ -731,7 +731,7 @@ void app_drums(int which)
     static ui_t u;
     build_ui(&u);
     ui_focus(&u, ID_CELL + 0);
-    say("START = play   click = on/off");
+    say("MENU = play   click = on/off");
     int tx, ty;
     while (touch_tap(&tx, &ty)) {}
     while (1)

@@ -42,12 +42,15 @@
 #include "syscfg.h"
 #include "calevents.h"
 
-#define C_BG     HEX(0x0B0F17)
-#define C_BAR    HEX(0x141B27)
-#define C_CARD   HEX(0x1B2433)
-#define C_TEXT   HEX(0xC9D3E0)
-#define C_BRIGHT HEX(0xFFFFFF)
-#define C_DIM    HEX(0x6C7A8E)
+#include "theme.h"
+// the colors follow Settings > Look & Colors (Dark / Light + accent, see theme.h)
+#define C_BG     th.bg
+#define C_BAR    th.bar
+#define C_CARD   th.card
+#define C_TEXT   th.text
+#define C_BRIGHT th.bright
+#define C_DIM    th.dim
+#define C_ONACC  th.on_accent
 #define C_GREEN  HEX(0x40D060)
 #define C_RED    HEX(0xFF5C5C)
 #define C_ORANGE HEX(0xFFB454)
@@ -131,9 +134,9 @@ static bool app_installed(const char *label)
 
 static void apply_theme(void)
 {
-    unsigned c = sys_theme_rgb(sys_get(SYS_THEME));
-    accent = HEX(c);
-    accent_dark = RGB(((c >> 16) & 0xFF) / 3, ((c >> 8) & 0xFF) / 3, (c & 0xFF) / 3);
+    theme_load();
+    accent = th.accent;
+    accent_dark = th.accent_soft;
 }
 
 static void message_screen(const char *line1, const char *line2)
@@ -300,7 +303,7 @@ static void draw_status_bar(const char *title)
 // a little picture for every app (inside a 44x44 tile centered on cx, cy)
 static void draw_glyph(int i, int cx, int cy)
 {
-    uint16_t W = C_BRIGHT, K = HEX(0x101010), T = HEX(entries[i].color);
+    uint16_t W = HEX(0xFFFFFF), K = HEX(0x101010), T = HEX(entries[i].color);
     switch (i)
     {
     case 0: // Games: a controller
@@ -538,7 +541,7 @@ static void draw_home_phone(void)
         if (sys_get(SYS_CLOCK24)) strftime(s, sizeof(s), "%H:%M", &tm);
         else strftime(s, sizeof(s), "%I:%M", &tm);
         int tw = gfx_text_width(s, F_BOLD) * 2;
-        gfx_text_big(W / 2 - tw / 2 + 1, 29, s, F_BOLD, HEX(0x000000), 2);
+        gfx_text_big(W / 2 - tw / 2 + 1, 29, s, F_BOLD, th.light ? HEX(0xFFFFFF) : HEX(0x000000), 2);
         gfx_text_big(W / 2 - tw / 2, 28, s, F_BOLD, C_BRIGHT, 2);
         strftime(s, sizeof(s), "%A %d %B", &tm);
         const char *tn = today_note();
@@ -591,11 +594,11 @@ static void draw_home_pc(void)
     }
     // the taskbar
     wp_shade(0, H - 24, W, 24, 70);
-    gfx_rect(0, H - 24, W, 1, HEX(0x40506A));
+    gfx_rect(0, H - 24, W, 1, th.line);
     bool st = cells[ncells - 1].entry == -1 && (start_open || sel == -1);
-    gfx_round_rect(4, H - 21, 54, 18, 6, st ? accent : HEX(0x26324A));
-    for (int q = 0; q < 4; q++) gfx_rect(10 + (q % 2) * 6, H - 17 + (q / 2) * 6, 5, 5, st ? HEX(0x0B0F17) : accent);   // the logo
-    gfx_text(24, H - 20, "Start", F_BOLDS, st ? HEX(0x0B0F17) : C_BRIGHT, 0);
+    gfx_round_rect(4, H - 21, 54, 18, 6, st ? accent : th.card2);
+    for (int q = 0; q < 4; q++) gfx_rect(10 + (q % 2) * 6, H - 17 + (q / 2) * 6, 5, 5, st ? C_ONACC : accent);   // the logo
+    gfx_text(24, H - 20, "Start", F_BOLDS, st ? C_ONACC : C_BRIGHT, 0);
     time_t t = time(NULL);
     struct tm tm;
     localtime_r(&t, &tm);
@@ -617,7 +620,7 @@ static void draw_home_pc(void)
             int e = top + i, y = H - 8 - mh + i * 16;
             if (e == start_sel) gfx_round_rect(8, y - 1, 162, 16, 4, accent);
             gfx_round_rect(12, y + 2, 10, 10, 3, HEX(entries[e].color));
-            gfx_text(28, y, entries[e].title, F_SMALL, e == start_sel ? HEX(0x0B0F17) : C_BRIGHT, 140);
+            gfx_text(28, y, entries[e].title, F_SMALL, e == start_sel ? C_ONACC : C_BRIGHT, 140);
         }
     }
 }
@@ -662,7 +665,7 @@ static void draw_home(void)
     if (bgm_active() && (esp_timer_get_time() / 4000000) % 2)
     {
         char t[96];
-        snprintf(t, sizeof(t), "%s  %s   (SELECT: %s)", bgm_paused() ? "||" : "~", bgm_title()[0] ? bgm_title() : "Music",
+        snprintf(t, sizeof(t), "%s  %s   (MODE: %s)", bgm_paused() ? "||" : "~", bgm_title()[0] ? bgm_title() : "Music",
                  bgm_paused() ? "play" : "pause");
         wp_text_center(SCREEN_W / 2, 224, t, F_SMALL, HEX(0xFF7EB6));
     }
@@ -761,7 +764,7 @@ static void show_system_info(void)
     for (int i = 0; i < 10; i++)
         gfx_text(12, 26 + i * 19, l[i], F_SMALL, i == 9 ? C_DIM : (i == 4 && cam_link) ? C_GREEN : C_BRIGHT, 0);
     gfx_rect(0, 222, SCREEN_W, 18, C_BAR);
-    gfx_text_center(SCREEN_W / 2, 224, "B, click or tap = back", F_SMALL, C_TEXT);
+    gfx_text_center(SCREEN_W / 2, 224, "C, click or tap = back", F_SMALL, C_TEXT);
     lcd_flush();
     while (1)
     {
@@ -785,8 +788,8 @@ static const row_t rows[] = {
     {R_HEAD, "MODULES (the screen always stays on)", 0},
     {R_TOGGLE, "Touch screen", SYS_TOUCH},
     {R_TOGGLE, "Joystick", SYS_JOY},
-    {R_TOGGLE, "Buttons A, B, START, SELECT", SYS_BTNS},
-    {R_TOGGLE, "GPIO3 button", SYS_STOP},
+    {R_TOGGLE, "Buttons B, C, MENU, MODE", SYS_BTNS},
+    {R_TOGGLE, "A button (GPIO3)", SYS_STOP},
     {R_TOGGLE, "IR remote", SYS_IR},
     {R_TOGGLE, "Motion sensor (tilt, shake)", SYS_MPU},
     {R_TOGGLE, "Temperature sensor", SYS_DHT},
@@ -796,8 +799,9 @@ static const row_t rows[] = {
     {R_HEAD, "START-UP", 0},
     {R_CHOICE, "Start automatically", SYS_AUTOSTART},
     {R_CHOICE, "Wait before starting", SYS_AUTODELAY},
-    {R_HEAD, "LOOK", 0},
-    {R_CHOICE, "Color theme", SYS_THEME},
+    {R_HEAD, "LOOK & COLORS (every app)", 0},
+    {R_CHOICE, "Dark or Light", SYS_MODE},
+    {R_CHOICE, "Accent color", SYS_THEME},
     {R_CHOICE, "Clock", SYS_CLOCK24},
     {R_CHOICE, "Status bar", SYS_STATUSBAR},
     {R_CHOICE, "Top bar in every app", SYS_TOPBAR},
@@ -814,8 +818,8 @@ static const row_t rows[] = {
     {R_ACTION, "Reset all settings", A_RESET},
     {R_ACTION, "Erase saves + high scores (flash)", A_ERASE},
     {R_HEAD, "LOCKED OUT? (always works)", 0},
-    {R_TEXT, "Hold A + B while the device starts,", 0},
-    {R_TEXT, "or press GPIO3 5x fast on the home screen.", 0},
+    {R_TEXT, "Hold B + C while the device starts,", 0},
+    {R_TEXT, "or press A 5x fast on the home screen.", 0},
 };
 #define ROW_COUNT (int)(sizeof(rows) / sizeof(rows[0]))
 #define ROW_H 20
@@ -834,6 +838,7 @@ static void choice_text(int id, char *out, int size)
     case SYS_AUTOSTART: snprintf(out, size, "%s", v <= 0 || v > AUTO_N ? "Off" : entries[v - 1].title); break;
     case SYS_AUTODELAY: snprintf(out, size, "%d seconds", v); break;
     case SYS_THEME: snprintf(out, size, "%s", sys_theme_name[v >= 0 && v < SYS_THEMES ? v : 0]); break;
+    case SYS_MODE: snprintf(out, size, "%s", v == 1 ? "☀ Light" : "🌙 Dark"); break;
     case SYS_CLOCK24: snprintf(out, size, "%s", v ? "24 hours" : "12 hours"); break;
     case SYS_STATUSBAR: snprintf(out, size, "%s", v ? "Only the clock" : "Clock + icons"); break;
     case SYS_TOPBAR: snprintf(out, size, "%s", v == 1 ? "Always (+ clock)" : v == 2 ? "Off" : "When a timer runs"); break;
@@ -856,7 +861,7 @@ static int choice_step(int id, int v, int dir)
         return delays[(k + dir + DELAY_N) % DELAY_N];
     }
     case SYS_THEME: return (v + dir + SYS_THEMES) % SYS_THEMES;
-    case SYS_CLOCK24: case SYS_STATUSBAR: return !v;
+    case SYS_CLOCK24: case SYS_STATUSBAR: case SYS_MODE: return !v;
     case SYS_VOLUME:
     {
         // like last time, 10%, 20% ... 100%
@@ -1018,8 +1023,8 @@ static void settings_screen(void)
             if (r->type == R_TOGGLE)
             {
                 bool on = sys_on(r->id);
-                gfx_round_rect(rx - 30, y + 3, 30, 14, 7, on ? accent : HEX(0x3A4250));
-                gfx_circle(on ? rx - 8 : rx - 22, y + 10, 5, C_BRIGHT);
+                gfx_round_rect(rx - 30, y + 3, 30, 14, 7, on ? accent : th.line);
+                gfx_circle(on ? rx - 8 : rx - 22, y + 10, 5, HEX(0xFFFFFF));
             }
             else if (r->type == R_CHOICE)
             {
@@ -1027,6 +1032,7 @@ static void settings_screen(void)
                 choice_text(r->id, v, sizeof(v));
                 int w = gfx_text_width(v, F_BOLDS);
                 gfx_text(rx - w - 6, y + 4, v, F_BOLDS, hl ? accent : C_BRIGHT, 0);
+                if (r->id == SYS_THEME) gfx_circle(rx - w - (hl ? 26 : 16), y + 10, 5, accent);   // a dot in the color
                 if (hl) { gfx_triangle(rx - w - 12, y + 5, rx - w - 12, y + 15, rx - w - 17, y + 10, accent); gfx_triangle(rx - 2, y + 5, rx - 2, y + 15, rx + 3, y + 10, accent); }
             }
             else gfx_text(rx - 10, y + 2, ">", F_BOLD, hl ? accent : C_DIM, 0);
@@ -1037,7 +1043,7 @@ static void settings_screen(void)
         gfx_rect(SCREEN_W - 7, LIST_Y, 4, 200, C_BAR);
         gfx_rect(SCREEN_W - 7, bar_y, 4, bar_h, accent);
         gfx_rect(0, 222, SCREEN_W, 18, C_BAR);
-        gfx_text_center(SCREEN_W / 2, 224, "< > or click = change    B = back", F_SMALL, C_TEXT);
+        gfx_text_center(SCREEN_W / 2, 224, "< > or click = change    C = back", F_SMALL, C_TEXT);
         lcd_flush();
 
         int change = 0;
@@ -1090,12 +1096,12 @@ static void settings_screen(void)
                 if (on) { link_stop(); cam_link = false; sd_ok = false; }
                 else { link_start(300); check_link(); }
             }
-            if (on && is_input(r->id)) popup("Switched off", "Undo: hold A + B while starting", C_ORANGE, 1400);
+            if (on && is_input(r->id)) popup("Switched off", "Undo: hold B + C while starting", C_ORANGE, 1400);
         }
         else if (r->type == R_CHOICE)
         {
             sys_set(r->id, choice_step(r->id, sys_get(r->id), change));
-            if (r->id == SYS_THEME) apply_theme();
+            if (r->id == SYS_THEME || r->id == SYS_MODE) apply_theme();   // the screen changes right away (a live preview)
             if (r->id == SYS_LINK_SPEED) link_set_hz(sys_link_hz());
         }
         else if (r->type == R_ACTION && change > 0) run_action(r->id);
@@ -1151,7 +1157,7 @@ void app_main(void)
     {
         int64_t until = esp_timer_get_time() + 600000;
         while (input_raw_ab() && esp_timer_get_time() < until) vTaskDelay(pdMS_TO_TICKS(20));
-        if (input_raw_ab()) rescue("You held A + B while starting.");
+        if (input_raw_ab()) rescue("You held B + C while starting.");
     }
     start_storage();
     touch_init();
@@ -1183,7 +1189,7 @@ void app_main(void)
         {
             int64_t now = esp_timer_get_time();
             if (!stop_presses || now - stop_first > 3000000) { stop_presses = 0; stop_first = now; }
-            if (++stop_presses >= 5) { rescue("You pressed GPIO3 5 times."); stop_presses = 0; dirty = true; }
+            if (++stop_presses >= 5) { rescue("You pressed A 5 times."); stop_presses = 0; dirty = true; }
         }
         stop_was = stop_now;
 
@@ -1261,3 +1267,6 @@ void app_main(void)
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
+
+// screenshots (MENU + MODE held): the SD card found at the start
+bool shot_sd(void) { return sd_ok; }

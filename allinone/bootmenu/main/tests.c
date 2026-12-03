@@ -150,7 +150,7 @@ static void test_screen(void)
             else gfx_circle(x + w / 2, y + h / 2, (w < h ? w : h) / 2, c);
         }
         gfx_round_rect(70, 214, 180, 22, 11, HEX(0x000000));
-        gfx_text_center(SCREEN_W / 2, 217, "Random colors - B = stop", F_SMALL, C_BRIGHT);
+        gfx_text_center(SCREEN_W / 2, 217, "Random colors - C = stop", F_SMALL, C_BRIGHT);
         lcd_flush();
         pause_ms(60);
     }
@@ -159,8 +159,8 @@ static void test_screen(void)
 // ------------------------------------------------------------------ buttons
 
 static const struct { uint32_t bit; const char *name; } btns[] = {
-    {TB_A, "A"}, {TB_B, "B"}, {TB_START, "START"}, {TB_SELECT, "SELECT"},
-    {TB_STOP, "GPIO3 button"}, {TB_CLICK, "Joystick click"},
+    {TB_A, "B"}, {TB_B, "C"}, {TB_START, "MENU"}, {TB_SELECT, "MODE"},
+    {TB_STOP, "A button"}, {TB_CLICK, "Joystick click"},
     {TB_UP, "Joystick UP"}, {TB_DOWN, "Joystick DOWN"}, {TB_LEFT, "Joystick LEFT"}, {TB_RIGHT, "Joystick RIGHT"},
 };
 #define BTN_N (int)(sizeof(btns) / sizeof(btns[0]))
@@ -182,7 +182,7 @@ static void draw_button_panel(uint32_t now, const int *state)
         gfx_round_rect(x, y, 58, 30, 7, bg);
         const char *n = btns[i].name;
         if (!strncmp(n, "Joystick ", 9)) n += 9;
-        if (!strcmp(n, "GPIO3 button")) n = "GPIO3";
+        if (!strcmp(n, "A button")) n = "A";
         if (!strcmp(n, "click")) n = "CLICK";
         gfx_text_center(x + 29, y + 8, n, F_BOLDS, C_BRIGHT);
     }
@@ -278,7 +278,7 @@ static void test_joystick(void)
         if (y < miny) miny = y;
         if (y > maxy) maxy = y;
         gfx_clear(C_BG);
-        header("Joystick test", "move it around, click it    B = back");
+        header("Joystick test", "move it around, click it    C = back");
         // the stick: X high = left, Y low = up (like the real directions)
         int cx = 100, cy = 120, r = 80;
         gfx_circle(cx, cy, r + 3, C_CARD2);
@@ -332,7 +332,7 @@ static void test_touch(void)
         if (input_buttons_raw() & TB_B) break;
         int x, y;
         bool down = touch_read(&x, &y);
-        header("Touch test", "draw with your finger   B = back   SELECT = clear");
+        header("Touch test", "draw with your finger   C = back   MODE = clear");
         if (input_buttons_raw() & TB_SELECT) gfx_rect(0, 22, SCREEN_W, 200, C_BG);
         gfx_rect(SCREEN_W - 110, 24, 106, 16, C_BG);
         if (down)
@@ -419,7 +419,7 @@ static void tone(float hz, int duration_ms, float left, float right)
 static void sound_screen(const char *line, const char *line2)
 {
     gfx_clear(C_BG);
-    header("Sound test", "A = I heard it    B = I didn't");
+    header("Sound test", "B = I heard it    C = I didn't");
     gfx_circle(SCREEN_W / 2, 80, 30, C_CARD2);
     gfx_rect(SCREEN_W / 2 - 14, 72, 8, 16, acc);
     gfx_triangle(SCREEN_W / 2 - 7, 80, SCREEN_W / 2 + 6, 66, SCREEN_W / 2 + 6, 94, acc);
@@ -448,7 +448,7 @@ static void test_sound(void)
         sound_screen("Low and high sounds...", NULL);
         tone(110, 500, 1, 1);
         tone(3000, 300, 0.6f, 0.6f);
-        sound_screen("Did you hear it?", "A = yes   B = no   click = play again");
+        sound_screen("Did you hear it?", "B = yes   C = no   click = play again");
         uint32_t prev = input_buttons_raw();
         for (int64_t until = ms() + 15000; ms() < until && heard < 0;)
         {
@@ -613,7 +613,7 @@ static void test_camera(void)
         gfx_round_rect(4, 4, gfx_text_width(t, F_SMALL) + 12, 18, 8, HEX(0x000000));
         gfx_text(10, 6, t, F_SMALL, C_BRIGHT, 0);
         gfx_round_rect(46, 216, 228, 20, 10, HEX(0x000000));
-        gfx_text_center(SCREEN_W / 2, 219, "A = take a photo    B = back", F_SMALL, C_BRIGHT);
+        gfx_text_center(SCREEN_W / 2, 219, "B = take a photo    C = back", F_SMALL, C_BRIGHT);
         if ((p & TB_A) || (tap && ty > 24))
         {
             char path[64];
@@ -658,7 +658,7 @@ static void test_ir(void)
             flash = ms() + 300;
         }
         gfx_clear(C_BG);
-        header("IR remote test", "point the remote here, press its buttons   B = back");
+        header("IR remote test", "point the remote here, press its buttons   C = back");
         bool lit = ms() < flash;
         gfx_circle(SCREEN_W / 2, 74, 26, lit ? HEX(0xFF3B3B) : C_CARD2);
         gfx_circle(SCREEN_W / 2, 74, 10, lit ? HEX(0xFFD0D0) : C_CARD);
@@ -684,7 +684,7 @@ static void test_motion(void)
     while (!want_back())
     {
         gfx_clear(C_BG);
-        header("Motion sensor test", "tilt it, shake it   B = back");
+        header("Motion sensor test", "tilt it, shake it   C = back");
         if (!ok || !mpu_present())
         {
             gfx_text_center(SCREEN_W / 2, 80, "No motion sensor found", F_BOLD, C_ORANGE);
@@ -732,7 +732,7 @@ static void test_temp(void)
     while (!want_back())
     {
         gfx_clear(C_BG);
-        header("Temperature test", "B = back   (a new reading every few seconds)");
+        header("Temperature test", "C = back   (a new reading every few seconds)");
         float t, h;
         if (dht_get(&t, &h))
         {
@@ -779,11 +779,11 @@ static const pin_t PINS[] = {
     {1, "Joystick", "VRx", PK_ADC},
     {2, "Joystick", "VRy", PK_ADC},
     {21, "Joystick", "SW (click)", PK_BUTTON},
-    {3, "Button", "GPIO3", PK_BUTTON},
-    {39, "Button", "A", PK_BUTTON},
-    {40, "Button", "B", PK_BUTTON},
-    {41, "Button", "START", PK_BUTTON},
-    {42, "Button", "SELECT", PK_BUTTON},
+    {3, "Button", "A", PK_BUTTON},
+    {39, "Button", "B", PK_BUTTON},
+    {40, "Button", "C", PK_BUTTON},
+    {41, "Button", "MENU", PK_BUTTON},
+    {42, "Button", "MODE", PK_BUTTON},
     {17, "IR receiver", "OUT", PK_PULLUP},
     {38, "Motion sensor", "SDA", PK_PULLUP},
     {48, "Motion sensor", "SCL", PK_PULLUP},
@@ -968,7 +968,7 @@ static void test_pins(void)
         if (sel < top) top = sel;
         if (sel >= top + ROWS_V) top = sel - ROWS_V + 1;
         gfx_clear(C_BG);
-        header("Pin check", "^v = look at a pin    B = done (restarts)");
+        header("Pin check", "^v = look at a pin    C = done (restarts)");
         char s[64];
         snprintf(s, sizeof(s), "%d OK", n_ok);
         int x = gfx_text(10, 26, s, F_BOLDS, C_GREEN, 0);
@@ -1037,7 +1037,7 @@ void tests_menu(uint16_t accent)
         if (sel < top) top = sel;
         if (sel >= top + ROWS) top = sel - ROWS + 1;
         gfx_clear(C_BG);
-        header("Tests", "click / A / tap = start    B = back");
+        header("Tests", "click / B / tap = start    C = back");
         for (int k = 0; k < ROWS && top + k < TEST_N; k++)
         {
             int i = top + k, y = 26 + k * ROW_H;

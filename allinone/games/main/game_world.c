@@ -463,7 +463,7 @@ static void craft_screen(void)
             snprintf(s, sizeof(s), "%d %s", r->nm, tname[r->make]);
             gfx_text(x + 46, y + 7, s, F_NORMAL, tc, 0);
         }
-        gfx_text_center(W / 2, 222, "Click: make it     B: back", F_SMALL, C_DIM);
+        gfx_text_center(W / 2, 222, "Click: make it     C: back", F_SMALL, C_DIM);
         lcd_flush();
         input_event_t ev = game_input();
         int tx, ty;

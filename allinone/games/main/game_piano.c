@@ -208,7 +208,7 @@ static const song_t *pick_song(void)
             gfx_text(34, 34 + i * 30, songs[i].name, F_NORMAL, C_WHITE, 0);
         }
         ui_focus_frame(&u, C_YELLOW);
-        gfx_text_center(SCREEN_W / 2, 218, "The next key lights up yellow. B: back", F_SMALL, C_DIM);
+        gfx_text_center(SCREEN_W / 2, 218, "The next key lights up yellow. C: back", F_SMALL, C_DIM);
         lcd_flush();
         input_event_t ev = input_poll();
         int act = -1;

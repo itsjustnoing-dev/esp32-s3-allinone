@@ -278,8 +278,8 @@ void game_tug(void)
             gfx_text_big(14, 6, t, F_BOLD, P1_COL, 2);
             snprintf(t, sizeof(t), "%d", wins2);
             gfx_text_big(SCREEN_W - 30, 6, t, F_BOLD, P2_COL, 2);
-            gfx_text(14, 40, "GPIO3", F_BOLD_S, P1_COL, 0);
-            gfx_text(SCREEN_W - 14 - gfx_text_width(opp == OPP_2P ? "A" : "CPU", F_BOLD_S), 40, opp == OPP_2P ? "A" : "CPU", F_BOLD_S, P2_COL, 0);
+            gfx_text(14, 40, "A", F_BOLD_S, P1_COL, 0);
+            gfx_text(SCREEN_W - 14 - gfx_text_width(opp == OPP_2P ? "B" : "CPU", F_BOLD_S), 40, opp == OPP_2P ? "B" : "CPU", F_BOLD_S, P2_COL, 0);
             snprintf(t, sizeof(t), "%d taps", taps1);
             gfx_text(14, 206, t, F_SMALL, HEX(0x0A2A10), 0);
             snprintf(t, sizeof(t), "%d taps", taps2);

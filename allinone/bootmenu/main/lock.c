@@ -21,12 +21,13 @@
 #include "esp_attr.h"
 #include "nvs.h"
 
-#define C_BG     HEX(0x0B0F17)
-#define C_CARD   HEX(0x1B2433)
-#define C_CARD2  HEX(0x24304A)
-#define C_TEXT   HEX(0xC9D3E0)
-#define C_BRIGHT HEX(0xFFFFFF)
-#define C_DIM    HEX(0x6C7A8E)
+#include "theme.h"
+#define C_BG     th.bg       // Dark / Light: see theme.h
+#define C_CARD   th.card
+#define C_CARD2  th.card2
+#define C_TEXT   th.text
+#define C_BRIGHT th.bright
+#define C_DIM    th.dim
 #define C_GREEN  HEX(0x40D060)
 #define C_RED    HEX(0xFF5C5C)
 #define C_ORANGE HEX(0xFFB454)
@@ -117,7 +118,7 @@ static void title_area(const char *title, const char *sub, bool can_forget, int 
         padlock(W() / 2, 30, acc, false);
         gfx_text_center(W() / 2, 58, title, F_BOLD, C_BRIGHT);
         gfx_text_center(W() / 2, 76, sub, F_SMALL, C_DIM);
-        if (can_forget) gfx_text_center(W() / 2, H() - 16, "Forgot it? Press SELECT", F_SMALL, C_ORANGE);
+        if (can_forget) gfx_text_center(W() / 2, H() - 16, "Forgot it? Press MODE", F_SMALL, C_ORANGE);
         *area_x = 0;
         *area_y = 92;
     }
@@ -130,7 +131,7 @@ static void title_area(const char *title, const char *sub, bool can_forget, int 
         {
             gfx_round_rect(8, 176, 108, 34, 10, C_CARD);
             gfx_text_center(62, 180, "Forgot it?", F_BOLDS, C_ORANGE);
-            gfx_text_center(62, 194, "press SELECT", F_SMALL, C_DIM);
+            gfx_text_center(62, 194, "press MODE", F_SMALL, C_DIM);
         }
         *area_x = 124;
         *area_y = 0;
@@ -255,7 +256,7 @@ static int text_pad(const char *title, const char *sub, char *out, int max, bool
                 gfx_text_center(x + kw / 2, y + kh / 2 - 7, t, r < 4 ? F_TEXT : F_BOLDS, s ? C_BG : (r == 4 && c == 3 && n >= 4 ? C_GREEN : C_BRIGHT));
             }
         }
-        const char *hint = can_forget ? "B: delete   START: OK   SELECT: forgot" : "B: delete   START: OK";
+        const char *hint = can_forget ? "C: delete   MENU: OK   MODE: forgot" : "C: delete   MENU: OK";
         gfx_text_center(w / 2, h - 14, hint, F_SMALL, can_forget ? C_ORANGE : C_DIM);
         lcd_flush();
 
@@ -349,8 +350,8 @@ static int pattern_pad(const char *title, const char *sub, char *out, bool can_f
             gfx_circle(x, y, used ? 9 : 6, used ? lc : C_DIM);
             if (i == cur && !dragging) gfx_circle(x, y, 3, C_BRIGHT);
         }
-        if (!tall()) gfx_text_center(62, 140, n ? "START: done" : "click the dots", F_SMALL, C_DIM);
-        else gfx_text_center(W() / 2, H() - 32, n ? "START: done   B: undo" : "click or drag the dots", F_SMALL, C_DIM);
+        if (!tall()) gfx_text_center(62, 140, n ? "MENU: done" : "click the dots", F_SMALL, C_DIM);
+        else gfx_text_center(W() / 2, H() - 32, n ? "MENU: done   C: undo" : "click or drag the dots", F_SMALL, C_DIM);
         lcd_flush();
 
         // touch: drag across the dots
@@ -411,8 +412,8 @@ static int ask(int type, const char *title, const char *sub, char *out, bool can
 // ------------------------------------------------------------------ the secret moves (to get back in)
 
 static const struct { uint32_t bit; const char *name; } MOVES[] = {
-    {TB_UP, "UP"}, {TB_DOWN, "DOWN"}, {TB_LEFT, "LEFT"}, {TB_RIGHT, "RIGHT"}, {TB_A, "A"}, {TB_B, "B"},
-    {TB_START, "START"}, {TB_SELECT, "SELECT"}, {TB_CLICK, "CLICK"}, {TB_STOP, "GPIO3"},
+    {TB_UP, "UP"}, {TB_DOWN, "DOWN"}, {TB_LEFT, "LEFT"}, {TB_RIGHT, "RIGHT"}, {TB_A, "B"}, {TB_B, "C"},
+    {TB_START, "MENU"}, {TB_SELECT, "MODE"}, {TB_CLICK, "CLICK"}, {TB_STOP, "A"},
 };
 #define MOVE_N (int)(sizeof(MOVES) / sizeof(MOVES[0]))
 
@@ -451,7 +452,7 @@ static bool record_moves(const char *title, const char *sub, char *out)
             else gfx_text_center(x + bw / 2, y + bw / 2 - 7, "?", F_BOLD, C_DIM);
         }
         gfx_text_center(W() / 2, 140, "joystick: up down left right click", F_SMALL, C_TEXT);
-        gfx_text_center(W() / 2, 156, "buttons: A B START SELECT GPIO3", F_SMALL, C_TEXT);
+        gfx_text_center(W() / 2, 156, "buttons: A B C MENU MODE", F_SMALL, C_TEXT);
         gfx_text_center(W() / 2, 186, "Remember it like a dance move!", F_SMALL, acc);
         lcd_flush();
         if (ms() - last > 20000) return false;
@@ -495,7 +496,7 @@ static int choose_type(void)
             gfx_text(68, y + h / 2 - 16, name[i], F_BOLD, C_BRIGHT, 0);
             gfx_text(68, y + h / 2 + 2, info[i], F_SMALL, C_DIM, W() - 80);
         }
-        gfx_text_center(W() / 2, H() - 16, "click: choose   B: back", F_SMALL, C_DIM);
+        gfx_text_center(W() / 2, H() - 16, "click: choose   C: back", F_SMALL, C_DIM);
         lcd_flush();
         input_event_t ev = input_poll();
         if (ev == EV_UP) sel = (sel + 2) % 3;
@@ -574,7 +575,7 @@ static void unlock_screen(void)
                     padlock(W() / 2, 70, C_RED, false);
                     gfx_text_center(W() / 2, 110, "3 wrong tries", F_BOLD, C_RED);
                     gfx_text_center(W() / 2, 136, t, F_TEXT, C_TEXT);
-                    gfx_text_center(W() / 2, 166, "Forgot? SELECT = secret moves", F_SMALL, C_DIM);
+                    gfx_text_center(W() / 2, 166, "Forgot? MODE = secret moves", F_SMALL, C_DIM);
                     lcd_flush();
                     vTaskDelay(pdMS_TO_TICKS(1000));
                 }

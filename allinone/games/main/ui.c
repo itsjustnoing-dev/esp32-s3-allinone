@@ -1,3 +1,4 @@
+#include "theme.h"   // the pop-ups follow Dark / Light + accent
 #include "ui.h"
 #include <stdlib.h>
 #include <string.h>
@@ -81,8 +82,8 @@ void ui_focus_frame(const ui_t *u, uint16_t color)
 
 static void panel_box(int x, int y, int w, int h)
 {
-    gfx_round_rect(x - 3, y - 3, w + 6, h + 6, 12, C_ACCENT);
-    gfx_round_rect(x, y, w, h, 10, C_HEADER);
+    gfx_round_rect(x - 3, y - 3, w + 6, h + 6, 12, th.accent);
+    gfx_round_rect(x, y, w, h, 10, th.bar);
 }
 
 int ui_ask(const char *q, const char *q2, const char **answers, int n)
@@ -101,14 +102,14 @@ int ui_ask(const char *q, const char *q2, const char **answers, int n)
     {
         if (back) memcpy(lcd_framebuffer(), back, SCREEN_W * SCREEN_H * 2);
         panel_box(30, 64, 260, 112);
-        gfx_text_center(SCREEN_W / 2, 76, q, F_BOLD, C_WHITE);
-        if (q2) gfx_text_center(SCREEN_W / 2, 100, q2, F_SMALL, C_MUTED);
+        gfx_text_center(SCREEN_W / 2, 76, q, F_BOLD, th.bright);
+        if (q2) gfx_text_center(SCREEN_W / 2, 100, q2, F_SMALL, th.muted);
         for (int i = 0; i < n; i++)
         {
             bool s = ui_focus_id(&u) == i;
             ui_btn_t *b = &u.b[i];
-            gfx_round_rect(b->x, b->y, b->w, b->h, 7, s ? C_WHITE : C_CARD2);
-            gfx_text_center(b->x + b->w / 2, b->y + 7, answers[i], F_NORMAL, s ? C_SEL_TEXT : C_WHITE);
+            gfx_round_rect(b->x, b->y, b->w, b->h, 7, s ? th.accent : th.card2);
+            gfx_text_center(b->x + b->w / 2, b->y + 7, answers[i], F_NORMAL, s ? th.on_accent : th.bright);
         }
         lcd_flush();
         input_event_t ev = input_poll();
@@ -129,6 +130,6 @@ void ui_message(const char *a, const char *b, uint16_t col)
 {
     panel_box(40, 84, 240, 70);
     gfx_text_center(SCREEN_W / 2, 98, a, F_BOLD, col);
-    if (b) gfx_text_center(SCREEN_W / 2, 122, b, F_SMALL, C_MUTED);
+    if (b) gfx_text_center(SCREEN_W / 2, 122, b, F_SMALL, th.muted);
     lcd_flush();
 }

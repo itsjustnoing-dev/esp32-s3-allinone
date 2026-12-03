@@ -331,7 +331,7 @@ static int pick_instrument(int ch)
             gfx_text_center(b->x + b->w / 2, b->y + 10, syn_name(ins_list[i]), F_SMALL, on ? C_SEL_TEXT : C_WHITE);
         }
         ui_focus_frame(&u, C_YELLOW);
-        gfx_text_center(SCREEN_W / 2, 210, "Click / tap: try it and choose    B: done", F_SMALL, C_DIM);
+        gfx_text_center(SCREEN_W / 2, 210, "Click / tap: try it and choose    C: done", F_SMALL, C_DIM);
         lcd_flush();
         int act = -1;
         input_event_t ev = input_poll();

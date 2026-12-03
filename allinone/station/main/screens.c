@@ -34,7 +34,7 @@ static void country_screen(void)
         int bh = 184 * ROWS / country_count;
         gfx_round_rect(SCREEN_W - 7, 28, 4, 184, 2, C_LINE);
         gfx_round_rect(SCREEN_W - 7, 28 + (184 - bh) * sel / (country_count - 1), 4, bh, 2, C_ORANGE);
-        draw_footer("Click: choose   B: back   (weather at the capital)");
+        draw_footer("Click: choose   C: back   (weather at the capital)");
         lcd_flush();
 
         input_event_t ev;
@@ -102,7 +102,7 @@ void settings_screen(void)
         else if (weather_get(&w)) snprintf(a, sizeof(a), "Weather updated %d min ago", (int)((now_ms() - w.fetched_ms) / 60000));
         else strcpy(a, "Still waiting for the clouds...");
         gfx_text_center(SCREEN_W / 2, 202, a, F_SMALL, which == 1 && net_connected() ? C_YELLOW : C_MUTED);
-        draw_footer("Click: change   START or B: back");
+        draw_footer("Click: change   MENU or C: back");
         lcd_flush();
 
         input_event_t ev;
@@ -168,7 +168,7 @@ static conn_state_t connect_and_wait(const char *ssid, const char *pass)
         char t[32];
         snprintf(t, sizeof(t), "%d s", (int)((now_ms() - start) / 1000));
         gfx_text_center(SCREEN_W / 2, 190, t, F_SMALL, C_DIM);
-        draw_footer("B: cancel");
+        draw_footer("C: cancel");
         lcd_flush();
         static int64_t last_blip;
         if (now_ms() - last_blip > 700) { sfx_tone(1500, 6); last_blip = now_ms(); }   // little "searching" blip
@@ -245,7 +245,7 @@ void wifi_screen(void)
         if (n == 0)
         {
             gfx_text_center(SCREEN_W / 2, 90, "No WiFi found", F_BOLD, C_WHITE);
-            gfx_text_center(SCREEN_W / 2, 114, "Are we in a cave? Press SELECT to look again", F_SMALL, C_MUTED);
+            gfx_text_center(SCREEN_W / 2, 114, "Are we in a cave? Press MODE to look again", F_SMALL, C_MUTED);
         }
         for (int r = 0; r < ROWS && top + r < n; r++)
         {
@@ -255,7 +255,7 @@ void wifi_screen(void)
             bool is_saved = !is_cur && saved_ssid[0] && !strcmp(saved_ssid, aps[i].ssid);
             if (hl) gfx_round_rect(4, y, SCREEN_W - 14, RH - 2, 8, C_ACCENT);
             uint16_t fg = hl ? C_SEL_TEXT : C_TEXT;
-            wifi_bars(12, y + 4, aps[i].rssi, hl ? C_SEL_TEXT : C_ACCENT, hl ? HEX(0x2A8F86) : C_LINE);
+            wifi_bars(12, y + 4, aps[i].rssi, hl ? C_SEL_TEXT : C_ACCENT, hl ? th.accent_soft : C_LINE);
             const char *tag = is_cur ? "Connected" : is_saved ? "Saved" : NULL;
             int tag_w = tag ? gfx_text_width(tag, F_SMALL) + 12 : 0;
             gfx_text(38, y + 4, aps[i].ssid, F_NORMAL, fg, 230 - tag_w);
@@ -273,7 +273,7 @@ void wifi_screen(void)
             gfx_round_rect(SCREEN_W - 7, 28, 4, 182, 2, C_LINE);
             gfx_round_rect(SCREEN_W - 7, 28 + (182 - bh) * sel / (n - 1), 4, bh, 2, C_ACCENT);
         }
-        draw_footer("Click: connect   SELECT: scan again   B: back");
+        draw_footer("Click: connect   MODE: scan again   C: back");
         lcd_flush();
 
         input_event_t ev;
@@ -313,7 +313,7 @@ bool wait_for_wifi(const char *title)
             snprintf(t, sizeof(t), "Connecting to %s...", ssid);
             gfx_text_center(SCREEN_W / 2, 132, t, F_BOLD, C_WHITE);
             gfx_text_center(SCREEN_W / 2, 156, fun_connecting((int)(now_ms() / 3000)), F_SMALL, C_MUTED);
-            draw_footer("Click: pick another WiFi   B: back");
+            draw_footer("Click: pick another WiFi   C: back");
         }
         else
         {
@@ -321,7 +321,7 @@ bool wait_for_wifi(const char *title)
             gfx_text_center(SCREEN_W / 2, 80, saved ? ssid : "Pick your network once, it connects by itself after that.",
                             F_SMALL, C_MUTED);
             wifi_link(140);
-            draw_footer("Click: WiFi list   B: back");
+            draw_footer("Click: WiFi list   C: back");
         }
         lcd_flush();
         input_event_t ev = get_input();

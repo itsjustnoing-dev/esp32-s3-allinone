@@ -3,7 +3,7 @@ idf_component_register(
          "game_blocks.c" "game_snake.c" "game_mines.c" "game_maze.c" "game_tictactoe.c" "game_chess.c" "game_reversi.c" "game_whack.c" "game_sudoku.c" "game_dice.c" "game_aivision.c" "game_bricks.c" "game_flashcards.c"
          "game_marble.c" "game_motion.c" "mpu.c" "game_paddle.c" "game_hopper.c" "game_shooter.c" "game_tiles.c" "game_memory.c" "game_fourrow.c"
          "touch.c" "ui.c" "game_paint.c" "game_drums.c" "synth.c" "game_melody.c" "game_piano.c" "game_calc.c" "game_notes.c" "game_sorcery.c"
-         "fx.c" "game_reader.c" "game_world.c" "game_gems.c" "game_ragdoll.c" "game_circuit.c" "game_irtest.c" "game_camera.c" "help.c" "png_out.c" "game_runner.c" "game_racer.c" "game_party.c" "game_pet.c" "app_pixel.c" "app_codelab.c" "app_booth.c" "../../common/ir.c" "../../common/link.c" "../../common/syscfg.c" "../../common/devtest.c" "../../common/topbar.c" "../../common/transition.c"
+         "fx.c" "game_reader.c" "game_world.c" "game_gems.c" "game_ragdoll.c" "game_circuit.c" "game_irtest.c" "game_camera.c" "help.c" "game_runner.c" "game_racer.c" "game_party.c" "game_pet.c" "app_pixel.c" "app_codelab.c" "app_booth.c" "../../common/ir.c" "../../common/link.c" "../../common/syscfg.c" "../../common/devtest.c" "../../common/topbar.c" "../../common/transition.c" "../../common/png_out.c" "../../common/shot.c" "../../common/emoji.c" "../../common/theme.c"
          "fonts/DejaVu12.c" "fonts/DejaVu15.c" "fonts/VeraBold14.c" "fonts/VeraBold11.c"
     INCLUDE_DIRS "." "../../common"
 )

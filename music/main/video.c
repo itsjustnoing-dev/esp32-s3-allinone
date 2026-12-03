@@ -252,7 +252,7 @@ static void draw_overlay(const char *name, bool paused, int volume)
     fmt_time(t2, tot);
     snprintf(t, sizeof(t), "%s / %s", t1, t2);
     gfx_text(236, 213, t, &font_DejaVu12, HEX(0xFFFFFF), 0);
-    gfx_text(8, 225, paused ? "PAUSED - click to play" : "< > jump  SELECT: speed  click: pause", &font_DejaVu12,
+    gfx_text(8, 225, paused ? "PAUSED - click to play" : "< > jump  hold click: speed  click: pause", &font_DejaVu12,
              paused ? HEX(0xFFB454) : HEX(0x91A9C2), 0);
     float sp = audio_get_speed();
     if (sp != 1.0f)
@@ -447,10 +447,10 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
             overlay_until = esp_timer_get_time() + 2500000;
             need_repaint = true;
         }
-        if (ev == EV_VOL_UP) { video_cycle_speed(); overlay_until = esp_timer_get_time() + 2500000; need_repaint = true; }   // SELECT button
-        if (ev == EV_UP || ev == EV_DOWN || ev == EV_VOL_DOWN)
+        if (ev == EV_SELECT_LONG) { video_cycle_speed(); overlay_until = esp_timer_get_time() + 2500000; need_repaint = true; }   // hold the click
+        if (ev == EV_UP || ev == EV_DOWN || ev == EV_VOL_UP || ev == EV_VOL_DOWN)
         {
-            *volume += ev == EV_UP ? 5 : -5;
+            *volume += ev == EV_UP || ev == EV_VOL_UP ? 5 : -5;
             if (*volume < 0) *volume = 0;
             if (*volume > 100) *volume = 100;
             volume_changed(*volume);

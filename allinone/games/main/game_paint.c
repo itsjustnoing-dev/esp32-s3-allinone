@@ -491,7 +491,7 @@ static void do_open(void)
             gfx_round_rect(8, y, SCREEN_W - 16, 21, 6, s ? C_WHITE : C_CARD);
             gfx_text(18, y + 3, names[top + i], F_NORMAL, s ? C_SEL_TEXT : C_WHITE, SCREEN_W - 40);
         }
-        gfx_text_center(SCREEN_W / 2, 222, "Click / tap: open      B: back", F_SMALL, C_DIM);
+        gfx_text_center(SCREEN_W / 2, 222, "Click / tap: open      C: back", F_SMALL, C_DIM);
         lcd_flush();
         int pick = -1;
         input_event_t ev = input_poll();
@@ -630,7 +630,7 @@ static int tools_panel(void)
             }
         }
         ui_focus_frame(&u, C_YELLOW);
-        gfx_text_center(SCREEN_W / 2, 224, "Click/tap: choose    START or B: back to drawing", F_SMALL, C_DIM);
+        gfx_text_center(SCREEN_W / 2, 224, "Click/tap: choose    MENU or C: back to drawing", F_SMALL, C_DIM);
         lcd_flush();
 
         int act = -1;
@@ -723,7 +723,7 @@ void app_paint(void)
     clear_picture();
     undo_count = 0;
     changed = false;
-    say(touch_enabled() ? "Draw with your finger!" : "Hold click / A to draw");
+    say(touch_enabled() ? "Draw with your finger!" : "Hold click / B to draw");
 
     static ui_t bar;
     float cx = SCREEN_W / 2, cy = TB + PIC_H / 2;

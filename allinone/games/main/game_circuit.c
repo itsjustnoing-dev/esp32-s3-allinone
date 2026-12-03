@@ -34,7 +34,7 @@ enum { P_NONE, P_WIRE, P_BAT9, P_BAT3, P_RES, P_LED, P_LAMP, P_SWITCH, P_BUTTON,
 static const char *pname[NPART] = {"", "Wire", "Battery 9V", "Battery 3V", "Resistor", "LED", "Lamp", "Switch", "Push button",
                                    "Buzzer", "Motor", "Knob (variable resistor)", "Ammeter (current)", "Voltmeter"};
 static const char *pabout[NPART] = {"", "joins things together", "9 volts, + side marked", "3 volts", "click: change the value",
-                                    "click: colour. Needs a resistor!", "a little light bulb", "click: on / off", "hold A to press it",
+                                    "click: colour. Needs a resistor!", "a little light bulb", "click: on / off", "hold B to press it",
                                     "beeps when current flows", "spins with current", "click: turn the knob", "shows the current",
                                     "shows the voltage across it"};
 static const int res_vals[4] = {100, 220, 1000, 10000};
@@ -470,7 +470,7 @@ static void draw(void)
         else snprintf(s, sizeof(s), "%s:  %.2f V  %s", pname[e->type], fabsf(e->v), iv);
         gfx_text(6, 5, s, F_SMALL, C_WHITE, W - 12);
     }
-    else gfx_text(6, 5, "A: place   SELECT: part   GPIO3: turn   B: remove", F_SMALL, C_MUTED, W - 12);
+    else gfx_text(6, 5, "B: place   MODE: part   A: turn   C: remove", F_SMALL, C_MUTED, W - 12);
     // bottom: the chosen part
     gfx_rect(0, H - 22, W, 22, HEX(0x101820));
     gfx_text(6, H - 19, "<", F_BOLD, C_DIM, 0);

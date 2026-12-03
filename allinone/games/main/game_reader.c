@@ -161,8 +161,8 @@ static void read_file(const char *name, int size_bytes)
                 gfx_rect(SCREEN_W - 5, ky, 3, kh, HEX(0x9A8E78));
             }
             gfx_rect(0, SCREEN_H - BOT, SCREEN_W, BOT, HEX(0xE8E0CC));
-            snprintf(s, sizeof(s), "START: size (%s)", size_name[size]);
-            gfx_text(6, SCREEN_H - BOT + 1, "Up/Down: scroll  L/R: page  B: back", F_SMALL, HEX(0x6A604E), 0);
+            snprintf(s, sizeof(s), "MENU: size (%s)", size_name[size]);
+            gfx_text(6, SCREEN_H - BOT + 1, "Up/Down: scroll  L/R: page  C: back", F_SMALL, HEX(0x6A604E), 0);
             gfx_text(SCREEN_W - 6 - gfx_text_width(s, F_SMALL), SCREEN_H - BOT + 1, s, F_SMALL, HEX(0x6A604E), 0);
             lcd_flush();
             redraw = false;
@@ -255,7 +255,7 @@ void app_reader(void)
                 else snprintf(sz, sizeof(sz), "%d KB", (b + 512) / 1024);
                 gfx_text(SCREEN_W - 18 - gfx_text_width(sz, F_SMALL), y + 4, sz, F_SMALL, s ? C_SEL_TEXT : C_MUTED, 0);
             }
-            gfx_text_center(SCREEN_W / 2, 222, "Click / tap: read      B: back", F_SMALL, C_DIM);
+            gfx_text_center(SCREEN_W / 2, 222, "Click / tap: read      C: back", F_SMALL, C_DIM);
             lcd_flush();
             input_event_t ev;
             int tx = 0, ty = 0;

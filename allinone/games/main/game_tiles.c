@@ -121,7 +121,7 @@ static void draw(void)
     snprintf(t, sizeof(t), "%d", best > score ? best : score);
     gfx_text(sx + 8, 106, t, F_BOLD, C_YELLOW, 64);
     gfx_text(sx, 146, "Stick: slide", F_SMALL, C_DIM, 0);
-    gfx_text(sx, 162, can_undo ? "B: undo" : "B: (undo)", F_SMALL, can_undo ? C_ACCENT : C_DIM, 0);
+    gfx_text(sx, 162, can_undo ? "C: undo" : "C: (undo)", F_SMALL, can_undo ? C_ACCENT : C_DIM, 0);
     gfx_text(sx, 178, "Hold: menu", F_SMALL, C_DIM, 0);
     game_frame();
 }

@@ -46,14 +46,20 @@
 #define MAX_THUMBS 150          // thumbnails kept in memory
 #define THUMB_MAGIC 0x54484231u // "THB1"
 
-#define C_BG       HEX(0x091321)
-#define C_HEADER   HEX(0x111F32)
-#define C_CARD     HEX(0x172940)
-#define C_CARD2    HEX(0x1C3048)
-#define C_ACCENT   HEX(0x39D6C2)
-#define C_WHITE    HEX(0xFFFFFF)
-#define C_MUTED    HEX(0x91A9C2)
-#define C_DIM      HEX(0x4A6077)
+#include "theme.h"
+// the grid follows Dark / Light + the accent color (see theme.h); the full screen viewer stays black
+#define C_BG       th.bg
+#define C_HEADER   th.bar
+#define C_CARD     th.card
+#define C_CARD2    th.card2
+#define C_ACCENT   th.accent
+#define C_WHITE    th.bright
+#define C_MUTED    th.muted
+#define C_DIM      th.dim
+// the viewer draws over photos: always the dark colors there
+#define V_WHITE    HEX(0xFFFFFF)
+#define V_MUTED    HEX(0x91A9C2)
+#define V_BAR      HEX(0x111F32)
 #define C_RED      HEX(0xFF6868)
 #define C_YELLOW   HEX(0xFFE066)
 #define C_BLACK    HEX(0x000000)
@@ -776,8 +782,8 @@ static void draw_toast(void)
     if (now_ms() > toast_until) return;
     int w = gfx_text_width(toast, F_BOLD) + 28;
     gfx_round_rect(SCREEN_W / 2 - w / 2, 98, w, 30, 12, C_ACCENT);
-    gfx_round_rect(SCREEN_W / 2 - w / 2 + 2, 100, w - 4, 26, 10, C_HEADER);
-    gfx_text_center(SCREEN_W / 2, 105, toast, F_BOLD, C_WHITE);
+    gfx_round_rect(SCREEN_W / 2 - w / 2 + 2, 100, w - 4, 26, 10, V_BAR);
+    gfx_text_center(SCREEN_W / 2, 105, toast, F_BOLD, V_WHITE);
 }
 
 static void icon_picture(int x, int y, int w, int h, uint16_t fg, uint16_t bg)
@@ -842,8 +848,8 @@ static bool fetch(int i, image_t *out, bool *exit_req)
         {
             gfx_clear(C_BLACK);
             spinner(SCREEN_W / 2, 104, C_ACCENT);
-            gfx_text_center(SCREEN_W / 2, 132, "Loading...", F_BOLD, C_WHITE);
-            gfx_text_center(SCREEN_W / 2, 152, base_name(i), F_SMALL, C_MUTED);
+            gfx_text_center(SCREEN_W / 2, 132, "Loading...", F_BOLD, V_WHITE);
+            gfx_text_center(SCREEN_W / 2, 152, base_name(i), F_SMALL, V_MUTED);
             draw_toast();
             lcd_flush();
         }
@@ -973,7 +979,7 @@ static view_result_t viewer(int index, bool slideshow)
             gfx_clear(C_BLACK);
             icon_picture(SCREEN_W / 2 - 22, 70, 44, 34, C_DIM, C_BLACK);
             gfx_text_center(SCREEN_W / 2, 120, cur.err[0] ? cur.err : "Can't show this picture", F_BOLD, C_RED);
-            gfx_text_center(SCREEN_W / 2, 142, base_name(index), F_SMALL, C_MUTED);
+            gfx_text_center(SCREEN_W / 2, 142, base_name(index), F_SMALL, V_MUTED);
         }
 
         // transition from the previous picture (slide when flipping, fade in a slideshow)
@@ -1012,7 +1018,7 @@ static view_result_t viewer(int index, bool slideshow)
         // overlays: name, size, music, hints
         if (overlay_vis)
         {
-            gfx_rect(0, 0, SCREEN_W, 20, C_HEADER);
+            gfx_rect(0, 0, SCREEN_W, 20, V_BAR);
             char left[64], right[48];
             snprintf(left, sizeof(left), "%d/%d  %s", index + 1, pic_count, base_name(index));
             if (cur.px)
@@ -1020,21 +1026,21 @@ static view_result_t viewer(int index, bool slideshow)
                          zoom ? (zoom == 1 ? "2x" : "4x") : "");
             else right[0] = 0;
             int rw = gfx_text_width(right, F_SMALL);
-            gfx_text(6, 3, left, F_SMALL, C_WHITE, SCREEN_W - rw - 20);
-            gfx_text(SCREEN_W - 6 - rw, 3, right, F_SMALL, C_MUTED, 0);
+            gfx_text(6, 3, left, F_SMALL, V_WHITE, SCREEN_W - rw - 20);
+            gfx_text(SCREEN_W - 6 - rw, 3, right, F_SMALL, V_MUTED, 0);
 
-            gfx_rect(0, SCREEN_H - 20, SCREEN_W, 20, C_HEADER);
+            gfx_rect(0, SCREEN_H - 20, SCREEN_W, 20, V_BAR);
             audio_status_t a;
             audio_get_status(&a);
             const song_t *song = library_get(a.song_index);
             char bottom[96];
             if (slideshow)
-                snprintf(bottom, sizeof(bottom), "%s  %d s    A: %s   Start: back", paused ? "Slideshow paused" : "Slideshow",
+                snprintf(bottom, sizeof(bottom), "%s  %d s    B: %s   A: next   C: back", paused ? "Slideshow paused" : "Slideshow",
                          SLIDE_SECONDS[slide_speed], paused ? "play" : "pause");
             else if (zoom)
-                snprintf(bottom, sizeof(bottom), "Stick: move   Click: zoom   Start: back");
+                snprintf(bottom, sizeof(bottom), "Stick: move   Click: zoom   C: back");
             else
-                snprintf(bottom, sizeof(bottom), "<> next  Click: zoom  Hold: turn  Start: back");
+                snprintf(bottom, sizeof(bottom), "<> or A: next  Click: zoom  Hold: turn  C: back");
             int x = 6;
             if (song && a.state == PLAYER_PLAYING)
             {
@@ -1044,7 +1050,7 @@ static view_result_t viewer(int index, bool slideshow)
                 snprintf(m, sizeof(m), "%s  |", a.title[0] ? a.title : song->name);
                 x = gfx_text(x, SCREEN_H - 17, m, F_SMALL, C_ACCENT, 120) + 6;
             }
-            gfx_text(x, SCREEN_H - 17, bottom, F_SMALL, C_MUTED, SCREEN_W - x - 4);
+            gfx_text(x, SCREEN_H - 17, bottom, F_SMALL, V_MUTED, SCREEN_W - x - 4);
         }
         draw_toast();
         lcd_flush();
@@ -1054,7 +1060,8 @@ static view_result_t viewer(int index, bool slideshow)
         ui_background();
         input_event_t ev = input_nav(input_poll());   // (touch: tap = click, swipe = left / right, swipe down = back)
         if (ev == EV_EXIT) { exit_req = true; break; }
-        if (ev == EV_BACK || ev == EV_STOP || ev == EV_NEXT) break; // START = back
+        if (ev == EV_BACK || ev == EV_STOP) break; // C = back
+        if (ev == EV_NEXT) ev = EV_RIGHT;   // A = next picture
         if (ev != EV_NONE) redraw = true;
         if (volume_step(ev)) continue;
         if (ev != EV_NONE && !(ev == EV_UP || ev == EV_DOWN)) overlay_until = now_ms() + 2500;
@@ -1150,7 +1157,7 @@ static void draw_grid(void)
         gfx_text_center(SCREEN_W / 2, 116, "No pictures found", F_BOLD, C_WHITE);
         gfx_text_center(SCREEN_W / 2, 140, "Put JPG / PNG / GIF / BMP files in", F_SMALL, C_MUTED);
         gfx_text_center(SCREEN_W / 2, 156, "the \"pictures\" folder on the SD card", F_SMALL, C_MUTED);
-        gfx_text_center(SCREEN_W / 2, 222, "Start: back", F_SMALL, C_DIM);
+        gfx_text_center(SCREEN_W / 2, 222, "C: back", F_SMALL, C_DIM);
         draw_toast();
         lcd_flush();
         return;
@@ -1209,7 +1216,7 @@ static void draw_grid(void)
         snprintf(info, sizeof(info), "%dx%d", pics[grid_sel].src_w, pics[grid_sel].src_h);
     gfx_text(SCREEN_W - 8 - gfx_text_width(info, F_SMALL), 215, info, F_SMALL, C_MUTED, 0);
     char hint[64];
-    snprintf(hint, sizeof(hint), "Click: open  A: slideshow (%d s)  Hold: speed  Start: back", SLIDE_SECONDS[slide_speed]);
+    snprintf(hint, sizeof(hint), "Click: open  B: slideshow (%d s)  Hold: speed  C: back", SLIDE_SECONDS[slide_speed]);
     gfx_text(8, 227, hint, &font_DejaVu12, C_DIM, 304);
     draw_toast();
     lcd_flush();
@@ -1266,7 +1273,7 @@ pics_result_t pictures_browse(void)
         input_event_t ev = input_nav(input_poll());   // (touch: tap = click, swipe = left / right, swipe down = back)
         if (ev != EV_NONE) dirty = true;
         if (ev == EV_EXIT) return PICS_EXIT;
-        if (ev == EV_BACK || ev == EV_NEXT) return PICS_BACK; // B or START = back
+        if (ev == EV_BACK) return PICS_BACK; // C = back
         if (ev == EV_STOP) { audio_stop(); show_toast("Music stopped"); }
         volume_step(ev);
         if (pic_count)

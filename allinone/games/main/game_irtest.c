@@ -36,10 +36,10 @@ static const char *what_it_does(ir_key_t k)
     case IR_PLUS: return "Up (Player: volume +)";
     case IR_MINUS: return "Down (Player: volume -)";
     case IR_BACK: case IR_C: return "Back";
-    case IR_MENU: return "Menu / pause (START)";
-    case IR_TEST: return "SELECT (sound on/off)";
+    case IR_MENU: return "Menu / pause (MENU)";
+    case IR_TEST: return "MODE (sound on/off)";
     case IR_POWER: return "Back to the Boot Manager";
-    case IR_0: return "Fire / B in games";
+    case IR_0: return "Fire / C in games";
     default: return "(free for games)";
     }
 }
@@ -123,7 +123,7 @@ void app_irremote(void)
             gfx_text(x, 156, s, F_SMALL, C_DIM, 0);
         }
         gfx_text(x, 196, "Hold BACK on the remote", F_SMALL, C_DIM, 0);
-        gfx_text(x, 212, "or press B to leave", F_SMALL, C_DIM, 0);
+        gfx_text(x, 212, "or press C to leave", F_SMALL, C_DIM, 0);
         lcd_flush();
         input_event_t ev = game_input();
         if (ev == EV_STOP) break;

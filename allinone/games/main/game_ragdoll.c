@@ -560,7 +560,7 @@ static void draw(void)
     int x = 30 + gfx_text_width(entry_name[tool], F_BOLD_S);
     if (world_frozen) { gfx_text(x, 3, "FROZEN", F_BOLD_S, HEX(0x9FE0FF), 0); x += 56; }
     if (use_tilt) gfx_text(x, 4, "shake me!", F_SMALL, C_YELLOW, 0);
-    const char *help = "SELECT: things  B: freeze";
+    const char *help = "MODE: things  C: freeze";
     gfx_text(W - 6 - gfx_text_width(help, F_SMALL), 4, help, F_SMALL, C_DIM, 0);
 }
 
@@ -604,7 +604,7 @@ static void settings_screen(void)
                 gfx_text(W - 18 - gfx_text_width(v, F_BOLD_S), y + 4, v, F_BOLD_S, s ? C_SEL_TEXT : C_YELLOW, 0);
             }
         }
-        gfx_text_center(W / 2, 226, use_tilt ? "Left/Right: change   B: done" : "Shake + tilt need the motion sensor", F_SMALL, C_DIM);
+        gfx_text_center(W / 2, 226, use_tilt ? "Left/Right: change   C: done" : "Shake + tilt need the motion sensor", F_SMALL, C_DIM);
         lcd_flush();
         input_event_t ev = game_input();
         int tx, ty;

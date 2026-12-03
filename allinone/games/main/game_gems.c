@@ -291,7 +291,7 @@ static void draw(int hint_r, int hint_c)
         snprintf(s, sizeof(s), "x%d combo!", cascade);
         gfx_text(x, 180, s, F_BOLD_S, C_PINK, 0);
     }
-    gfx_text(x, 214, "B: back", F_SMALL, C_DIM, 0);
+    gfx_text(x, 214, "C: back", F_SMALL, C_DIM, 0);
 }
 
 static void new_level(void)

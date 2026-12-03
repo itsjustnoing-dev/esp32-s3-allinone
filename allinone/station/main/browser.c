@@ -1,10 +1,11 @@
-// Browser: a simple text web browser. It downloads a page (http / https), turns the HTML into plain text
-// with links, and shows it. Search goes through FrogFind (made for old computers: simple pages) or
-// DuckDuckGo Lite.
+// Browser: a simple web browser. It downloads a page (http / https), turns the HTML into text with links
+// and pictures, and shows it. Search goes through FrogFind (made for old computers: simple pages).
 // Made simple:
-//   home = 5 big buttons (search, Wikipedia, surprise, news, website)
+//   home = our logo + one search box (like a search engine), round shortcut buttons, your last searches
 //   on a page: up / down = go to the next link (it scrolls by itself)   left / right = page up / down
-//              click = open the link   B = back   START = menu
+//              click = open the link   C = back   MENU = menu
+// Pictures (JPG / PNG / GIF) load after the text and are kept on the SD card as .thb files, pages for a day:
+// see webimg.c. A page or picture you saw before comes back at once.
 #include "station.h"
 #include <stdio.h>
 #include <string.h>
@@ -17,6 +18,10 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "sfx.h"
+#include "webimg.h"
+#include "logo.h"
+#include "nvs.h"
+#include "freertos/semphr.h"
 
 static const char *TAG = "browser";
 
@@ -32,17 +37,27 @@ static const char *TAG = "browser";
 #define HISTORY 12
 
 typedef struct { int start, end; char *href; } link_t;
-typedef struct { int start, len; } line_t;
+typedef struct { int start, len; int16_t img, part; } line_t;   // img >= 0: this row shows (a part of) a picture
 
 static char *text;              // the page as plain text
 static int text_len;
 static int16_t *link_of;        // for every character: which link (-1 = none)
-static uint8_t *head_of;        // for every character: 1 = heading (bold)
+static uint8_t *head_of;        // for every character: ST_ bits (bold, web address...)
+#define ST_BOLD 1               // headings, <b>: bold
+#define ST_URL  2               // a web address under a search result: green
+#define IMG_MARK 1              // in text: IMG_MARK, 'A' + picture number, '\n'
+#define MAX_IMGS 32
+typedef struct { char *url; char alt[40]; volatile int state; webimg_t im; } pimg_t;   // state 0 wait, 1 loading, 2 ok, 3 failed
+static pimg_t imgs[MAX_IMGS];
+static int img_count;
+static volatile int img_gen;           // a new page: pictures still loading for the old one are thrown away
+static volatile bool img_new;          // a picture arrived: lay the page out again
+static volatile bool page_loading;     // the picture task waits while a page loads
+static SemaphoreHandle_t img_mx;
 static link_t links[MAX_LINKS];
 static int16_t link_line[MAX_LINKS];   // the line where each link starts
 static int link_count;
 static bool at_home;
-static int home_sel;
 static line_t lines[MAX_LINES];
 static int line_count;
 static char title[96];
@@ -74,8 +89,8 @@ static bool resolve(const char *base, const char *href, char *out, int out_len);
 
 // downloads url into *out (0-terminated). final_url = the address after redirects. returns HTTP status or -1
 // (redirects are followed here, not by esp_http_client: it got "//host/path" addresses wrong)
-static int download_one(const char *url, dl_t *d);
-static int download(const char *url, char **out, int *len, char *final_url, int final_len, char *ctype, int ctype_len)
+static int download_one(const char *url, dl_t *d, const char *accept);
+static int download_as(const char *url, const char *accept, char **out, int *len, char *final_url, int final_len, char *ctype, int ctype_len)
 {
     dl_t d = {.buf = heap_caps_malloc(MAX_DOWNLOAD + 1, MALLOC_CAP_SPIRAM)};
     if (!d.buf) return -1;
@@ -86,7 +101,7 @@ static int download(const char *url, char **out, int *len, char *final_url, int 
     {
         d.len = 0;
         d.ctype[0] = d.location[0] = 0;
-        st = download_one(cur, &d);
+        st = download_one(cur, &d, accept);
         if ((st == 301 || st == 302 || st == 303 || st == 307 || st == 308) && d.location[0] &&
             resolve(cur, d.location, next, sizeof(next)))
         {
@@ -105,7 +120,18 @@ static int download(const char *url, char **out, int *len, char *final_url, int 
     return st;
 }
 
-static int download_one(const char *url, dl_t *dp)
+static int download(const char *url, char **out, int *len, char *final_url, int final_len, char *ctype, int ctype_len)
+{
+    return download_as(url, "text/html,text/plain;q=0.9,*/*;q=0.5", out, len, final_url, final_len, ctype, ctype_len);
+}
+
+// pictures: only the kinds we can show (no WEBP / AVIF, so the website sends JPG / PNG)
+static int download_image(const char *url, char **buf, int *len)
+{
+    return download_as(url, "image/jpeg,image/png,image/gif;q=0.9", buf, len, NULL, 0, NULL, 0);
+}
+
+static int download_one(const char *url, dl_t *dp, const char *accept)
 {
     dl_t d = *dp;   // (copied back at the end)
     esp_http_client_config_t hc = {
@@ -122,7 +148,7 @@ static int download_one(const char *url, dl_t *dp)
     hc.user_data = dp;
     esp_http_client_handle_t h = esp_http_client_init(&hc);
     if (!h) return -1;
-    esp_http_client_set_header(h, "Accept", "text/html,text/plain;q=0.9,*/*;q=0.5");
+    esp_http_client_set_header(h, "Accept", accept);
     esp_err_t err = esp_http_client_perform(h);
     int st = err == ESP_OK ? esp_http_client_get_status_code(h) : -1;
     esp_http_client_cleanup(h);
@@ -220,7 +246,9 @@ static bool resolve(const char *base, const char *href, char *out, int out_len)
 
 // ------------------------------------------------------------------ HTML -> text
 
-static int cur_link = -1, in_head = 0, last_nl = 2;
+static int cur_link = -1, in_head = 0, in_bold = 0, in_url = 0, last_nl = 2;
+static uint8_t font_url[8];   // the <font> tags that are open: 1 = a small (address) one
+static int font_depth;
 
 static void put_char(char c)
 {
@@ -236,11 +264,35 @@ static void put_char(char c)
     }
     else last_nl = 0;
     link_of[text_len] = cur_link;
-    head_of[text_len] = in_head > 0;
+    head_of[text_len] = (in_head > 0 || in_bold > 0 ? ST_BOLD : 0) | (in_url > 0 ? ST_URL : 0);
     text[text_len++] = c;
 }
 
 static void put_str(const char *s) { while (*s) put_char(*s++); }
+
+// a picture: its own line in the text (the layout makes room for it)
+static void put_image(const char *src, const char *alt)
+{
+    if (img_count >= MAX_IMGS || text_len >= MAX_TEXT - 8) return;
+    char full[512];
+    if (!resolve(page_url, src, full, sizeof(full))) return;
+    pimg_t *m = &imgs[img_count];
+    m->url = strdup(full);
+    if (!m->url) return;
+    strlcpy(m->alt, alt ? alt : "", sizeof(m->alt));
+    m->state = 0;
+    m->im.px = NULL;
+    int save = cur_link;
+    cur_link = -1;
+    last_nl = 0;
+    put_char('\n');
+    link_of[text_len] = -1; head_of[text_len] = 0; text[text_len++] = IMG_MARK;
+    link_of[text_len] = -1; head_of[text_len] = 0; text[text_len++] = 'A' + img_count;
+    last_nl = 0;
+    put_char('\n');
+    cur_link = save;
+    img_count++;
+}
 
 static void put_utf8(unsigned cp)
 {
@@ -258,6 +310,7 @@ static void put_utf8(unsigned cp)
     if (cp < 0x80) put_char(cp);
     else if (cp < 0x800) { put_char(0xC0 | (cp >> 6)); put_char(0x80 | (cp & 63)); }
     else if (cp < 0x10000) { put_char(0xE0 | (cp >> 12)); put_char(0x80 | ((cp >> 6) & 63)); put_char(0x80 | (cp & 63)); }
+    else if (cp < 0x110000) { put_char(0xF0 | (cp >> 18)); put_char(0x80 | ((cp >> 12) & 63)); put_char(0x80 | ((cp >> 6) & 63)); put_char(0x80 | (cp & 63)); }   // emoji
 }
 
 // &amp; &#233; &#x2019; ... -> characters. returns how many bytes were used
@@ -313,12 +366,32 @@ static bool attr(const char *tag, const char *tag_end, const char *name, char *o
     return false;
 }
 
+// the '>' that ends a tag (a '>' inside "quotes" belongs to an attribute: <span data-x="a>b">)
+static const char *tag_end(const char *t, const char *end)
+{
+    if (t + 3 <= end && !strncmp(t, "!--", 3)) return memchr(t, '>', end - t);
+    char q = 0;
+    for (const char *c = t; c < end; c++)
+    {
+        if (q) { if (*c == q) q = 0; }
+        else if (*c == '"' || *c == '\'')
+        {
+            // only a quote right after "=" starts a value (a lone ' in broken HTML must not eat the page)
+            const char *b = c - 1;
+            while (b > t && (*b == ' ' || *b == '\t' || *b == '\n')) b--;
+            if (*b == '=') q = *c;
+        }
+        else if (*c == '>') return c;
+    }
+    return NULL;
+}
+
 static void parse_html(const char *html, int len, bool plain)
 {
     text_len = 0;
     link_count = 0;
     cur_link = -1;
-    in_head = 0;
+    in_head = in_bold = in_url = font_depth = 0;
     last_nl = 2;
     title[0] = 0;
     if (plain)
@@ -333,7 +406,7 @@ static void parse_html(const char *html, int len, bool plain)
         if (*p == '<')
         {
             const char *t = p + 1;
-            const char *close = memchr(t, '>', end - t);
+            const char *close = tag_end(t, end);
             if (!close) break;
             if (!strncmp(t, "!--", 3))
             {
@@ -407,17 +480,40 @@ static void parse_html(const char *html, int len, bool plain)
                 if (!closing) { put_char('\n'); in_head++; }
                 else { if (in_head) in_head--; put_char('\n'); }
             }
+            else if (!strcmp(name, "b") || !strcmp(name, "strong")) { if (closing) { if (in_bold) in_bold--; } else in_bold++; }
+            else if (!strcmp(name, "font") || !strcmp(name, "cite"))
+            {
+                if (!closing)
+                {
+                    char sz[8] = "";
+                    bool small = !strcmp(name, "cite") || (attr(t, close, "size", sz, sizeof(sz)) && (sz[0] == '1' || sz[0] == '2' || sz[0] == '-'));
+                    if (font_depth < 8) font_url[font_depth++] = small;
+                    if (small) in_url++;
+                }
+                else if (font_depth > 0 && font_url[--font_depth] && in_url) in_url--;
+            }
             else if (!strcmp(name, "td") || !strcmp(name, "th")) put_str("  ");
             else if (!strcmp(name, "pre")) { pre = !closing; put_char('\n'); }
-            else if (!strcmp(name, "img") && !closing)
+            else if ((!strcmp(name, "img") || !strcmp(name, "span")) && !closing)
             {
-                char alt[64];
-                if (attr(t, close, "alt", alt, sizeof(alt)) && alt[0] && strlen(alt) < 40) { put_str("["); put_str(alt); put_str("]"); }
+                char src[512] = "", alt[64] = "", wv[12] = "", hv[12] = "";
+                bool has = attr(t, close, "data-src", src, sizeof(src)) || (!strcmp(name, "img") && attr(t, close, "src", src, sizeof(src)));
+                if (!strcmp(name, "img")) attr(t, close, "alt", alt, sizeof(alt));
+                attr(t, close, "width", wv, sizeof(wv));
+                attr(t, close, "height", hv, sizeof(hv));
+                bool tiny = (wv[0] && atoi(wv) < 32) || (hv[0] && atoi(hv) < 24);   // icons, spacers, counters
+                // a drawing (.svg) can't be shown, but "x.svg/250px-x.svg.png" (a PNG made from it) can
+                size_t pl = strcspn(src, "?#");
+                bool svg = pl > 4 && !strncasecmp(src + pl - 4, ".svg", 4);
+                bool junk = strstr(src, "donate") || strstr(src, "/pixel") || strstr(src, "tracking");
+                if (has && src[0] && strncmp(src, "data:", 5) && !tiny && !svg && !junk) put_image(src, alt);
+                else if (!strcmp(name, "img") && alt[0] && strlen(alt) < 40) { put_str("["); put_str(alt); put_str("]"); }
             }
             else if (!strcmp(name, "input") && !closing)
             {
-                char v[48];
-                if (attr(t, close, "value", v, sizeof(v)) && v[0]) { put_str("["); put_str(v); put_str("]"); }
+                char v[48], ty[16] = "";
+                attr(t, close, "type", ty, sizeof(ty));
+                if (strcasecmp(ty, "hidden") && attr(t, close, "value", v, sizeof(v)) && v[0]) { put_str("["); put_str(v); put_str("]"); }
             }
             p = close + 1;
             continue;
@@ -448,19 +544,45 @@ static int span_width(int start, int len, const font_t *f)
     return gfx_text_width(tmp, f);
 }
 
+static int top_line, sel_link = -1;
+
+#define IMG_MAX_W (TEXT_W - 4)
+#define IMG_MAX_H 150
+
+// how many text rows a picture takes
+static int img_rows(int i)
+{
+    if (imgs[i].state == 2) return (imgs[i].im.h + 6 + LINE_H - 1) / LINE_H;
+    if (imgs[i].state == 3) return 1;
+    return 3;   // still loading: a box
+}
+
 static void layout(void)
 {
     line_count = 0;
     int i = 0;
     while (i < text_len && line_count < MAX_LINES)
     {
+        if (text[i] == IMG_MARK && i + 1 < text_len)
+        {
+            int k = text[i + 1] - 'A';
+            int rows = k >= 0 && k < img_count ? img_rows(k) : 0;
+            for (int r = 0; r < rows && line_count < MAX_LINES; r++)
+            {
+                lines[line_count] = (line_t){.start = i, .len = 0, .img = k, .part = r};
+                line_count++;
+            }
+            i += 2;
+            if (i < text_len && text[i] == '\n') i++;
+            continue;
+        }
         int start = i, last_space = -1, w = 0;
         while (i < text_len && text[i] != '\n')
         {
             // measure word by word
             int j = i;
             while (j < text_len && text[j] != ' ' && text[j] != '\n') j++;
-            int ww = span_width(i, j - i + (j < text_len && text[j] == ' '), head_of[i] ? F_BOLD_S : F_SMALL);
+            int ww = span_width(i, j - i + (j < text_len && text[j] == ' '), head_of[i] & ST_BOLD ? F_BOLD_S : F_SMALL);
             if (w + ww > TEXT_W && i > start)
             {
                 if (last_space < 0) last_space = i;
@@ -479,22 +601,62 @@ static void layout(void)
             i = j;
             if (i < text_len && text[i] == ' ') { i++; last_space = i; }
         }
-        lines[line_count].start = start;
-        lines[line_count].len = i - start;
+        lines[line_count] = (line_t){.start = start, .len = i - start, .img = -1, .part = 0};
         line_count++;
         if (i < text_len && text[i] == '\n') i++;
     }
 }
 
+static void find_link_lines(void)
+{
+    // where every link starts (links are in text order, so one walk is enough)
+    for (int i = 0, l = 0; i < link_count; i++)
+    {
+        while (l < line_count - 1 && (lines[l].img >= 0 || links[i].start >= lines[l].start + lines[l].len) &&
+               lines[l + 1].start <= links[i].start) l++;
+        link_line[i] = l;
+    }
+}
+
+// a picture arrived: lay out again, but keep showing the same text
+static void relayout_keep(void)
+{
+    int anchor = top_line < line_count ? lines[top_line].start : 0;
+    int part = top_line < line_count ? lines[top_line].part : 0;
+    layout();
+    find_link_lines();
+    top_line = 0;
+    for (int l = 0; l < line_count; l++)
+        if (lines[l].start >= anchor) { top_line = l + (lines[l].start == anchor && lines[l].img >= 0 ? part : 0); break; }
+    if (top_line >= line_count) top_line = line_count ? line_count - 1 : 0;
+}
+
 // ------------------------------------------------------------------ drawing
 
-static int top_line, sel_link = -1;
+
+// a picture, cut to the text area
+static void blit(const webimg_t *im, int x, int y, int y_min, int y_max)
+{
+    uint16_t *fb = lcd_framebuffer();
+    for (int r = 0; r < im->h; r++)
+    {
+        int yy = y + r;
+        if (yy < y_min || yy >= y_max) continue;
+        int w = im->w;
+        if (x + w > SCREEN_W) w = SCREEN_W - x;
+        if (w > 0) memcpy(fb + yy * SCREEN_W + x, im->px + r * im->w, w * 2);
+    }
+}
+
+static uint16_t link_col(void) { return th.light ? HEX(0x1A5FD0) : C_BLUE; }
+static uint16_t url_col(void) { return th.light ? HEX(0x188038) : HEX(0x6FD08C); }
 
 static void draw_browser(bool loading)
 {
     gfx_clear(C_BG);
     gfx_rect(0, 0, SCREEN_W, 40, C_HEADER);
-    gfx_text(6, 2, title[0] ? title : "Browser", F_BOLD_S, C_WHITE, 280);
+    logo_mark(12, 10, 7);
+    gfx_text(24, 2, title[0] ? title : "Browser", F_BOLD_S, C_WHITE, 264);
     gfx_round_rect(4, 19, SCREEN_W - 8, 18, 8, C_CARD);
     gfx_text(10, 21, page_url[0] ? page_url : "about:home", F_SMALL, C_MUTED, SCREEN_W - 40);
     if (net_connected()) wifi_bars(SCREEN_W - 24, 2, net_rssi(), C_ACCENT, C_LINE);
@@ -506,10 +668,29 @@ static void draw_browser(bool loading)
         return;
     }
     char tmp[256];
+    int area_top = TOP_Y, area_bot = TOP_Y + VIS_LINES * LINE_H;
     for (int k = 0; k < VIS_LINES && top_line + k < line_count; k++)
     {
         const line_t *ln = &lines[top_line + k];
         int y = TOP_Y + k * LINE_H, x = TEXT_X;
+        if (ln->img >= 0)
+        {
+            // a picture: drawn once, from its first row (or from the top row if its start scrolled away)
+            if (ln->part != 0 && k != 0) continue;
+            pimg_t *m = &imgs[ln->img];
+            int y0 = y - ln->part * LINE_H + 3;
+            if (m->state == 2 && m->im.px)
+                blit(&m->im, TEXT_X + (IMG_MAX_W - m->im.w) / 2, y0, area_top, area_bot);
+            else
+            {
+                int h = img_rows(ln->img) * LINE_H - 6;
+                if (y0 >= area_top && y0 + h <= area_bot) gfx_round_rect(TEXT_X, y0, IMG_MAX_W, h, 6, C_CARD);
+                snprintf(tmp, sizeof(tmp), "\U0001F5BC %s", m->alt[0] ? m->alt : m->state == 3 ? "(a picture we can't show)" : "loading the picture...");
+                int ty = y0 + (h - 15) / 2;
+                if (ty >= area_top && ty + 15 <= area_bot) gfx_text(TEXT_X + 8, ty, tmp, F_SMALL, C_DIM, IMG_MAX_W - 16);
+            }
+            continue;
+        }
         int i = ln->start, end = ln->start + ln->len;
         while (i < end)
         {
@@ -518,12 +699,12 @@ static void draw_browser(bool loading)
             int n = j - i < 255 ? j - i : 255;
             memcpy(tmp, text + i, n);
             tmp[n] = 0;
-            const font_t *f = hd ? F_BOLD_S : F_SMALL;
-            uint16_t col = l >= 0 ? (l == sel_link ? C_SEL_TEXT : C_BLUE) : hd ? C_WHITE : C_TEXT;
+            const font_t *f = hd & ST_BOLD ? F_BOLD_S : F_SMALL;
+            uint16_t col = l >= 0 && l == sel_link ? C_SEL_TEXT : hd & ST_URL ? url_col() : l >= 0 ? link_col() : hd & ST_BOLD ? C_WHITE : C_TEXT;
             int w = gfx_text_width(tmp, f);
             if (l >= 0 && l == sel_link) gfx_round_rect(x - 2, y, w + 4, LINE_H, 4, C_ACCENT);
             int nx = gfx_text(x, y, tmp, f, col, 0);
-            if (l >= 0 && l != sel_link) gfx_rect(x, y + LINE_H - 2, nx - x, 1, HEX(0x3A6EA8));
+            if (l >= 0 && l != sel_link && !(hd & ST_URL)) gfx_rect(x, y + LINE_H - 2, nx - x, 1, th.light ? HEX(0xA8C4EE) : HEX(0x3A6EA8));
             x = nx;
             i = j;
         }
@@ -538,52 +719,121 @@ static void draw_browser(bool loading)
         gfx_rect(SCREEN_W - 5, TOP_Y, 3, track, C_LINE);
         gfx_rect(SCREEN_W - 5, by, 3, bh, C_ACCENT);
     }
-    draw_footer(sel_link >= 0 ? "^v: move   click: open   B: back   START: menu" : "^v: move   </>: page   B: back   START: menu");
+    draw_footer(sel_link >= 0 ? "^v: move   click: open   C: back   MENU: menu" : "^v: move   </>: page   C: back   MENU: menu");
 }
 
-// ------------------------------------------------------------------ home: big buttons
+// ------------------------------------------------------------------ home: logo + search box (like a search engine)
 
-static const struct { const char *t, *s; uint16_t c; } HOME[] = {
-    {"Search the web", "Type what you want to find", C_ACCENT},
-    {"Wikipedia", "Look up anything", C_WHITE},
-    {"Surprise me!", "A random Wikipedia page", C_PURPLE},
-    {"News", "Simple world news", C_ORANGE},
-    {"Go to a website", "Type an address, like nasa.gov", C_BLUE},
+#define RECENT_N 5
+static char recent[RECENT_N][48];     // the last searches (newest first), kept in NVS "browser"/"recent"
+static int recent_n;
+static int home_row, home_col;        // 0 = the search box, 1 = the round buttons, 2 = recent searches
+
+static const struct { const char *label; uint32_t col; const char *mark; } SHORTCUT[] = {
+    {"Wikipedia", 0xE9EDF2, "W"},
+    {"Surprise!", 0xA97CFF, "?"},
+    {"News", 0xFF9F43, "N"},
+    {"Website", 0x3A8EE6, ""},
 };
-#define HOME_N 5
+#define SHORT_N 4
+
+static void recent_load(void)
+{
+    recent_n = 0;
+    nvs_handle_t h;
+    if (nvs_open("browser", NVS_READONLY, &h) != ESP_OK) return;
+    char all[RECENT_N * 48];
+    size_t len = sizeof(all);
+    if (nvs_get_str(h, "recent", all, &len) == ESP_OK)
+    {
+        char *save, *tok = strtok_r(all, "\n", &save);
+        while (tok && recent_n < RECENT_N) { strlcpy(recent[recent_n++], tok, sizeof(recent[0])); tok = strtok_r(NULL, "\n", &save); }
+    }
+    nvs_close(h);
+}
+
+static void recent_add(const char *q)
+{
+    for (int i = 0; i < recent_n; i++)
+        if (!strcasecmp(recent[i], q)) { memmove(recent[i], recent[i + 1], (recent_n - i - 1) * sizeof(recent[0])); recent_n--; break; }
+    if (recent_n == RECENT_N) recent_n--;
+    memmove(recent[1], recent[0], recent_n * sizeof(recent[0]));
+    strlcpy(recent[0], q, sizeof(recent[0]));
+    recent_n++;
+    char all[RECENT_N * 48] = "";
+    for (int i = 0; i < recent_n; i++) { strlcat(all, recent[i], sizeof(all)); strlcat(all, "\n", sizeof(all)); }
+    nvs_handle_t h;
+    if (nvs_open("browser", NVS_READWRITE, &h) == ESP_OK) { nvs_set_str(h, "recent", all); nvs_commit(h); nvs_close(h); }
+}
+
+// the chips of the recent searches that fit on one line: returns how many, their x and width
+static int recent_chips(int *xs, int *ws)
+{
+    int x = 12, n = 0;
+    for (int i = 0; i < recent_n; i++)
+    {
+        int w = gfx_text_width(recent[i], F_SMALL) + 16;
+        if (w > 140) w = 140;
+        if (x + w > SCREEN_W - 10) break;
+        xs[n] = x; ws[n] = w; n++;
+        x += w + 6;
+    }
+    return n;
+}
 
 static void draw_home(void)
 {
     gfx_clear(C_BG);
-    draw_header("BROWSER", C_BLUE);
-    for (int i = 0; i < HOME_N; i++)
+    if (net_connected()) wifi_bars(SCREEN_W - 24, 4, net_rssi(), C_ACCENT, C_LINE);
+    gfx_text(8, 3, "MENU: menu", F_SMALL, C_DIM, 0);
+
+    // our logo, big in the middle
+    logo_draw(SCREEN_W / 2, 28, true);
+
+    // the search box
+    bool s0 = home_row == 0;
+    gfx_round_rect(16, 84, SCREEN_W - 32, 32, 16, s0 ? C_ACCENT : C_LINE);   // the outline (thick + colored when chosen)
+    gfx_round_rect(s0 ? 18 : 17, s0 ? 86 : 85, SCREEN_W - (s0 ? 36 : 34), s0 ? 28 : 30, s0 ? 14 : 15, th.light ? HEX(0xFFFFFF) : C_CARD2);
+    int gx = 38, gy = 99;   // magnifying glass
+    gfx_circle(gx, gy - 1, 6, C_MUTED);
+    gfx_circle(gx, gy - 1, 4, th.light ? HEX(0xFFFFFF) : C_CARD2);
+    gfx_triangle(gx + 3, gy + 3, gx + 5, gy + 1, gx + 9, gy + 6, C_MUTED);
+    gfx_triangle(gx + 3, gy + 3, gx + 9, gy + 6, gx + 7, gy + 8, C_MUTED);
+    gfx_text(54, 92, "Search the web", F_NORMAL, s0 ? C_WHITE : C_MUTED, SCREEN_W - 90);
+
+    // the round shortcut buttons
+    for (int i = 0; i < SHORT_N; i++)
     {
-        int y = 28 + i * 38;
-        bool s = i == home_sel;
-        if (s) gfx_round_rect(5, y - 1, SCREEN_W - 10, 36, 10, C_ACCENT);
-        gfx_round_rect(7, y + 1, SCREEN_W - 14, 32, 9, s ? C_CARD2 : C_CARD);
-        int cx = 28, cy = y + 17;
-        uint16_t c = HOME[i].c;
-        gfx_circle(cx, cy, 12, c);
-        if (i == 0)
-        {   // magnifying glass
-            gfx_circle(cx - 2, cy - 2, 6, C_BG);
-            gfx_circle(cx - 2, cy - 2, 3, c);
-            gfx_triangle(cx + 1, cy + 3, cx + 3, cy + 1, cx + 8, cy + 6, C_BG);
-            gfx_triangle(cx + 1, cy + 3, cx + 8, cy + 6, cx + 6, cy + 8, C_BG);
-        }
-        else if (i == 4)
-        {   // globe
-            gfx_circle(cx, cy, 8, C_BG);
+        int cx = 46 + i * 76, cy = 142;
+        bool s = home_row == 1 && home_col == i;
+        if (s) gfx_circle(cx, cy, 21, C_ACCENT);
+        gfx_circle(cx, cy, 18, th.light ? HEX(0xFFFFFF) : C_CARD2);
+        uint16_t c = HEX(SHORTCUT[i].col);
+        gfx_circle(cx, cy, 13, c);
+        if (SHORTCUT[i].mark[0]) gfx_text_center(cx, cy - 8, SHORTCUT[i].mark, F_BOLD, i == 0 ? HEX(0x222831) : HEX(0xFFFFFF));
+        else
+        {   // a little globe
+            gfx_circle(cx, cy, 8, HEX(0xFFFFFF));
             gfx_circle(cx, cy, 6, c);
-            gfx_rect(cx - 7, cy - 1, 15, 2, C_BG);
-            gfx_rect(cx - 1, cy - 7, 2, 15, C_BG);
+            gfx_rect(cx - 7, cy - 1, 15, 2, HEX(0xFFFFFF));
+            gfx_rect(cx - 1, cy - 7, 2, 15, HEX(0xFFFFFF));
         }
-        else gfx_text_center(cx, cy - 8, i == 1 ? "W" : i == 2 ? "?" : "N", F_BOLD, C_BG);
-        gfx_text(48, y + 3, HOME[i].t, F_BOLD, s ? C_WHITE : C_TEXT, 0);
-        gfx_text(48, y + 19, HOME[i].s, F_SMALL, C_MUTED, SCREEN_W - 60);
+        gfx_text_center(cx, cy + 22, SHORTCUT[i].label, F_SMALL, s ? C_WHITE : C_MUTED);
     }
-    draw_footer("^v: choose   click: open   B: exit");
+
+    // the last searches
+    if (recent_n)
+    {
+        gfx_text(12, 186, "Last searches", F_SMALL, C_DIM, 0);
+        int xs[RECENT_N], ws[RECENT_N], n = recent_chips(xs, ws);
+        for (int i = 0; i < n; i++)
+        {
+            bool s = home_row == 2 && home_col == i;
+            gfx_round_rect(xs[i], 202, ws[i], 18, 9, s ? C_ACCENT : C_CARD);
+            gfx_text(xs[i] + 8, 203, recent[i], F_SMALL, s ? C_SEL_TEXT : C_TEXT, ws[i] - 14);
+        }
+    }
+    draw_footer(home_row == 0 ? "click: type a search   ^v: move   C: exit" : "</>: choose   click: open   C: exit");
 }
 
 // ------------------------------------------------------------------ pages
@@ -592,6 +842,44 @@ static void free_page(void)
 {
     for (int i = 0; i < link_count; i++) free(links[i].href);
     link_count = 0;
+    // the pictures: the loading task leaves anything of an old page alone (img_gen)
+    xSemaphoreTake(img_mx, portMAX_DELAY);
+    img_gen++;
+    for (int i = 0; i < img_count; i++) { free(imgs[i].url); free(imgs[i].im.px); imgs[i].url = NULL; imgs[i].im.px = NULL; }
+    img_count = 0;
+    xSemaphoreGive(img_mx);
+}
+
+// ------------------------------------------------------------------ the picture task (loads while you read)
+
+static void img_task(void *arg)
+{
+    while (1)
+    {
+        vTaskDelay(pdMS_TO_TICKS(80));
+        if (page_loading) continue;
+        char url[512];
+        int idx = -1, gen;
+        xSemaphoreTake(img_mx, portMAX_DELAY);
+        gen = img_gen;
+        for (int i = 0; i < img_count; i++)
+            if (imgs[i].state == 0 && imgs[i].url) { idx = i; strlcpy(url, imgs[i].url, sizeof(url)); imgs[i].state = 1; break; }
+        xSemaphoreGive(img_mx);
+        if (idx < 0) continue;
+        ESP_LOGI(TAG, "picture %d: %.120s", idx, url);
+        webimg_t im = {0};
+        bool ok = webimg_get(url, IMG_MAX_W, IMG_MAX_H, download_image, &im);
+        if (ok && (im.w < 24 || im.h < 16)) { ok = false; free(im.px); im.px = NULL; }   // a tiny icon: not worth a row
+        xSemaphoreTake(img_mx, portMAX_DELAY);
+        if (gen == img_gen && idx < img_count)
+        {
+            imgs[idx].im = im;
+            imgs[idx].state = ok ? 2 : 3;
+            img_new = true;
+        }
+        else free(im.px);
+        xSemaphoreGive(img_mx);
+    }
 }
 
 static bool ask(const char *t, const char *sub, char *buf, int len, const char *placeholder)
@@ -605,14 +893,17 @@ static void open_url(const char *url, bool remember);
 static void show_html(const char *html, int len, bool plain)
 {
     free_page();
-    parse_html(html, len, plain);
-    layout();
-    // where every link starts (links are in text order, so one walk is enough)
-    for (int i = 0, l = 0; i < link_count; i++)
+    // FrogFind search results: skip its own search form, start at the first result
+    const char *res = strstr(page_url, "frogfind.com/?q=") ? strstr(html, "Search Results for") : NULL;
+    if (res)
     {
-        while (l < line_count - 1 && links[i].start >= lines[l].start + lines[l].len) l++;
-        link_line[i] = l;
+        const char *first = strstr(res, "<hr>");
+        if (first) { len -= first - html; html = first; }
     }
+    parse_html(html, len, plain);
+    if (res) strlcpy(title, "Search results", sizeof(title));
+    layout();
+    find_link_lines();
     top_line = 0;
     sel_link = -1;
     for (int i = 0; i < link_count; i++)
@@ -624,8 +915,18 @@ static void search_with(const char *fmt, const char *title_txt, const char *sub,
 {
     char q[128], e[300], u[512];
     if (!ask(title_txt, sub, q, sizeof(q), ph)) return;
+    recent_add(q);
     url_encode(q, e, sizeof(e));
     snprintf(u, sizeof(u), fmt, e);
+    open_url(u, true);
+}
+
+static void search_for(const char *q)
+{
+    char e[300], u[512];
+    recent_add(q);
+    url_encode(q, e, sizeof(e));
+    snprintf(u, sizeof(u), "http://frogfind.com/?q=%s", e);
     open_url(u, true);
 }
 
@@ -660,6 +961,8 @@ static void go_home(void)
     at_home = true;
 }
 
+static bool force_reload;   // "Reload": don't take the saved page
+
 static void open_url(const char *url, bool remember)
 {
     if (!strncmp(url, "about:", 6) && strcmp(url, "about:home"))
@@ -683,8 +986,21 @@ static void open_url(const char *url, bool remember)
     draw_browser(true);
     lcd_flush();
     char *html = NULL, ctype[48] = "", final[512] = "";
-    int len = 0;
-    int st = download(url, &html, &len, final, sizeof(final), ctype, sizeof(ctype));
+    int len = 0, st;
+    page_loading = true;
+    if (!force_reload && webpage_get(url, &html, &len, final, sizeof(final), ctype, sizeof(ctype)))
+    {
+        st = 200;   // saved on the SD card earlier today: no waiting
+        ESP_LOGI(TAG, "%s: from the SD card", url);
+    }
+    else
+    {
+        st = download(url, &html, &len, final, sizeof(final), ctype, sizeof(ctype));
+        if (st == 200 && html && len > 200 && (!ctype[0] || strstr(ctype, "html") || strstr(ctype, "text")))
+            webpage_put(url, html, len, final[0] ? final : url, ctype);
+    }
+    force_reload = false;
+    page_loading = false;
     if (final[0]) strlcpy(page_url, final, sizeof(page_url));
     if (st == 200 && html && (!ctype[0] || strstr(ctype, "html") || strstr(ctype, "text") || strstr(ctype, "xml")))
         show_html(html, len, ctype[0] && !strstr(ctype, "html") && !strstr(ctype, "xml"));
@@ -762,17 +1078,17 @@ static void move_up(void)
 static void menu(void)
 {
     static const char *items[] = {"Search the web", "Home", "Make this page simpler", "Reload", "Go to a website",
-                                  "Close the menu"};
-    int sel = 0, n = 6;
+                                  "Clear saved pictures + pages", "Close the menu"};
+    int sel = 0, n = 7;
     while (1)
     {
         if (at_home) draw_home();
         else draw_browser(false);
-        gfx_round_rect(40, 50, 240, 30 + n * 22, 12, C_CARD);
-        gfx_text_center(SCREEN_W / 2, 56, "MENU", F_BOLD_S, C_ACCENT);
+        gfx_round_rect(40, 40, 240, 30 + n * 22, 12, C_CARD);
+        gfx_text_center(SCREEN_W / 2, 46, "MENU", F_BOLD_S, C_ACCENT);
         for (int i = 0; i < n; i++)
         {
-            int y = 76 + i * 22;
+            int y = 66 + i * 22;
             if (i == sel) gfx_round_rect(46, y - 2, 228, 20, 6, C_ACCENT);
             gfx_text(56, y, items[i], F_SMALL, i == sel ? C_SEL_TEXT : C_TEXT, 0);
         }
@@ -798,9 +1114,18 @@ static void menu(void)
                 else toast("This page is already simple");
                 break;
             case 3:
-                if (!at_home) { char again[512]; strlcpy(again, page_url, sizeof(again)); open_url(again, false); }
+                if (!at_home) { char again[512]; strlcpy(again, page_url, sizeof(again)); force_reload = true; open_url(again, false); }
                 break;
             case 4: special("about:url"); break;
+            case 5:
+            {
+                char m[48];
+                snprintf(m, sizeof(m), "About %d MB will be freed", webcache_mb());
+                show_message("Clearing...", m, NULL, C_ACCENT, 600);
+                webcache_clear();
+                toast("Saved pictures + pages cleared");
+                break;
+            }
             }
             return;
         }
@@ -808,16 +1133,28 @@ static void menu(void)
     }
 }
 
-static void home_click(int i)
+static void home_click(void)
 {
-    switch (i)
+    if (home_row == 0) { special("about:search"); return; }
+    if (home_row == 2) { char q[48]; strlcpy(q, recent[home_col], sizeof(q)); search_for(q); return; }
+    switch (home_col)
     {
-    case 0: special("about:search"); break;
-    case 1: special("about:wiki"); break;
-    case 2: open_url("https://en.m.wikipedia.org/wiki/Special:Random", true); break;
-    case 3: open_url("http://68k.news/", true); break;
-    case 4: special("about:url"); break;
+    case 0: special("about:wiki"); break;
+    case 1: open_url("https://en.m.wikipedia.org/wiki/Special:Random", true); break;
+    case 2: open_url("http://68k.news/", true); break;
+    case 3: special("about:url"); break;
     }
+}
+
+static void home_move(input_event_t ev)
+{
+    int xs[RECENT_N], ws[RECENT_N], chips = recent_chips(xs, ws);
+    int rows = chips ? 3 : 2;
+    if (ev == EV_DOWN && home_row < rows - 1) { home_row++; home_col = 0; snd_move(); }
+    if (ev == EV_UP && home_row > 0) { home_row--; home_col = 0; snd_move(); }
+    int n = home_row == 1 ? SHORT_N : home_row == 2 ? chips : 1;
+    if (ev == EV_LEFT && home_col > 0) { home_col--; snd_move(); }
+    if (ev == EV_RIGHT && home_col < n - 1) { home_col++; snd_move(); }
 }
 
 void browser_app(void)
@@ -831,6 +1168,14 @@ void browser_app(void)
         exit_to_bootmenu();
     }
     if (!wait_for_wifi("BROWSER")) exit_to_bootmenu();
+    img_mx = xSemaphoreCreateMutex();
+    // (WiFi + https use most of the fast memory: if there is no room, the task's stack goes in PSRAM)
+    if (xTaskCreatePinnedToCore(img_task, "webimg", 12288, NULL, 3, NULL, 0) != pdPASS &&
+        xTaskCreatePinnedToCoreWithCaps(img_task, "webimg", 12288, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM) != pdPASS)
+        ESP_LOGE(TAG, "no memory for the picture task: pages show without pictures");
+    ESP_LOGI(TAG, "picture task started, free internal %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    recent_load();
+    webcache_tidy();   // the saved pictures + pages stay under 50 MB
     go_home();
     while (1)
     {
@@ -841,13 +1186,19 @@ void browser_app(void)
             draw_toast();
             lcd_flush();
             input_event_t ev = get_input();
-            if (ev == EV_UP) { home_sel = (home_sel + HOME_N - 1) % HOME_N; snd_move(); }
-            if (ev == EV_DOWN) { home_sel = (home_sel + 1) % HOME_N; snd_move(); }
-            if (ev == EV_SELECT) { snd_select(); home_click(home_sel); }
+            home_move(ev);
+            if (ev == EV_SELECT) { snd_select(); home_click(); }
             if (ev == EV_START) { snd_select(); menu(); }
             if (ev == EV_STOP) { snd_back(); exit_to_bootmenu(); }
             vTaskDelay(pdMS_TO_TICKS(15));
             continue;
+        }
+        if (img_new)
+        {
+            xSemaphoreTake(img_mx, portMAX_DELAY);
+            img_new = false;
+            relayout_keep();
+            xSemaphoreGive(img_mx);
         }
         draw_browser(false);
         draw_toast();

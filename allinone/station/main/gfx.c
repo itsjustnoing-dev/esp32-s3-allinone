@@ -4,8 +4,11 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdbool.h>
+#include "emoji.h"
 
 #define FB lcd_framebuffer()
+#define FB_W SCREEN_W
+#define FB_H SCREEN_H
 
 static inline void px(int x, int y, uint16_t c)
 {
@@ -96,30 +99,14 @@ void gfx_triangle(int x0, int y0, int x1, int y1, int x2, int y2, uint16_t color
     }
 }
 
-// ---------------------------------------------------------------- text
+// ---------------------------------------------------------------- text (UTF-8, with emoji: see emoji.h)
 
-static uint32_t utf8_next(const char **s)
-{
-    const unsigned char *p = (const unsigned char *)*s;
-    uint32_t c = *p++;
-    if (c >= 0xC0 && c < 0xE0 && (*p & 0xC0) == 0x80)
-        c = ((c & 0x1F) << 6) | (*p++ & 0x3F);
-    else if (c >= 0xE0 && c < 0xF0 && (p[0] & 0xC0) == 0x80 && (p[1] & 0xC0) == 0x80)
-    {
-        c = ((c & 0x0F) << 12) | ((p[0] & 0x3F) << 6) | (p[1] & 0x3F);
-        p += 2;
-    }
-    else if (c >= 0xF0)
-    {
-        while ((*p & 0xC0) == 0x80) p++;
-        c = '?';
-    }
-    *s = (const char *)p;
-    return c;
-}
+// characters that take no room at all (invisible marks some texts carry)
+#define ZERO_WIDTH(c) ((c) == 0x200B || (c) == 0x200C || (c) == 0x200E || (c) == 0x200F || (c) == 0x2060 || (c) == 0xFEFF)
 
 static const font_glyph_t *find_glyph(const font_t *font, uint32_t c)
 {
+    if (c > 0xFFFF) return NULL;
     const uint8_t *ptr = font->data;
     const font_glyph_t *g = (const font_glyph_t *)ptr;
     while (g->code)
@@ -134,19 +121,47 @@ static const font_glyph_t *find_glyph(const font_t *font, uint32_t c)
     return NULL;
 }
 
+static int emoji_size(const font_t *font) { return font->height - 2; }
+
+// what to draw for c: a letter of the font, an emoji picture (*emoji = true), or nothing (= a little box)
+static const font_glyph_t *look_up(const font_t *font, uint32_t *c, bool *emoji)
+{
+    *emoji = false;
+    const font_glyph_t *g = find_glyph(font, *c);
+    if (g) return g;
+    uint32_t p = emo_plain(*c);
+    if (p && (g = find_glyph(font, p))) { *c = p; return g; }
+    if (emo_is(*c)) *emoji = true;
+    return NULL;
+}
+
 static int glyph_advance(const font_t *font, uint32_t c)
 {
-    const font_glyph_t *g = find_glyph(font, c);
-    if (!g) g = find_glyph(font, '?');
-    if (!g) return font->width ? font->width : 6;
+    if (ZERO_WIDTH(c)) return 0;
+    bool emoji;
+    const font_glyph_t *g = look_up(font, &c, &emoji);
+    if (emoji) return emoji_size(font) + 2;
+    if (!g) return font->height / 2 + 2;
     return g->xDelta > g->width ? g->xDelta : g->width;
 }
 
 static int draw_glyph(int x, int y, const font_t *font, uint32_t c, uint16_t color, int scale)
 {
-    const font_glyph_t *g = find_glyph(font, c);
-    if (!g) g = find_glyph(font, '?');
-    if (!g) return 6 * scale;
+    if (ZERO_WIDTH(c)) return 0;
+    bool emoji;
+    const font_glyph_t *g = look_up(font, &c, &emoji);
+    if (emoji)
+    {
+        int s = emoji_size(font);
+        emo_draw(FB, FB_W, FB_H, x + scale, y + scale, c, s * scale);
+        return (s + 2) * scale;
+    }
+    if (!g)   // a character the fonts don't have (Chinese, Arabic...): a little box instead of "?"
+    {
+        int w = font->height / 2, h = font->height - 6;
+        gfx_frame(x + scale, y + 3 * scale, w * scale, h * scale, 1, color);
+        return (w + 2) * scale;
+    }
     int xoff = g->xOffset < 0x80 ? g->xOffset : -(0xFF - g->xOffset);
     const uint8_t *data = g->data;
     int bit = 0;
@@ -166,7 +181,7 @@ int gfx_text_width(const char *text, const font_t *font)
 {
     int w = 0;
     while (*text)
-        w += glyph_advance(font, utf8_next(&text));
+        w += glyph_advance(font, emo_next(&text));
     return w;
 }
 
@@ -177,7 +192,7 @@ int gfx_text(int x, int y, const char *text, const font_t *font, uint16_t color,
     int limit = x + max_w - (cut ? dots_w : 0);
     while (*text)
     {
-        uint32_t c = utf8_next(&text);
+        uint32_t c = emo_next(&text);
         if (cut && x + glyph_advance(font, c) > limit)
             break;
         x += draw_glyph(x, y, font, c, color, 1);
@@ -196,5 +211,5 @@ void gfx_text_center(int cx, int y, const char *text, const font_t *font, uint16
 void gfx_text_big(int x, int y, const char *text, const font_t *font, uint16_t color, int scale)
 {
     while (*text)
-        x += draw_glyph(x, y, font, utf8_next(&text), color, scale);
+        x += draw_glyph(x, y, font, emo_next(&text), color, scale);
 }

@@ -88,7 +88,7 @@ static void clear_chat(void)
     nmsg = 0;
 }
 
-// Makes the answer fit our font: curly quotes -> straight, dashes -> '-', emoji and markdown removed.
+// Makes the answer fit our font: curly quotes -> straight, dashes -> '-', markdown removed (emoji stay: gfx draws them).
 static void clean_text(char *s)
 {
     char *out = s;
@@ -100,7 +100,8 @@ static void clean_text(char *s)
         if (c >= 0xC0 && c < 0xE0 && (p[1] & 0xC0) == 0x80) { c = ((c & 0x1F) << 6) | (p[1] & 0x3F); n = 2; }
         else if (c >= 0xE0 && c < 0xF0 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80)
         { c = ((c & 0x0F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F); n = 3; }
-        else if (c >= 0xF0) { n = 1; while ((p[n] & 0xC0) == 0x80) n++; c = 0; }   // emoji: drop
+        else if (c >= 0xF0) { n = 1; while ((p[n] & 0xC0) == 0x80 && n < 4) n++; c = 0x10000; }   // emoji: keep as it is
+        const unsigned char *src = p;
         p += n;
         const char *rep = NULL;
         switch (c)
@@ -115,7 +116,8 @@ static void clean_text(char *s)
         case '\r': rep = ""; break;
         }
         if (rep) { while (*rep) *out++ = *rep++; continue; }
-        if (c == 0 || (c > 0xFF)) continue;   // our font only has Latin-1
+        if (c == 0) continue;
+        if (c > 0xFF) { for (int i = 0; i < n; i++) *out++ = (char)src[i]; continue; }   // emoji / symbols: gfx shows them
         if (c < 0x80) *out++ = (char)c;
         else { *out++ = (char)(0xC0 | (c >> 6)); *out++ = (char)(0x80 | (c & 0x3F)); }
     }
@@ -156,7 +158,7 @@ static char *build_request(void)
              "and a joystick, built by a young student who lives in %s. "
              "Answer in the same language the user writes in (often English, Dutch or French). "
              "Keep every answer short - at most about 70 words - because the screen is tiny and the user types with a joystick. "
-             "Write plain text only: no markdown, no lists with symbols, no emoji, no tables. "
+             "Write plain text only: no markdown, no lists with symbols, no tables. You may add one or two fitting emoji. "
              "Be kind, encouraging and a little funny, and keep everything suitable for kids. "
              "For homework, explain simply with an example instead of only giving the answer. "
              "For French words, give the word with le/la/l' and a short example sentence. %s",
@@ -463,7 +465,7 @@ static void draw_bar(int focus, int scroll, int max_scroll)
         gfx_text_center(x + w / 2, CHAT_BOTTOM + 7, labels[i], F_BOLD_S, hl ? C_SEL_TEXT : C_TEXT);
         x += w + 6;
     }
-    gfx_text_center(SCREEN_W / 2, SCREEN_H - 13, "Up/Down: scroll   Left/Right: choose   B: back", F_SMALL, C_DIM);
+    gfx_text_center(SCREEN_W / 2, SCREEN_H - 13, "Up/Down: scroll   Left/Right: choose   C: back", F_SMALL, C_DIM);
 }
 
 // ---------------------------------------------------------------- screens
@@ -493,7 +495,7 @@ static bool ideas(char *out, int len)
             if (hl) gfx_round_rect(6, y, SCREEN_W - 12, 22, 8, C_YELLOW);
             gfx_text(16, y + 3, items[i], F_NORMAL, hl ? C_SEL_TEXT : C_TEXT, 0);
         }
-        draw_footer("Click: ask Sparky   B: back");
+        draw_footer("Click: ask Sparky   C: back");
         lcd_flush();
         input_event_t ev;
         while ((ev = get_input()) == EV_NONE) vTaskDelay(pdMS_TO_TICKS(10));
@@ -552,7 +554,7 @@ void ai_app(void)
 
         bool send = false;
         q[0] = 0;
-        if (focus == 0) send = keyboard_input("ASK SPARKY", "Type your question, START = send", q, MAX_Q, "type your question...", false) && q[0];
+        if (focus == 0) send = keyboard_input("ASK SPARKY", "Type your question, MENU = send", q, MAX_Q, "type your question...", false) && q[0];
         else if (focus == 1) send = ideas(q, sizeof(q)) && q[0];
         else
         {

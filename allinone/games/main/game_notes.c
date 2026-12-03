@@ -29,7 +29,7 @@ static char *text;
 static int len, cur;
 static char fname[40];       // "" = not saved yet
 static bool changed;
-static int page;             // 0 letters, 1 numbers, 2 accents
+static int page;             // 0 letters, 1 numbers, 2 accents, 3 emoji
 static bool shift, azerty;
 static int top_line;
 
@@ -50,12 +50,17 @@ static const char *rows_acc[3][10] = {
     {"\xC3\xAE", "\xC3\xAF", "\xC3\xB4", "\xC3\xB6", "\xC3\xA6", "\xC3\xB1", "\xC2\xAB", "\xC2\xBB", "\xC2\xB0", "\xC2\xBF"},   // î ï ô ö æ ñ « » ° ¿
     {"\xC3\x89", "\xC3\x88", "\xC3\x80", "\xC3\x87", "\xC3\x8A", "\xC3\x94", "\xC3\x8E", "\xC3\x9B", "\xC2\xA1", "\xC3\x9F"}};  // É È À Ç Ê Ô Î Û ¡ ß
 
+static const char *rows_emo[3][10] = {
+    {"😀", "😂", "🤣", "😊", "😍", "😎", "🤔", "😭", "😡", "😴"},
+    {"👍", "👎", "👏", "🙏", "✌", "💪", "👋", "❤", "💔", "🔥"},
+    {"⭐", "✨", "🎉", "🎂", "🍕", "⚽", "🎮", "🎵", "📚", "✅"}};
+
 enum { K_SHIFT = 30, K_PAGE, K_ACC, K_SPACE, K_LEFT, K_RIGHT, K_BACK, K_ENTER, K_SAVE, K_MENU };
 static const int ctl_w[8] = {36, 38, 34, 90, 26, 26, 32, 30};
 
 static const char *key_label(int id)
 {
-    const char *(*rows)[10] = page == 1 ? rows_num : page == 2 ? rows_acc : azerty ? rows_azerty : rows_qwerty;
+    const char *(*rows)[10] = page == 1 ? rows_num : page == 2 ? rows_acc : page == 3 ? rows_emo : azerty ? rows_azerty : rows_qwerty;
     return rows[id / 10][id % 10];
 }
 
@@ -241,7 +246,7 @@ static bool open_file(void)
             gfx_round_rect(8, 30 + i * 23, SCREEN_W - 16, 21, 6, s ? C_WHITE : C_CARD);
             gfx_text(18, 32 + i * 23, names[top + i], F_NORMAL, s ? C_SEL_TEXT : C_WHITE, 0);
         }
-        gfx_text_center(SCREEN_W / 2, 222, "Click / tap: open    B: back", F_SMALL, C_DIM);
+        gfx_text_center(SCREEN_W / 2, 222, "Click / tap: open    C: back", F_SMALL, C_DIM);
         lcd_flush();
         int pick = -1;
         input_event_t ev = input_poll();
@@ -395,17 +400,18 @@ static void draw(ui_t *u, bool focus)
         if (b->id < 30)
         {
             const char *k = key_label(b->id);
-            if (shift && page != 1) upper(k, lab); else strcpy(lab, k);
+            if (shift && page != 1 && page != 3) upper(k, lab); else strcpy(lab, k);
         }
         else
         {
             static const char *cl2[8] = {"Shift", "?123", "\xC3\xA0\xC3\xA9", "space", "<", ">", "Del", "Enter"};
             strcpy(lab, cl2[b->id - K_SHIFT]);
             if (b->id == K_PAGE && page == 1) strcpy(lab, "ABC");
-            if (b->id == K_ACC && page == 2) strcpy(lab, "ABC");
+            if (b->id == K_ACC && page == 2) strcpy(lab, "😀");   // next: the emoji page
+            if (b->id == K_ACC && page == 3) strcpy(lab, "ABC");
             bg = C_DIM;
             if (b->id == K_SHIFT && shift) { bg = C_WHITE; fg = C_SEL_TEXT; }
-            if ((b->id == K_PAGE && page == 1) || (b->id == K_ACC && page == 2)) { bg = C_ACCENT; fg = C_SEL_TEXT; }
+            if ((b->id == K_PAGE && page == 1) || (b->id == K_ACC && page >= 2)) { bg = C_ACCENT; fg = C_SEL_TEXT; }
             if (b->id == K_ENTER) { bg = C_BLUE; fg = C_SEL_TEXT; }
             if (b->id == K_BACK) bg = HEX(0x8A3434);
         }
@@ -457,7 +463,7 @@ void app_notes(void)
         if (act < 30)
         {
             char lab[8];
-            if (shift && page != 1) upper(key_label(act), lab); else strcpy(lab, key_label(act));
+            if (shift && page != 1 && page != 3) upper(key_label(act), lab); else strcpy(lab, key_label(act));
             insert(lab);
             if (shift) shift = false;
         }
@@ -465,7 +471,7 @@ void app_notes(void)
         {
         case K_SHIFT: shift = !shift; break;
         case K_PAGE: page = page == 1 ? 0 : 1; break;
-        case K_ACC: page = page == 2 ? 0 : 2; break;
+        case K_ACC: page = page == 2 ? 3 : page == 3 ? 0 : 2; break;   // accents -> emoji -> letters
         case K_SPACE: insert(" "); break;
         case K_LEFT: cur = prev_char(cur); break;
         case K_RIGHT: cur = next_char(cur); break;

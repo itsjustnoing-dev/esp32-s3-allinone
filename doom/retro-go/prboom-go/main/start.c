@@ -403,8 +403,8 @@ static void draw(const char *heading, const char *sub, int sel, int top, int onl
 
     // help line
     rect(0, H - 22, W, 22, C_BAR);
-    text(0, H - 17, W, rg_input_touch_ready() ? "Tap a game to play   -   A play   B back"
-                                              : "Up / Down choose   -   A play   B back", C_TEXT, RG_TEXT_ALIGN_CENTER);
+    text(0, H - 17, W, rg_input_touch_ready() ? "Tap a game to play   -   A play   C back"
+                                              : "Up / Down choose   -   A play   C back", C_TEXT, RG_TEXT_ALIGN_CENTER);
     push();
 }
 

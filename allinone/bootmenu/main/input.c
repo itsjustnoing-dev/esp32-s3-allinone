@@ -1,6 +1,7 @@
 // HW-504 joystick (2 analog axes + click) and the GPIO3 button.
 #include "input.h"
 #include "topbar.h"
+#include "shot.h"
 #include "devtest.h"
 #include "lcd.h"
 #include "ir.h"
@@ -195,9 +196,12 @@ static input_event_t input_poll_inner(void)
             {
                 down[i] = d;
                 changed[i] = now;
-                if (d) return evs[i];
+                if (d && i < 2) return evs[i];
             }
         }
+        // MENU + MODE: a single press comes a moment later, both held = screenshot
+        int p = shot_pair(now, down[2], down[3]);
+        if (p) return evs[p + 1];
     }
 
     // --- the infrared remote

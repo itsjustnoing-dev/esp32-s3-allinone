@@ -1,6 +1,7 @@
 // HW-504 joystick (2 analog axes + click), the GPIO3 button and the A / B / START / SELECT buttons.
 #include "input.h"
 #include "topbar.h"
+#include "shot.h"
 #include "devtest.h"
 #include "lcd.h"
 #include "ir.h"
@@ -93,38 +94,32 @@ static bool button_read(button_t *b, int64_t now)
 
 static input_event_t poll_media_buttons(int64_t now)
 {
+    // Player buttons: B (GPIO39) = play/pause, C (GPIO40) = back,
+    // MODE (SELECT) = volume up, MENU (START) = volume down (both repeat while held).
+    // (A = GPIO3 = next song is read in input_poll_inner.)
     static button_t btn_a = {.pin = PIN_BTN_A}, btn_b = {.pin = PIN_BTN_B},
     btn_start = {.pin = PIN_BTN_START}, btn_select = {.pin = PIN_BTN_SELECT};
-    static bool a_prev, b_prev, st_prev, se_prev, pair_used, se_repeating;
-    static int64_t se_down_at, next_repeat;
+    static bool a_prev, b_prev, st_prev, se_prev;
+    static int64_t next_repeat;
     bool a = button_read(&btn_a, now), b = button_read(&btn_b, now);
     bool st = button_read(&btn_start, now), se = button_read(&btn_select, now);
     input_event_t ev = EV_NONE;
 
-    if (st && se) // SELECT + START = volume down, repeats while held
+    shot_pair(now, st, se);   // both held = screenshot (no volume change then)
+    if (shot_combo_active()) { /* both held: no volume change */ }
+    else if (se != se_prev || st != st_prev)
     {
-        if (!pair_used) { pair_used = true; next_repeat = now + 500; ev = EV_VOL_DOWN; }
-        else if (now >= next_repeat) { next_repeat = now + 150; ev = EV_VOL_DOWN; }
+        if ((se && !se_prev) || (st && !st_prev)) { next_repeat = now + 500; ev = se && !se_prev ? EV_VOL_UP : EV_VOL_DOWN; }
     }
-    else
+    else if ((se || st) && now >= next_repeat)
     {
-        // START alone = next song. Sent on release, so it can still turn into SELECT + START.
-        if (st_prev && !st && !pair_used) ev = EV_NEXT;
-        // SELECT alone = volume up on release, or repeating while held
-        if (se && !se_prev) { se_down_at = now; se_repeating = false; }
-        if (se && !pair_used && now - se_down_at > 500 && now >= next_repeat)
-        {
-            se_repeating = true;
-            next_repeat = now + 150;
-            ev = EV_VOL_UP;
-        }
-        if (se_prev && !se && !pair_used && !se_repeating) ev = EV_VOL_UP;
-        if (!st && !se) pair_used = false;
+        next_repeat = now + 150;
+        ev = se ? EV_VOL_UP : EV_VOL_DOWN;
     }
     st_prev = st;
     se_prev = se;
 
-    // A and B react as soon as they are pressed
+    // B and C react as soon as they are pressed
     if (ev == EV_NONE && a != a_prev) { a_prev = a; if (a) ev = EV_PLAY; }
     if (ev == EV_NONE && b != b_prev) { b_prev = b; if (b) ev = EV_BACK; }
     return ev;
@@ -278,9 +273,9 @@ static input_event_t input_poll_inner(void)
     input_event_t irev = ir_event();
     if (irev != EV_NONE) return irev;
 
-    // --- GPIO3: fires when released
+    // --- A (GPIO3): next song, fires when released
     static bool stop_prev = false;
-    if (stop_prev && !stop) { stop_prev = stop; return EV_STOP; }
+    if (stop_prev && !stop) { stop_prev = stop; return EV_NEXT; }
     stop_prev = stop;
 
     // --- Joystick click: short press = SELECT on release, long press = SELECT_LONG

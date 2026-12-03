@@ -127,7 +127,8 @@ static void utf8_put(char **o, char *end, uint32_t c)
 {
     if (c < 0x80) { if (*o + 1 < end) *(*o)++ = c; }
     else if (c < 0x800) { if (*o + 2 < end) { *(*o)++ = 0xC0 | (c >> 6); *(*o)++ = 0x80 | (c & 0x3F); } }
-    else if (*o + 3 < end) { *(*o)++ = 0xE0 | (c >> 12); *(*o)++ = 0x80 | ((c >> 6) & 0x3F); *(*o)++ = 0x80 | (c & 0x3F); }
+    else if (c < 0x10000) { if (*o + 3 < end) { *(*o)++ = 0xE0 | (c >> 12); *(*o)++ = 0x80 | ((c >> 6) & 0x3F); *(*o)++ = 0x80 | (c & 0x3F); } }
+    else if (*o + 4 < end) { *(*o)++ = 0xF0 | (c >> 18); *(*o)++ = 0x80 | ((c >> 12) & 0x3F); *(*o)++ = 0x80 | ((c >> 6) & 0x3F); *(*o)++ = 0x80 | (c & 0x3F); }   // emoji
 }
 
 static void id3_text(const uint8_t *d, int len, char *out, int out_len)
@@ -144,6 +145,11 @@ static void id3_text(const uint8_t *d, int len, char *out, int out_len)
         {
             uint32_t c = le ? (d[i] | d[i + 1] << 8) : (d[i] << 8 | d[i + 1]);
             if (!c) break;
+            if (c >= 0xD800 && c < 0xDC00 && i + 3 < len)   // a pair of halves = one emoji (or other big character)
+            {
+                uint32_t lo = le ? (d[i + 2] | d[i + 3] << 8) : (d[i + 2] << 8 | d[i + 3]);
+                if (lo >= 0xDC00 && lo < 0xE000) { c = 0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00); i += 2; }
+            }
             if (c >= 0xD800 && c < 0xE000) c = '?';
             utf8_put(&o, end, c);
         }

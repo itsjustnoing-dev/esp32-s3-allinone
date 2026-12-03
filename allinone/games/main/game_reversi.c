@@ -162,7 +162,7 @@ static void draw(const char *msg)
     gfx_text(px + 30, turn == 1 ? 50 : 80, t, F_BOLD, C_YELLOW, 0);
     if (msg) gfx_text(px - 2, 116, msg, F_BOLD_S, C_ORANGE, 82);
     gfx_text(px - 2, 180, "click: place", F_SMALL, C_DIM, 0);
-    gfx_text(px - 2, 194, "B: undo", F_SMALL, C_DIM, 0);
+    gfx_text(px - 2, 194, "C: undo", F_SMALL, C_DIM, 0);
     gfx_text(px - 2, 208, "hold: menu", F_SMALL, C_DIM, 0);
     game_frame();
 }

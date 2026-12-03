@@ -3,6 +3,7 @@
 // SELECT = OPTION event.
 #include "input.h"
 #include "topbar.h"
+#include "shot.h"
 #include "devtest.h"
 #include "lcd.h"
 #include "ir.h"
@@ -98,7 +99,7 @@ static input_event_t poll_extra_buttons(int64_t now)
     static button_t *const btns[4] = {&btn_a, &btn_b, &btn_start, &btn_select};
     static const input_event_t events[4] = {EV_SELECT, EV_STOP, EV_START, EV_OPTION};
     static bool prev[4];
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < 2; i++)
     {
         bool down = button_read(btns[i], now);
         if (down != prev[i])
@@ -107,6 +108,9 @@ static input_event_t poll_extra_buttons(int64_t now)
             if (down) return events[i];
         }
     }
+    // MENU + MODE: a single press comes a moment later, both held = screenshot
+    int p = shot_pair(now, button_read(btns[2], now), button_read(btns[3], now));
+    if (p) return events[p + 1];
     return EV_NONE;
 }
 

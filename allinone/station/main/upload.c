@@ -428,7 +428,7 @@ void upload_app(void)
             gfx_text(46, 192, "Waiting for files...", F_BOLD_S, C_MUTED, 0);
         }
         if (files_done != last_done) { last_done = files_done; sfx_play((const int[]){1046, 50, 1568, 80, 0}); }
-        draw_footer("Keep this screen open while sending    B: stop");
+        draw_footer("Keep this screen open while sending    C: stop");
         lcd_flush();
         input_event_t e = get_input();
         if (e == EV_STOP)

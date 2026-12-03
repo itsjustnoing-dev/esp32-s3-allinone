@@ -1,5 +1,6 @@
 // Pause menu, game-over panel, high scores, switching programs.
 #include "games.h"
+#include "theme.h"   // menus follow Dark / Light + accent (the games keep their colors)
 #include "link.h"
 #include "transition.h"
 #include "help.h"
@@ -71,8 +72,8 @@ input_event_t game_input(void)
 
 static void panel(int x, int y, int w, int h)
 {
-    gfx_round_rect(x - 3, y - 3, w + 6, h + 6, 12, C_ACCENT);
-    gfx_round_rect(x, y, w, h, 10, C_HEADER);
+    gfx_round_rect(x - 3, y - 3, w + 6, h + 6, 12, th.accent);
+    gfx_round_rect(x, y, w, h, 10, th.bar);
 }
 
 const char *help_current;
@@ -93,14 +94,14 @@ pause_result_t game_pause_menu(const char *title)
         if (backup) memcpy(lcd_framebuffer(), backup, SCREEN_W * SCREEN_H * 2);
         int ph = 52 + n * 28, py = (SCREEN_H - ph) / 2;
         panel(70, py, 180, ph);
-        gfx_text_center(SCREEN_W / 2, py + 8, title, F_BOLD, C_ACCENT);
-        gfx_text_center(SCREEN_W / 2, py + 28, "PAUSED", F_SMALL, C_MUTED);
+        gfx_text_center(SCREEN_W / 2, py + 8, title, F_BOLD, th.accent);
+        gfx_text_center(SCREEN_W / 2, py + 28, "PAUSED", F_SMALL, th.muted);
         for (int i = 0; i < n; i++)
         {
             int y = py + 48 + i * 28;
             bool s = i == sel;
-            gfx_round_rect(84, y, 152, 24, 12, s ? C_WHITE : C_CARD);
-            gfx_text_center(SCREEN_W / 2, y + 3, items[i], F_NORMAL, s ? C_SEL_TEXT : (i == 3 ? C_ACCENT : C_WHITE));
+            gfx_round_rect(84, y, 152, 24, 12, s ? th.accent : th.card);
+            gfx_text_center(SCREEN_W / 2, y + 3, items[i], F_NORMAL, s ? th.on_accent : (i == 3 ? th.accent : th.bright));
         }
         lcd_flush();
         input_event_t ev = game_input();
@@ -127,17 +128,17 @@ bool game_over_panel(const char *title, const char *line1, const char *line2, bo
     while (1)
     {
         panel(50, 46, 220, 150);
-        gfx_text_center(SCREEN_W / 2, 56, title, F_BOLD, new_best ? C_YELLOW : C_WHITE);
-        if (line1) gfx_text_center(SCREEN_W / 2, 82, line1, F_NORMAL, C_WHITE);
-        if (line2) gfx_text_center(SCREEN_W / 2, 102, line2, F_SMALL, new_best ? C_YELLOW : C_MUTED);
+        gfx_text_center(SCREEN_W / 2, 56, title, F_BOLD, new_best ? (th.light ? HEX(0xB07800) : C_YELLOW) : th.bright);
+        if (line1) gfx_text_center(SCREEN_W / 2, 82, line1, F_NORMAL, th.bright);
+        if (line2) gfx_text_center(SCREEN_W / 2, 102, line2, F_SMALL, new_best ? (th.light ? HEX(0xB07800) : C_YELLOW) : th.muted);
         static const char *items[] = {"Play again", "Quit to Games"};
         for (int i = 0; i < 2; i++)
         {
             int y = 128 + i * 28;
             bool s = i == sel;
-            if (s) gfx_round_rect(84, y, 152, 24, 7, C_WHITE);
-            else gfx_round_rect(84, y, 152, 24, 7, C_CARD2);
-            gfx_text_center(SCREEN_W / 2, y + 3, items[i], F_NORMAL, s ? C_SEL_TEXT : C_WHITE);
+            if (s) gfx_round_rect(84, y, 152, 24, 7, th.accent);
+            else gfx_round_rect(84, y, 152, 24, 7, th.card2);
+            gfx_text_center(SCREEN_W / 2, y + 3, items[i], F_NORMAL, s ? th.on_accent : th.bright);
         }
         lcd_flush();
         input_event_t ev = game_input();
@@ -208,8 +209,8 @@ static void robot(int cx, int cy, uint16_t c, int level)
     uint16_t eye = level == 2 ? C_RED : level == 1 ? C_ORANGE : C_GREEN;
     gfx_circle(cx - 5, cy - 3, 3, eye);
     gfx_circle(cx + 5, cy - 3, 3, eye);
-    if (level == 2) { gfx_rect(cx - 9, cy - 9, 7, 2, C_BG); gfx_rect(cx + 2, cy - 9, 7, 2, C_BG); }   // angry eyebrows
-    gfx_rect(cx - 5, cy + 3, 10, 2, C_BG);
+    if (level == 2) { gfx_rect(cx - 9, cy - 9, 7, 2, th.bg); gfx_rect(cx + 2, cy - 9, 7, 2, th.bg); }   // angry eyebrows
+    gfx_rect(cx - 5, cy + 3, 10, 2, th.bg);
 }
 
 static void two_people(int cx, int cy, uint16_t c1, uint16_t c2)
@@ -229,11 +230,11 @@ int choose_opponent(const char *title, uint16_t color, int sel, bool two_players
     int64_t t0 = millis();
     while (1)
     {
-        gfx_clear(C_BG);
-        gfx_rect(0, 0, SCREEN_W, 26, C_HEADER);
+        gfx_clear(th.bg);
+        gfx_rect(0, 0, SCREEN_W, 26, th.bar);
         gfx_rect(0, 26, SCREEN_W, 2, color);
         gfx_text(10, 5, title, F_BOLD, color, 0);
-        gfx_text_center(SCREEN_W / 2, 36, "Who do you play against?", F_NORMAL, C_WHITE);
+        gfx_text_center(SCREEN_W / 2, 36, "Who do you play against?", F_NORMAL, th.bright);
         int w = n == 4 ? 72 : 96, gap = 6, x0 = (SCREEN_W - n * w - (n - 1) * gap) / 2;
         for (int i = 0; i < n; i++)
         {
@@ -241,18 +242,18 @@ int choose_opponent(const char *title, uint16_t color, int sel, bool two_players
             bool s = i == sel;
             int bob = s ? (int)((millis() - t0) / 120 % 4 == 0 ? -2 : 0) : 0;
             if (s) gfx_round_rect(x - 3, y - 3, w + 6, 138, 12, color);
-            gfx_round_rect(x, y, w, 132, 10, s ? C_CARD2 : C_CARD);
-            if (i < 3) robot(x + w / 2, y + 40 + bob, s ? C_WHITE : C_MUTED, i);
+            gfx_round_rect(x, y, w, 132, 10, s ? th.card2 : th.card);
+            if (i < 3) robot(x + w / 2, y + 40 + bob, s ? th.bright : th.muted, i);
             else two_people(x + w / 2, y + 40 + bob, C_PINK, C_BLUE);
             // little difficulty bars
             if (i < 3)
                 for (int k = 0; k < 3; k++)
-                    gfx_round_rect(x + w / 2 - 16 + k * 12, y + 64, 9, 6, 2, k <= i ? (i == 2 ? C_RED : i == 1 ? C_ORANGE : C_GREEN) : C_LINE);
-            gfx_text_center(x + w / 2, y + 80, name[i], F_BOLD_S, s ? C_WHITE : C_MUTED);
-            gfx_text_center(x + w / 2, y + 100, i < 3 ? "CPU" : "", F_SMALL, C_DIM);
-            if (w > 80 || s) gfx_text_center(x + w / 2, y + 112, sub[i], F_SMALL, s ? color : C_DIM);
+                    gfx_round_rect(x + w / 2 - 16 + k * 12, y + 64, 9, 6, 2, k <= i ? (i == 2 ? C_RED : i == 1 ? C_ORANGE : C_GREEN) : th.line);
+            gfx_text_center(x + w / 2, y + 80, name[i], F_BOLD_S, s ? th.bright : th.muted);
+            gfx_text_center(x + w / 2, y + 100, i < 3 ? "CPU" : "", F_SMALL, th.dim);
+            if (w > 80 || s) gfx_text_center(x + w / 2, y + 112, sub[i], F_SMALL, s ? color : th.dim);
         }
-        gfx_text_center(SCREEN_W / 2, 216, "Left / right: choose   click: start   B: back", F_SMALL, C_DIM);
+        gfx_text_center(SCREEN_W / 2, 216, "Left / right: choose   click: start   C: back", F_SMALL, th.dim);
         lcd_flush();
         input_event_t ev = game_input();
         if (ev == EV_LEFT) { sel = (sel + n - 1) % n; SFX_MOVE(); }
@@ -270,21 +271,21 @@ int choose_level(const char *title, uint16_t color, const char *const *names, in
     if (sel < 0 || sel >= n) sel = 0;
     while (1)
     {
-        gfx_clear(C_BG);
-        gfx_rect(0, 0, SCREEN_W, 26, C_HEADER);
+        gfx_clear(th.bg);
+        gfx_rect(0, 0, SCREEN_W, 26, th.bar);
         gfx_rect(0, 26, SCREEN_W, 2, color);
         gfx_text(10, 5, title, F_BOLD, color, 0);
-        gfx_text_center(SCREEN_W / 2, 40, "Choose a level", F_NORMAL, C_WHITE);
+        gfx_text_center(SCREEN_W / 2, 40, "Choose a level", F_NORMAL, th.bright);
         for (int i = 0; i < n; i++)
         {
             int y = 70 + i * 40;
             bool s = i == sel;
             if (s) gfx_round_rect(57, y - 3, 206, 36, 12, color);
-            gfx_round_rect(60, y, 200, 30, 10, s ? C_CARD2 : C_CARD);
-            for (int k = 0; k <= i && k < 4; k++) gfx_circle(80 + k * 12, y + 15, 4, s ? color : C_DIM);
-            gfx_text(140, y + 6, names[i], F_BOLD, s ? C_WHITE : C_MUTED, 0);
+            gfx_round_rect(60, y, 200, 30, 10, s ? th.card2 : th.card);
+            for (int k = 0; k <= i && k < 4; k++) gfx_circle(80 + k * 12, y + 15, 4, s ? color : th.dim);
+            gfx_text(140, y + 6, names[i], F_BOLD, s ? th.bright : th.muted, 0);
         }
-        gfx_text_center(SCREEN_W / 2, 216, "Up / down: choose   click: start   B: back", F_SMALL, C_DIM);
+        gfx_text_center(SCREEN_W / 2, 216, "Up / down: choose   click: start   C: back", F_SMALL, th.dim);
         lcd_flush();
         input_event_t ev = game_input();
         if (ev == EV_UP) { sel = (sel + n - 1) % n; SFX_MOVE(); }
@@ -294,3 +295,6 @@ int choose_level(const char *title, uint16_t color, const char *const *names, in
         vTaskDelay(pdMS_TO_TICKS(20));
     }
 }
+
+// screenshots (MENU + MODE held): make sure the SD card is there
+bool shot_sd(void) { return sd_mount(); }

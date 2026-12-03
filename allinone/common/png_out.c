@@ -5,7 +5,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include "esp_heap_caps.h"
-#include "miniz.h"
+#include "miniz.h"   // the ROM copy (esp_rom)
 
 static uint32_t crc_table[256];
 

@@ -2,8 +2,8 @@
 // Stored in the chip's flash (NVS namespace "sys"), so they survive restarts and app switches.
 //
 // Locked yourself out (switched off the joystick, buttons and touch)? Two ways back:
-//   - hold A + B while the device starts (or while pressing the RST/EN button), or
-//   - in the Boot Manager, press the GPIO3 button 5 times fast.
+//   - hold B + C (GPIO39 + GPIO40) while the device starts (or while pressing the RST/EN button), or
+//   - in the Boot Manager, press the A button (GPIO3) 5 times fast.
 // Both work no matter what is switched off, and turn every module back on.
 #pragma once
 #include <stdbool.h>
@@ -24,12 +24,13 @@ typedef enum {
     SYS_LINK_SPEED,    // 0 = 8, 1 = 20, 2 = 26.7 (default), 3 = 40 MHz
     SYS_AUTOSTART,     // 0 = off, otherwise which app (Boot Manager list number + 1)
     SYS_AUTODELAY,     // seconds before the automatic start
-    SYS_THEME,         // color theme of the menus
+    SYS_THEME,         // the accent color of every program (see theme.h, sys_theme_name)
     SYS_CLOCK24,       // 1 = 24 hour clock
     SYS_STATUSBAR,     // what the Boot Manager status bar shows: 0 everything, 1 only the clock
     SYS_VOLUME,        // start volume of the Media Player 0..100 (-1 = keep the last one)
     SYS_TOPBAR,        // the top bar (timer / clock / music): 0 only when something runs, 1 always, 2 off
     SYS_LOOK,          // how the device looks: 0 classic, 1 phone (tall), 2 phone turned the other way, 3 PC
+    SYS_MODE,          // 0 = Dark mode, 1 = Light mode (see theme.h)
     SYS_COUNT
 } sys_id_t;
 
@@ -45,5 +46,5 @@ void sys_i2s_soft_pins(int mck, int bck, int ws, int dout);          // the colo
 
 // Theme colors (24-bit RGB): accent and a darker version
 unsigned sys_theme_rgb(int theme);
-#define SYS_THEMES 6
+#define SYS_THEMES 8
 extern const char *const sys_theme_name[SYS_THEMES];

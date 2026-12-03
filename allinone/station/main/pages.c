@@ -78,7 +78,7 @@ void seg_digit(int x, int y, int w, int h, int t, int digit, uint16_t on, uint16
 static void big_clock(int y, const struct tm *tm)
 {
     const int W = 38, H = 66, T = 8, GAP = 8;
-    uint16_t on = C_ACCENT, off = HEX(0x132238);
+    uint16_t on = C_ACCENT, off = C_CARD2;
     int x = (SCREEN_W - (4 * W + 2 * GAP + 28)) / 2;
     int hour = -1, min = -1;
     if (tm)
@@ -148,7 +148,7 @@ void wifi_link(int y)
     link_on = true;
     bool busy = net_conn_state() == CONN_BUSY;
     int pulse = (int)(now_ms() / 400) % 2;
-    gfx_round_rect(10, y, SCREEN_W - 20, 54, 12, pulse ? C_ACCENT : HEX(0x2A8F86));
+    gfx_round_rect(10, y, SCREEN_W - 20, 54, 12, pulse ? C_ACCENT : th.accent_soft);
     gfx_round_rect(12, y + 2, SCREEN_W - 24, 50, 10, C_CARD);
     if (busy)
     {
@@ -178,7 +178,7 @@ static void weather_waiting(int cx, int y, const char *what)
     if (weather_failed() && !weather_busy())
     {
         gfx_text_center(cx, y, "The clouds aren't answering", F_BOLD, C_ORANGE);
-        gfx_text_center(cx, y + 22, "Press SELECT to try again", F_SMALL, C_MUTED);
+        gfx_text_center(cx, y + 22, "Press MODE to try again", F_SMALL, C_MUTED);
     }
     else
     {

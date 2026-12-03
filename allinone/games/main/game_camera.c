@@ -291,7 +291,7 @@ static bool wait_for_board(void)
         static const char *w[] = {"GPIO 8  ->  GPIO 14", "GPIO 15 ->  GPIO 21", "GPIO 46 ->  GPIO 47", "GPIO 18 ->  GPIO 1", "GND     ->  GND"};
         for (int i = 0; i < 5; i++) gfx_text_center(SCREEN_W / 2, 88 + i * 18, w[i], F_SMALL, C_MUTED);
         gfx_text_center(SCREEN_W / 2, 190, "and that the ESP-CAM has power (USB).", F_SMALL, C_WHITE);
-        gfx_text_center(SCREEN_W / 2, 220, "B = back", F_SMALL, C_DIM);
+        gfx_text_center(SCREEN_W / 2, 220, "C = back", F_SMALL, C_DIM);
         lcd_flush();
         for (int i = 0; i < 50; i++)
         {

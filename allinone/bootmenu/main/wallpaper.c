@@ -7,6 +7,7 @@
 //   Classic  : the plain dark background
 //   Photo    : any JPG from /sd/wallpapers, /sd/pictures or /sd/pictures/camera
 #include "wallpaper.h"
+#include "theme.h"
 #include "board.h"
 #include "gfx.h"
 #include "lcd.h"
@@ -37,6 +38,7 @@ static char photo[128];
 static uint16_t *cache;
 static int cache_w, cache_h, cache_style = -1;
 static uint32_t cache_seed;
+static bool cache_light;
 
 // ------------------------------------------------------------------ colors
 
@@ -280,7 +282,7 @@ static void render(int st, uint32_t sd, uint16_t *dst, int w, int h)
         // (no photo: the classic one)
         __attribute__((fallthrough));
     default:
-        for (int i = 0; i < w * h; i++) dst[i] = HEX(0x0B0F17);
+        for (int i = 0; i < w * h; i++) dst[i] = th.bg;
         break;
     }
 }
@@ -313,13 +315,28 @@ static void save(void)
 
 int wp_style(void) { return style; }
 
+// Light mode: the wallpaper gets paler (mixed with white) so dark text can be read on it
+static void lighten(uint16_t *px, int n)
+{
+    for (int i = 0; i < n; i++)
+    {
+        uint16_t v = (uint16_t)(px[i] >> 8 | px[i] << 8);
+        int r = v >> 11, g = (v >> 5) & 63, b = v & 31;
+        r += (31 - r) * 150 >> 8; g += (63 - g) * 150 >> 8; b += (31 - b) * 150 >> 8;
+        v = (uint16_t)(r << 11 | g << 5 | b);
+        px[i] = (uint16_t)(v >> 8 | v << 8);
+    }
+}
+
 const uint16_t *wp_get(int w, int h)
 {
     if (!cache) cache = heap_caps_malloc(SCREEN_W * SCREEN_H * 2, MALLOC_CAP_SPIRAM);
     if (!cache) return NULL;
-    if (cache_style != style || cache_seed != seed || cache_w != w || cache_h != h)
+    if (cache_style != style || cache_seed != seed || cache_w != w || cache_h != h || cache_light != th.light)
     {
         render(style, seed, cache, w, h);
+        if (th.light) lighten(cache, w * h);
+        cache_light = th.light;
         cache_style = style;
         cache_seed = seed;
         cache_w = w;
@@ -332,7 +349,7 @@ void wp_draw(void)
 {
     const uint16_t *c = wp_get(lcd_width(), lcd_height());
     if (c) memcpy(lcd_framebuffer(), c, lcd_width() * lcd_height() * 2);
-    else gfx_clear(HEX(0x0B0F17));
+    else gfx_clear(th.bg);
 }
 
 // darker see-through glass over the wallpaper (for bars and cards)
@@ -345,16 +362,22 @@ void wp_shade(int x, int y, int w, int h, int k256)
         {
             uint16_t p = fb[yy * W + xx];
             uint16_t v = (uint16_t)((p >> 8) | (p << 8));
-            int r = (v >> 11) * k256 >> 8, g = ((v >> 5) & 63) * k256 >> 8, b = (v & 31) * k256 >> 8;
+            int r, g, b;
+            if (th.light)   // Light mode: milky white glass instead of dark glass
+            {
+                int k = 256 - k256;
+                r = (v >> 11) + ((31 - (v >> 11)) * k >> 8); g = ((v >> 5) & 63) + ((63 - ((v >> 5) & 63)) * k >> 8); b = (v & 31) + ((31 - (v & 31)) * k >> 8);
+            }
+            else { r = (v >> 11) * k256 >> 8; g = ((v >> 5) & 63) * k256 >> 8; b = (v & 31) * k256 >> 8; }
             v = (uint16_t)(r << 11 | g << 5 | b);
             fb[yy * W + xx] = (uint16_t)((v >> 8) | (v << 8));
         }
 }
 
-// text with a soft dark shadow so it can be read on any wallpaper
+// text with a soft shadow (dark, or white in Light mode) so it can be read on any wallpaper
 void wp_text_center(int cx, int y, const char *t, const font_t *f, uint16_t c)
 {
-    gfx_text_center(cx + 1, y + 1, t, f, HEX(0x000000));
+    gfx_text_center(cx + 1, y + 1, t, f, th.light ? HEX(0xFFFFFF) : HEX(0x000000));
     gfx_text_center(cx, y, t, f, c);
 }
 
@@ -423,8 +446,8 @@ void wp_picker(uint16_t accent)
         if (sel == WP_PHOTO) snprintf(t, sizeof(t), "< Photo %d of %d >", pn ? pi + 1 : 0, pn);
         else snprintf(t, sizeof(t), "<  %s  >", NAMES[sel]);
         wp_text_center(W / 2, H - 58, t, F_BOLD, accent);
-        const char *hint = sel == WP_PHOTO ? (pn ? "up/down: other photo   click: set   B: back" : "Put JPG photos in /sd/wallpapers")
-                         : sel == WP_CLASSIC ? "click: set   B: back" : "SELECT: new colors   click: set   B: back";
+        const char *hint = sel == WP_PHOTO ? (pn ? "up/down: other photo   click: set   C: back" : "Put JPG photos in /sd/wallpapers")
+                         : sel == WP_CLASSIC ? "click: set   C: back" : "MODE: new colors   click: set   C: back";
         wp_text_center(W / 2, H - 36, hint, F_SMALL, HEX(0xFFFFFF));
         // little dots: which style
         for (int i = 0; i < WP_STYLES; i++) gfx_circle(W / 2 - (WP_STYLES - 1) * 6 + i * 12, H - 16, i == sel ? 4 : 2, i == sel ? accent : HEX(0xC0C0C0));

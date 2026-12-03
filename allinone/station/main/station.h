@@ -8,23 +8,25 @@
 #include "input.h"
 
 // ---------------------------------------------------------------- look
-#define C_BG       HEX(0x0B1220)
-#define C_HEADER   HEX(0x111C2E)
-#define C_CARD     HEX(0x16243A)
-#define C_CARD2    HEX(0x1D2F4A)
-#define C_LINE     HEX(0x26364B)
-#define C_WHITE    HEX(0xFFFFFF)
-#define C_TEXT     HEX(0xDCE6F2)
-#define C_MUTED    HEX(0x91A9C2)
-#define C_DIM      HEX(0x5A6F88)
-#define C_ACCENT   HEX(0x39D6C2)
+#include "theme.h"
+// Dark / Light + the accent color from Boot Manager > Settings (see theme.h)
+#define C_BG       th.bg
+#define C_HEADER   th.bar
+#define C_CARD     th.card
+#define C_CARD2    th.card2
+#define C_LINE     th.line
+#define C_WHITE    th.bright        // (the main text color: white in Dark mode)
+#define C_TEXT     th.text
+#define C_MUTED    th.muted
+#define C_DIM      th.dim
+#define C_ACCENT   th.accent
 #define C_BLUE     HEX(0x5AA9FF)
 #define C_YELLOW   HEX(0xFFD45A)
 #define C_ORANGE   HEX(0xFFB454)
 #define C_RED      HEX(0xFF6868)
 #define C_GREEN    HEX(0x55DB9A)
 #define C_PURPLE   HEX(0xB98CFF)
-#define C_SEL_TEXT HEX(0x06231F)
+#define C_SEL_TEXT th.on_accent
 
 #define F_SMALL  (&font_DejaVu12)
 #define F_NORMAL (&font_DejaVu15)

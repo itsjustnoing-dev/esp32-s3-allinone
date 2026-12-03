@@ -112,7 +112,7 @@ static bool confirm(const char *title, const char *line)
     gfx_round_rect(27, 73, SCREEN_W - 54, 94, 10, C_HEADER);
     gfx_text_center(SCREEN_W / 2, 84, title, F_BOLD, C_RED);
     gfx_text(40, 108, line, F_NORMAL, C_TEXT, SCREEN_W - 80);
-    gfx_text_center(SCREEN_W / 2, 140, "Click = yes, delete     B = no", F_SMALL, C_MUTED);
+    gfx_text_center(SCREEN_W / 2, 140, "Click = yes, delete     C = no", F_SMALL, C_MUTED);
     lcd_flush();
     while (1)
     {
@@ -252,7 +252,7 @@ static void text_view(const char *path, const char *name)
                 gfx_round_rect(SCREEN_W - 5, 27 + (track - bh) * top / (nl - TV_LINES), 3, bh, 1, C_BLUE);
             }
             char foot[64];
-            snprintf(foot, sizeof(foot), "Line %d of %d%s   Up/Down/Left/Right: scroll   B: back", top + 1, nl,
+            snprintf(foot, sizeof(foot), "Line %d of %d%s   Up/Down/Left/Right: scroll   C: back", top + 1, nl,
                      cut ? "+" : "");
             draw_footer(foot);
             lcd_flush();
@@ -302,7 +302,7 @@ static void hex_view(const char *path, const char *name)
                     gfx_text(232 + k * 10, y, c, F_SMALL, C_ACCENT, 0);
                 }
             }
-            draw_footer("Not a text file - showing the raw bytes   B: back");
+            draw_footer("Not a text file - showing the raw bytes   C: back");
             lcd_flush();
             dirty = false;
         }
@@ -358,7 +358,7 @@ static void info_screen(const char *path, const ent_t *e)
     if (!strncmp(path, "/sd/ai.txt", 10)) hint = "Sparky's API key. Keep it secret!";
     if (!strncmp(path, "/code/", 6)) hint = !strcmp(e->name + strlen(e->name) - 2, ".c") ? "C code: the compiler turned it into the program." : "Part of the source code (read only).";
     if (hint) gfx_text(14, 146, hint, F_NORMAL, C_YELLOW, SCREEN_W - 28);
-    draw_footer("B: back");
+    draw_footer("C: back");
     lcd_flush();
     while (get_input() != EV_STOP) vTaskDelay(pdMS_TO_TICKS(10));
     snd_back();
@@ -590,7 +590,7 @@ static void browse(const char *root, const char *drive_name)
             gfx_round_rect(SCREEN_W - 6, Y0 + (track - bh) * sel / (nents - 1), 3, bh, 1, C_ACCENT);
         }
         char foot[72];
-        snprintf(foot, sizeof(foot), "%d items   click: open   hold: actions   SELECT: sort", nents);
+        snprintf(foot, sizeof(foot), "%d items   click: open   hold: actions   MODE: sort", nents);
         draw_footer(foot);
         lcd_flush();
 
@@ -758,7 +758,7 @@ void files_app(void)
                 gfx_text(64, y + 40, "read only - start with README.txt", F_SMALL, C_DIM, 0);
             }
         }
-        draw_footer("Click: open   B: back to the Boot Manager");
+        draw_footer("Click: open   C: back to the Boot Manager");
         lcd_flush();
 
         input_event_t ev;
@@ -777,3 +777,6 @@ void files_app(void)
         }
     }
 }
+
+// screenshots (MENU + MODE held): make sure the SD card is there
+bool shot_sd(void) { return sd_ok() || sd_mount(); }

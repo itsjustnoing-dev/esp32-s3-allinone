@@ -99,17 +99,17 @@ bool keyboard_input(const char *title, const char *subtitle, char *buf, int maxl
         if (blink & 1) gfx_rect(cx + 1, 50, 2, 17, C_ACCENT);   // blinking cursor
         if (!len) gfx_text(24, 50, placeholder, F_NORMAL, C_DIM, 0);
         char cnt[40];
-        if (password) snprintf(cnt, sizeof(cnt), "%d letters   SELECT: %s", len, hidden ? "show" : "hide");
+        if (password) snprintf(cnt, sizeof(cnt), "%d letters   MODE: %s", len, hidden ? "show" : "hide");
         else snprintf(cnt, sizeof(cnt), "%d / %d letters", len, maxlen);
         gfx_text(10, 76, cnt, F_SMALL, C_DIM, 0);
-        gfx_text(SCREEN_W - 10 - gfx_text_width("START: OK", F_SMALL), 76, "START: OK", F_SMALL, C_DIM, 0);
+        gfx_text(SCREEN_W - 10 - gfx_text_width("MENU: OK", F_SMALL), 76, "MENU: OK", F_SMALL, C_DIM, 0);
 
         for (int i = 0; i < n; i++)
         {
             key_t_ *k = &keys[i];
             bool hl = i == sel, pressed = i == flash_key && now_ms() < flash_until;
             uint16_t bg = pressed ? C_WHITE : hl ? C_ACCENT : (k->kind == K_CHAR ? C_CARD : C_CARD2);
-            if (k->kind == K_OK && !hl) bg = HEX(0x1E5E57);
+            if (k->kind == K_OK && !hl) bg = th.accent_soft;
             gfx_round_rect(k->x, k->y, k->w, k->h, 6, bg);
             uint16_t fg = hl || pressed ? C_SEL_TEXT : C_TEXT;
             if (k->kind == K_CHAR)

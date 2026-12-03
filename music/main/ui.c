@@ -29,19 +29,21 @@
 #include "esp_system.h"
 
 // ------------------------------------------------------------------ colors
-#define C_BG       HEX(0x0A0E16)
-#define C_HEADER   HEX(0x121925)
-#define C_CARD     HEX(0x182233)
-#define C_CARD2    HEX(0x202C40)
-#define C_WHITE    HEX(0xFFFFFF)
-#define C_MUTED    HEX(0x9AA8BC)
-#define C_DIM      HEX(0x53627A)
+#include "theme.h"
+// Dark / Light + the accent color from Boot Manager > Settings (see theme.h)
+#define C_BG       th.bg
+#define C_HEADER   th.bar
+#define C_CARD     th.card
+#define C_CARD2    th.card2
+#define C_WHITE    th.bright        // (the main text color: white in Dark mode)
+#define C_MUTED    th.muted
+#define C_DIM      th.dim
 #define C_GREEN    HEX(0x55DB9A)
 #define C_RED      HEX(0xFF6868)
 #define C_ORANGE   HEX(0xFFB454)
 #define C_BLUE     HEX(0x5AA9FF)
-#define C_LINE     HEX(0x2A3548)
-#define C_SEL_TEXT HEX(0x0A0E16)
+#define C_LINE     th.line
+#define C_SEL_TEXT th.on_accent
 static uint16_t C_ACCENT, C_ACCENT2;     // from the theme in Boot Manager > Settings
 
 #define F_SMALL  (&font_DejaVu12)
@@ -296,8 +298,8 @@ static void icon_wave(int x, int y, uint16_t c)
 static void icon_kind(song_kind_t k, int x, int y, uint16_t bg)
 {
     if (k == KIND_MIDI) icon_cd(x, y, bg);
-    else if (k == KIND_MP3) icon_headphones(x, y, C_WHITE);
-    else icon_wave(x, y, C_WHITE);
+    else if (k == KIND_MP3) icon_headphones(x, y, HEX(0xFFFFFF));
+    else icon_wave(x, y, HEX(0xFFFFFF));
 }
 static void icon_bt(int x, int y, uint16_t c)
 {
@@ -446,7 +448,7 @@ static void draw_hand_badge(void)
     if (!cfg.hands) return;
     int W = lcd_width(), x = W - 26, y = 2;
     bool seen = now_ms() < hand_seen_until;
-    gfx_round_rect(x, y, 22, 18, 7, seen ? C_ACCENT : HEX(0x2A3240));
+    gfx_round_rect(x, y, 22, 18, 7, seen ? C_ACCENT : th.card2);
     uint16_t c = seen ? C_SEL_TEXT : C_MUTED;
     gfx_rect(x + 6, y + 8, 10, 7, c);                       // palm
     for (int k = 0; k < 4; k++) gfx_rect(x + 6 + k * 3, y + 3, 2, 6, c);   // fingers
@@ -632,11 +634,11 @@ static void draw_home(void)
         uint16_t bg = HEX(tile_col[i]);
         gfx_round_rect(x, TILE_Y, TILE_W, TILE_H, 12, bg);
         int cx = x + TILE_W / 2, cy = TILE_Y + 28;
-        if (i == 0) { gfx_circle(cx - 5, cy + 7, 5, C_WHITE); gfx_circle(cx + 9, cy + 4, 5, C_WHITE); gfx_rect(cx - 1, cy - 12, 3, 19, C_WHITE); gfx_rect(cx + 13, cy - 15, 3, 19, C_WHITE); gfx_rect(cx - 1, cy - 15, 17, 4, C_WHITE); }
-        if (i == 1) { gfx_round_rect(cx - 14, cy - 10, 28, 21, 4, C_WHITE); icon_play(cx, cy, 10, bg); }
-        if (i == 2) icon_picture(cx, cy, C_WHITE, bg);
-        if (i == 3) icon_gear(cx, cy, C_WHITE, bg);
-        gfx_text_center(cx, TILE_Y + 48, items[i], F_BOLD_S, C_WHITE);
+        if (i == 0) { gfx_circle(cx - 5, cy + 7, 5, HEX(0xFFFFFF)); gfx_circle(cx + 9, cy + 4, 5, HEX(0xFFFFFF)); gfx_rect(cx - 1, cy - 12, 3, 19, HEX(0xFFFFFF)); gfx_rect(cx + 13, cy - 15, 3, 19, HEX(0xFFFFFF)); gfx_rect(cx - 1, cy - 15, 17, 4, HEX(0xFFFFFF)); }
+        if (i == 1) { gfx_round_rect(cx - 14, cy - 10, 28, 21, 4, HEX(0xFFFFFF)); icon_play(cx, cy, 10, bg); }
+        if (i == 2) icon_picture(cx, cy, HEX(0xFFFFFF), bg);
+        if (i == 3) icon_gear(cx, cy, HEX(0xFFFFFF), bg);
+        gfx_text_center(cx, TILE_Y + 48, items[i], F_BOLD_S, HEX(0xFFFFFF));
         int count = i == 0 ? library_count() : i == 1 ? video_count() : i == 2 ? pictures_count() : -1;
         if (count >= 0)
         {
@@ -645,7 +647,7 @@ static void draw_home(void)
             gfx_text_center(cx, TILE_Y + 60, n, F_SMALL, HEX(0xDDE6F2));
         }
     }
-    gfx_text_center(SCREEN_W / 2, 222, "tap a tile   -   B / swipe right = back", F_SMALL, C_DIM);
+    gfx_text_center(SCREEN_W / 2, 222, "tap a tile   -   C / swipe right = back", F_SMALL, C_DIM);
     draw_toast();
 }
 
@@ -730,7 +732,7 @@ static void draw_videos(void)
         if (sel) gfx_round_rect(4, y, 306, LIST_ROW_H - 2, 8, C_CARD2);
         bool cam = !strncmp(name, "VID_", 4) || !strncmp(name, "SLOWMO_", 7) || !strncmp(name, "TIMELAPSE_", 10);
         gfx_round_rect(10, y + 3, 22, 18, 4, cam ? HEX(0x2C3440) : HEX(0xE0503A));
-        icon_film(13, y + 5, C_WHITE, cam ? HEX(0x2C3440) : HEX(0xE0503A));
+        icon_film(13, y + 5, HEX(0xFFFFFF), cam ? HEX(0x2C3440) : HEX(0xE0503A));
         gfx_text(40, y + 4, name, F_NORMAL, C_WHITE, 220);
         if (cam) gfx_text(304 - gfx_text_width("camera", F_SMALL), y + 6, "camera", F_SMALL, C_MUTED, 0);
         if (sel) gfx_rect(4, y + 5, 3, LIST_ROW_H - 12, C_ACCENT);
@@ -866,7 +868,7 @@ static void draw_settings(void)
         if (is_switch)
         {
             bool on = i == SET_MONO ? cfg.mono : i == SET_LOOP ? cfg.loop : i == SET_SHUFFLE ? cfg.shuffle : i == SET_AUTOPLAY ? cfg.autoplay : i == SET_HANDS ? cfg.hands : cfg.bluetooth;
-            gfx_round_rect(rx - 32, y + 3, 32, 15, 7, on ? C_ACCENT : HEX(0x3A4250));
+            gfx_round_rect(rx - 32, y + 3, 32, 15, 7, on ? C_ACCENT : th.line);
             gfx_circle(on ? rx - 8 : rx - 24, y + 10, 5, C_WHITE);
             if (i == SET_BT && cfg.bluetooth && remote_connected()) gfx_text(rx - 106, y + 4, "connected", F_SMALL, C_BLUE, 0);
         }
@@ -1073,7 +1075,7 @@ static void visualizer(void)
                 int x = 4 + i * 10;
                 gfx_rect(x, 120 - h, 8, h, c);
                 gfx_rect(x, 121, 8, h / 2, hue565(hue + i / 40.0f, 0.35f));   // a reflection
-                gfx_rect(x, 116 - (int)caps[i], 8, 2, C_WHITE);
+                gfx_rect(x, 116 - (int)caps[i], 8, 2, HEX(0xFFFFFF));
             }
             gfx_rect(0, 120, SCREEN_W, 1, RGB(40, 50, 70));
             break;
@@ -1141,7 +1143,7 @@ static void visualizer(void)
             char line[80];
             snprintf(line, sizeof(line), "%s%s", playing ? "" : "|| ", s ? s->name : "No song playing");
             gfx_round_rect(10, 206, 300, 26, 13, RGB(10, 14, 26));
-            gfx_text(22, 211, line, F_BOLD_S, C_WHITE, 200);
+            gfx_text(22, 211, line, F_BOLD_S, HEX(0xFFFFFF), 200);
             gfx_text(306 - gfx_text_width(NAMES[style], F_SMALL), 212, NAMES[style], F_SMALL, C_ACCENT, 0);
         }
         lcd_flush();
@@ -1362,13 +1364,13 @@ static void draw_home_phone(void)
         uint16_t bg = HEX(tile_col[i]);
         gfx_round_rect(x, y, 52, 62, 11, bg);
         int cx = x + 26, cy = y + 22;
-        if (i == 0) { gfx_circle(cx - 5, cy + 6, 4, C_WHITE); gfx_circle(cx + 7, cy + 4, 4, C_WHITE); gfx_rect(cx - 2, cy - 9, 3, 15, C_WHITE); gfx_rect(cx + 10, cy - 11, 3, 15, C_WHITE); gfx_rect(cx - 2, cy - 11, 15, 3, C_WHITE); }
-        if (i == 1) { gfx_round_rect(cx - 12, cy - 9, 24, 18, 4, C_WHITE); icon_play(cx, cy, 8, bg); }
-        if (i == 2) icon_picture(cx, cy, C_WHITE, bg);
-        if (i == 3) icon_gear(cx, cy, C_WHITE, bg);
-        gfx_text_center(cx, y + 42, items[i], F_SMALL, C_WHITE);
+        if (i == 0) { gfx_circle(cx - 5, cy + 6, 4, HEX(0xFFFFFF)); gfx_circle(cx + 7, cy + 4, 4, HEX(0xFFFFFF)); gfx_rect(cx - 2, cy - 9, 3, 15, HEX(0xFFFFFF)); gfx_rect(cx + 10, cy - 11, 3, 15, HEX(0xFFFFFF)); gfx_rect(cx - 2, cy - 11, 15, 3, HEX(0xFFFFFF)); }
+        if (i == 1) { gfx_round_rect(cx - 12, cy - 9, 24, 18, 4, HEX(0xFFFFFF)); icon_play(cx, cy, 8, bg); }
+        if (i == 2) icon_picture(cx, cy, HEX(0xFFFFFF), bg);
+        if (i == 3) icon_gear(cx, cy, HEX(0xFFFFFF), bg);
+        gfx_text_center(cx, y + 42, items[i], F_SMALL, HEX(0xFFFFFF));
     }
-    gfx_text_center(W / 2, 306, "tap or click   -   B = back", F_SMALL, C_DIM);
+    gfx_text_center(W / 2, 306, "tap or click   -   C = back", F_SMALL, C_DIM);
     draw_toast();
 }
 
@@ -1682,8 +1684,9 @@ void ui_handle(input_event_t ev)
 void ui_init(bool sd_ok)
 {
     sd_ready = sd_ok;
-    unsigned c = sys_theme_rgb(sys_get(SYS_THEME));
-    C_ACCENT = HEX(c);
+    theme_load();
+    unsigned c = th.accent_rgb;
+    C_ACCENT = th.accent;
     C_ACCENT2 = RGB(((c >> 16) & 0xFF) / 2 + 100, ((c >> 8) & 0xFF) / 2 + 100, (c & 0xFF) / 2 + 100);
     storage_settings_load(&cfg);
     if (cfg.eq < 0 || cfg.eq >= EQ_PRESETS) cfg.eq = EQ_SPEAKER;

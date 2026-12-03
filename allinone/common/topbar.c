@@ -1,4 +1,5 @@
 // The top bar (see topbar.h). Drawn with the program's own gfx functions (every program has the same gfx.h).
+#include "theme.h"
 #include "topbar.h"
 #include "syscfg.h"
 #include "lcd.h"
@@ -135,6 +136,7 @@ static void watch_task(void *arg)
 
 void topbar_init(void)
 {
+    theme_load();   // every program calls topbar_init at the start: a good moment to read Dark / Light + color
     static bool done;
     if (done) return;
     done = true;
@@ -241,12 +243,12 @@ bool topbar_overlay_begin(void)
         gfx_text(38, 17, "press any button", F_TINY, HEX(0xFFF1D6), 0);
         return true;
     }
-    uint16_t bg = HEX(0x101826), line = left >= 0 && left < 10000 ? HEX(0xFF5050) : HEX(0x39D6C2);
+    uint16_t bg = th.light ? HEX(0xFFFFFF) : HEX(0x101826), line = left >= 0 && left < 10000 ? HEX(0xFF5050) : th.accent;
     int x = saved_x0 + 2;
     gfx_round_rect(x - 1, 1, w + 2, PILL_H + 2, 10, line);
     gfx_round_rect(x, 2, w, PILL_H, 9, bg);
     x += 6;
-    if (clk[0]) { x = gfx_text(x, 4, clk, F_PILL, HEX(0xFFFFFF), 0) + 8; }
+    if (clk[0]) { x = gfx_text(x, 4, clk, F_PILL, th.light ? HEX(0x0F1621) : HEX(0xFFFFFF), 0) + 8; }
     if (tmr[0])
     {
         uint16_t c = left >= 0 ? (left < 10000 ? HEX(0xFF6868) : HEX(0xFFB454)) : HEX(0x5AA9FF);

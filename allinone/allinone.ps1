@@ -11,6 +11,8 @@ $ErrorActionPreference = "Stop"
 $venv = "$env:USERPROFILE\.espressif\python_env\idf5.3_py3.12_env\Scripts"
 $env:IDF_PYTHON_ENV_PATH = Split-Path $venv
 $env:PATH = "$venv;$env:PATH"
+# a newer CMake installed on the PC (4.x) makes ESP-IDF's setup stop: hide it, ESP-IDF brings its own
+$env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch 'CMake.bin' }) -join ';'
 . "$env:USERPROFILE\esp\esp-idf\export.ps1" | Out-Null
 $ErrorActionPreference = "Continue"
 
@@ -37,7 +39,9 @@ $parts = @{
     "doom"   = @("0x290000", "$doom\prboom-go\build\prboom-go.bin")
     "player" = @("0x410000", "$player\build\music_player.bin")
     "games"  = @("0xD30000", "$games\build\games.bin")
-    "station" = @("0xE30000", "$station\build\station.bin", "0x110000", "$station\main\codepack.bin")
+    # the emoji pictures (common\emoji\emoji.bin) live at the end of that slot: 0x1F0000 (up to 640 KB)
+    "station" = @("0xE30000", "$station\build\station.bin", "0x110000", "$station\main\codepack.bin", "0x1F0000", "$root\common\emoji\emoji.bin")
+    "emoji"  = @("0x1F0000", "$root\common\emoji\emoji.bin")
     # the ESP32-S3-CAM board, on its OWN port:  .\allinone.ps1 flash COM7 cam
     "cam"    = @("0x0", "$cam\build\bootloader\bootloader.bin",
                  "0x8000", "$cam\build\partition_table\partition-table.bin",

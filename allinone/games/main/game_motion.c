@@ -25,7 +25,7 @@ static void no_sensor_screen(const char *title)
         gfx_text(140, y + 2, pins[i][1], F_NORMAL, C_WHITE, 0);
     }
     gfx_text_center(SCREEN_W / 2, 194, "Then restart the device.", F_SMALL, C_MUTED);
-    gfx_text_center(SCREEN_W / 2, 220, "B: back", F_SMALL, C_DIM);
+    gfx_text_center(SCREEN_W / 2, 220, "C: back", F_SMALL, C_DIM);
     game_frame();
     while (game_input() != EV_STOP) vTaskDelay(pdMS_TO_TICKS(10));
 }
@@ -90,8 +90,8 @@ static void tilt_check(void)
         gfx_circle((int)x, (int)y, 9, HEX(0xA8B4C4));
         gfx_circle((int)x - 2, (int)y - 2, 4, C_WHITE);
         gfx_text_center(SCREEN_W / 2, 186, "Tilt it! Does the ball roll the right way?", F_SMALL, C_WHITE);
-        gfx_text_center(SCREEN_W / 2, 202, "Click / A: yes, done!", F_BOLD_S, C_GREEN);
-        gfx_text_center(SCREEN_W / 2, 220, "SELECT: flip left/right    START: flip up/down", F_SMALL, C_YELLOW);
+        gfx_text_center(SCREEN_W / 2, 202, "Click / B: yes, done!", F_BOLD_S, C_GREEN);
+        gfx_text_center(SCREEN_W / 2, 220, "MODE: flip left/right    MENU: flip up/down", F_SMALL, C_YELLOW);
         game_frame();
         vTaskDelay(pdMS_TO_TICKS(10));
     }
@@ -122,7 +122,7 @@ bool tilt_setup(void)
             gfx_text_center(SCREEN_W / 2, 140, steps[step][0], F_NORMAL, C_WHITE);
             gfx_text_center(SCREEN_W / 2, 160, steps[step][1], F_SMALL, C_MUTED);
             if (retry) gfx_text_center(SCREEN_W / 2, 182, "Tilt it a bit more, then try again", F_BOLD_S, C_ORANGE);
-            gfx_text_center(SCREEN_W / 2, 206, "Hold it still and click.   B: cancel", F_SMALL, C_YELLOW);
+            gfx_text_center(SCREEN_W / 2, 206, "Hold it still and click.   C: cancel", F_SMALL, C_YELLOW);
             game_frame();
             input_event_t ev;
             while ((ev = game_input()) == EV_NONE) vTaskDelay(pdMS_TO_TICKS(10));
@@ -221,7 +221,7 @@ void game_level(void)
             gfx_text_center(262, 165, "LEVEL!", F_BOLD, C_SEL_TEXT);
         }
         gfx_rect(0, 222, SCREEN_W, 18, C_HEADER);
-        gfx_text_center(SCREEN_W / 2, 224, "Click: set zero   Hold: tilt setup   B: back", F_SMALL, C_MUTED);
+        gfx_text_center(SCREEN_W / 2, 224, "Click: set zero   Hold: tilt setup   C: back", F_SMALL, C_MUTED);
         game_frame();
         vTaskDelay(pdMS_TO_TICKS(20));
     }
@@ -291,7 +291,7 @@ static void draw_ball(int ox, int oy, const char *answer, bool hint)
     {
         gfx_rect(0, 212, SCREEN_W, 28, C_HEADER);
         gfx_text_center(SCREEN_W / 2, 214, shake_mode ? "Ask a yes/no question, then SHAKE me!" : "Ask a yes/no question, then click!", F_SMALL, C_YELLOW);
-        gfx_text_center(SCREEN_W / 2, 227, "B: back", F_SMALL, C_DIM);
+        gfx_text_center(SCREEN_W / 2, 227, "C: back", F_SMALL, C_DIM);
     }
     game_frame();
 }
@@ -380,7 +380,7 @@ int control_choose(const char *title, const char *key, const char *tilt_text, co
             gfx_text_center(x + 71, 168, i == 0 ? joy_text : tilt_text, F_SMALL, C_MUTED);
         }
         gfx_text_center(SCREEN_W / 2, 210, "Left/Right + click, or tap a card", F_SMALL, C_DIM);
-        gfx_text_center(SCREEN_W / 2, 224, "B: back", F_SMALL, C_DIM);
+        gfx_text_center(SCREEN_W / 2, 224, "C: back", F_SMALL, C_DIM);
         game_frame();
         input_event_t ev = game_input();
         int pick = -1;

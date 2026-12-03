@@ -166,7 +166,7 @@ static void setup_screen(int step, const int *px, const int *py)
     gfx_text_center(SCREEN_W / 2, 92, "TOUCH SETUP", F_BOLD, C_ACCENT);
     gfx_text_center(SCREEN_W / 2, 114, "Tap the middle of the cross", F_NORMAL, C_WHITE);
     gfx_text_center(SCREEN_W / 2, 134, "and hold it a moment (a pen works best).", F_SMALL, C_MUTED);
-    gfx_text_center(SCREEN_W / 2, 152, "B: no touch screen / cancel", F_SMALL, C_DIM);
+    gfx_text_center(SCREEN_W / 2, 152, "C: no touch screen / cancel", F_SMALL, C_DIM);
     char s[8];
     snprintf(s, sizeof(s), "%d / 3", step + 1);
     gfx_text_center(SCREEN_W / 2, 172, s, F_BOLD_S, C_YELLOW);

@@ -105,7 +105,7 @@ static void tprintf(uint16_t col, const char *fmt, ...)
 
 static void draw_term(const char *hint)
 {
-    gfx_clear(HEX(0x05080C));
+    gfx_clear(th.light ? th.bg : HEX(0x05080C));
     gfx_rect(0, 0, SCREEN_W, 20, C_HEADER);
     gfx_text(6, 2, "TERMINAL", F_BOLD_S, C_ACCENT, 0);
     gfx_text(80, 3, cwd, F_SMALL, C_MUTED, 200);
@@ -116,7 +116,7 @@ static void draw_term(const char *hint)
     for (int k = 0; k < T_ROWS && first + k < out_n; k++)
         gfx_text(5, T_TOP + k * T_LH, out[(first + k) % SCROLLBACK], F_SMALL, line_col[(first + k) % SCROLLBACK], 0);
     if (scroll_up) gfx_text(SCREEN_W - 60, T_TOP, "(scrolled)", F_SMALL, C_YELLOW, 0);
-    draw_footer(hint ? hint : "click: type  START: list  ^/v: scroll  B: exit");
+    draw_footer(hint ? hint : "click: type  MENU: list  ^/v: scroll  C: exit");
 }
 
 static void show_now(void)
@@ -565,7 +565,7 @@ static void quick_list(void)
     {
         if (sel < top) top = sel;
         if (sel >= top + 8) top = sel - 7;
-        draw_term("click: run  ^/v: pick  B: close");
+        draw_term("click: run  ^/v: pick  C: close");
         gfx_round_rect(60, 30, 200, 186, 12, C_CARD);
         for (int k = 0; k < 8 && top + k < n; k++)
         {
@@ -597,7 +597,7 @@ void terminal_app(void)
     if (!out) exit_to_bootmenu();
     if (!sd_ok()) strlcpy(cwd, "/", sizeof(cwd));
     OK("All-in-one Terminal - type help");
-    tprintf(C_MUTED, "click / A = type a command, START = pick one");
+    tprintf(C_MUTED, "click / B = type a command, MENU = pick one");
     char cmd[96] = "";
     while (1)
     {
@@ -613,7 +613,7 @@ void terminal_app(void)
             snd_select();
             // the last command is already typed: edit it or delete it
             strlcpy(cmd, hist_n ? hist[hist_n - 1] : "", sizeof(cmd));
-            if (keyboard_input("COMMAND", "START = run it, B = delete", cmd, sizeof(cmd) - 1, "help", false))
+            if (keyboard_input("COMMAND", "MENU = run it, C = delete", cmd, sizeof(cmd) - 1, "help", false))
             {
                 scroll_up = 0;
                 run(cmd);
