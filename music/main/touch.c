@@ -21,7 +21,7 @@ static int read12(uint8_t cmd)
 {
     uint8_t tx[3] = {cmd, 0, 0}, rx[3] = {0};
     spi_transaction_t t = {.length = 24, .tx_buffer = tx, .rx_buffer = rx};
-    if (spi_device_polling_transmit(dev, &t) != ESP_OK) return 0;
+    if (spi_device_transmit(dev, &t) != ESP_OK) return 0;   // (queued, not polling: the video sends pictures on the same wires from another task)
     return ((rx[1] << 8) | rx[2]) >> 3;
 }
 

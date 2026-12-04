@@ -1,4 +1,4 @@
-// MJPEG video player: decodes JPEG frames on core 0 while the previous frame is sent
+﻿// MJPEG video player: decodes JPEG frames on core 0 while the previous frame is sent
 // to the screen by a helper task, and keeps the picture in sync with the soundtrack.
 #include "video.h"
 #include "board.h"
@@ -49,6 +49,7 @@ int video_scan(void)
     closedir(d);
     qsort(names, count, sizeof(char *), cmp);
     ESP_LOGI(TAG, "Found %d videos", count);
+    for (int i = 0; i < count; i++) ESP_LOGD(TAG, "  %d: %s", i, names[i]);
     return count;
 }
 
@@ -310,12 +311,33 @@ static void video_cycle_speed(void)
     audio_set_speed(SP[(k + 1) % 7]);
 }
 
+// ------------------------------------------------------------------ stall watcher
+// If the picture stops moving for 2 s, write in the log where the player is waiting (to find freezes).
+static volatile int stage;            // what the main loop is doing right now
+static volatile int64_t last_progress;
+static volatile bool watch_run;
+static const char *const STAGE[] = {"input", "clock", "wait for a picture", "wait for a free screen buffer",
+                                    "decode JPEG", "send to screen", "paused"};
+static void watch_task(void *arg)
+{
+    while (watch_run)
+    {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        int64_t idle = esp_timer_get_time() - last_progress;
+        if (watch_run && idle > 2000000 && stage != 6)
+            ESP_LOGW(TAG, "stuck %d s at '%s' (pictures waiting %d, reader %s)", (int)(idle / 1000000), STAGE[stage],
+                     frame_q ? (int)uxQueueMessagesWaiting(frame_q) : -1, reader_done ? "done" : "running");
+    }
+    vTaskDelete(NULL);
+}
+
 // ------------------------------------------------------------------ playback
 
 video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
 {
     const char *name = video_name(index);
     if (!name) return VIDEO_DONE;
+    ESP_LOGI(TAG, "play %d: %s", index, name);
     video_result_t result = VIDEO_DONE;
     char path[300];
 
@@ -386,6 +408,10 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
     display_task_run = true;
     xTaskCreatePinnedToCore(display_task, "vshow", 4096, NULL, 6, NULL, 1);
 
+    stage = 0;
+    last_progress = esp_timer_get_time();
+    watch_run = true;
+    xTaskCreatePinnedToCore(watch_task, "vwatch", 3072, NULL, 2, NULL, 1);
     int64_t start = esp_timer_get_time(), paused_at = 0, overlay_until = esp_timer_get_time() + 2500000;
     bool paused = false, need_repaint = false, file_end = false;
     int frame_no = 0, cur = 0, shown = 0, dropped = 0, last_shown = -1;
@@ -396,6 +422,7 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
     while (1)
     {
         // ---- input
+        stage = 0;
         input_event_t ev = input_poll();
         // touch: tap = pause, swipe down = back, swipe left = next video, swipe up / right = louder / quieter
         int tx, ty;
@@ -460,6 +487,7 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
             overlay_until = esp_timer_get_time() + 2500000;
 
         // ---- clock
+        stage = 1;
         double t;
         audio_status_t a;
         audio_get_status(&a);
@@ -479,6 +507,7 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
         bool overlay = paused || esp_timer_get_time() < overlay_until;
         if (paused)
         {
+            stage = 6;
             if (need_repaint && last_shown >= 0)
             {
                 // redraw the paused frame with the overlay on top
@@ -501,6 +530,7 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
         if (frame_no > target) { vTaskDelay(pdMS_TO_TICKS(2)); continue; }
 
         vframe_t vfr = {NULL, 0};
+        stage = 2;
         if (file_end || xQueueReceive(frame_q, &vfr, pdMS_TO_TICKS(20)) != pdTRUE)
         {
             if (file_end && (!has_audio || a.state != PLAYER_PLAYING)) break; // end of video
@@ -513,12 +543,20 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
         frame_no++;
         if (frame_no < target - 1) { dropped++; free(jpg); continue; } // running late: skip this frame
 
+        stage = 3;
         xSemaphoreTake(free_bufs, portMAX_DELAY);
+        stage = 4;
         jpeg_dec_io_t io = {.inbuf = jpg, .inbuf_len = jlen, .outbuf = (uint8_t *)frames[cur]};
         jpeg_dec_header_info_t hi;
-        if (jpeg_dec_parse_header(dec, &io, &hi) == JPEG_ERR_OK && hi.width == SCREEN_W && hi.height == SCREEN_H &&
-            jpeg_dec_process(dec, &io) == JPEG_ERR_OK)
+        bool hdr = jpeg_dec_parse_header(dec, &io, &hi) == JPEG_ERR_OK;
+        if (hdr && (hi.width != SCREEN_W || hi.height != SCREEN_H))
         {
+            static int warned;
+            if (warned++ < 3) ESP_LOGW(TAG, "picture %d is %dx%d, not %dx%d: skipped", frame_no, hi.width, hi.height, SCREEN_W, SCREEN_H);
+        }
+        if (hdr && hi.width == SCREEN_W && hi.height == SCREEN_H && jpeg_dec_process(dec, &io) == JPEG_ERR_OK)
+        {
+            stage = 5;
             if (overlay)
             {
                 lcd_set_target(frames[cur]);
@@ -529,6 +567,7 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
             last_shown = cur;
             cur ^= 1;
             shown++;
+            last_progress = esp_timer_get_time();
         }
         else
             xSemaphoreGive(free_bufs);
@@ -547,6 +586,7 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
     }
 
     // wait for the screen to finish, then stop the helper
+    watch_run = false;
     xSemaphoreTake(free_bufs, portMAX_DELAY);
     xSemaphoreTake(free_bufs, portMAX_DELAY);
     display_task_run = false;

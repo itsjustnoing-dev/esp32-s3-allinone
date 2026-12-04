@@ -28,11 +28,11 @@ static void IRAM_ATTR pre_cb(spi_transaction_t *t)
 static void cmd(uint8_t c, const uint8_t *data, int len)
 {
     spi_transaction_t t = {.length = 8, .tx_buffer = &c, .user = (void *)0};
-    spi_device_polling_transmit(dev, &t);
+    spi_device_transmit(dev, &t);
     if (len > 0)
     {
         spi_transaction_t d = {.length = len * 8, .tx_buffer = data, .user = (void *)1};
-        spi_device_polling_transmit(dev, &d);
+        spi_device_transmit(dev, &d);
     }
 }
 #define CMD(c, ...) do { const uint8_t _d[] = {0, ##__VA_ARGS__}; cmd(c, _d + 1, sizeof(_d) - 1); } while (0)
