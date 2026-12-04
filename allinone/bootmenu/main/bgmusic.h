@@ -8,3 +8,5 @@ bool bgm_paused(void);
 const char *bgm_title(void);
 void bgm_toggle(void);          // pause / play
 void bgm_before_switch(void);   // save the place before another program starts
+void bgm_lend_speaker(void);     // a test needs the speaker: the music waits (and frees it)
+void bgm_take_back_speaker(void);

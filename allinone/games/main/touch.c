@@ -212,9 +212,24 @@ static bool test_screen(void)
 bool touch_setup(void)
 {
     if (!ok) return false;
-    static const int px[3] = {30, 290, 160}, py[3] = {30, 120, 212};
     while (1)
     {
+        // 3 crosses in random spots (different every time), still far apart: one near a corner,
+        // one on the other side and one at the far edge, so the setup stays accurate
+        int px[3], py[3];
+        bool right = rnd(2), bottom = rnd(2);
+        px[0] = right ? 300 - rnd(70) : 20 + rnd(70);          // a corner
+        py[0] = bottom ? 220 - rnd(40) : 20 + rnd(40);
+        px[1] = right ? 20 + rnd(25) : 300 - rnd(25);          // the other side, middle height (outside the text)
+        py[1] = 95 + rnd(50);
+        px[2] = 110 + rnd(100);                                // the far edge, around the middle
+        py[2] = bottom ? 20 + rnd(30) : 220 - rnd(30);
+        for (int i = 2; i > 0; i--)                            // and in a random order
+        {
+            int j = rnd(i + 1), t = px[i];
+            px[i] = px[j]; px[j] = t;
+            t = py[i]; py[i] = py[j]; py[j] = t;
+        }
         int rx[3], ry[3];
         for (int i = 0; i < 3; i++)
         {

@@ -51,11 +51,12 @@ int choose_level(const char *title, uint16_t color, const char *const *names, in
 bool sd_mount(void);                           // the SD card at /sd (true = ready)
 
 // The games
+void game_fizz(void);
+void game_spin(void);
 void game_runner(void);
 void game_racer(void);
 void game_pet(void);
 void game_hockey(void);
-void game_tug(void);
 void game_quickdraw(void);
 void app_pixel(void);
 void app_codelab(void);
@@ -75,22 +76,16 @@ void app_dice(void);
 void app_aivision(void);
 void game_bricks(void);
 void game_flashcards(void);
-void game_paddle(void);
-void game_hopper(void);
 void game_shooter(void);
 void game_tiles(void);
 void game_memory(void);
 void game_fourrow(void);
 void game_marble(void);
-void game_fortune(void);
-void game_level(void);
 void game_sorcery(void);
 void game_world(void);
 void game_gems(void);
 void game_ragdoll(void);
-void game_circuit(void);
 void app_reader(void);
-void app_irremote(void);
 void app_camera(void);
 bool tilt_setup(void);
 void app_paint(void);

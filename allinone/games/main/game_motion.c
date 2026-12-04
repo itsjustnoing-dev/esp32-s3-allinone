@@ -1,4 +1,4 @@
-// Motion sensor fun: the tilt setup, a spirit level and the Fortune Ball (shake it for an answer).
+// Motion sensor: the tilt setup and the "joystick or tilt?" screen.
 #include "games.h"
 #include "mpu.h"
 #include "freertos/FreeRTOS.h"
@@ -7,7 +7,6 @@
 #include <string.h>
 #include <math.h>
 
-static bool shake_mode;   // Fortune Ball: shake (true) or click
 
 static void no_sensor_screen(const char *title)
 {
@@ -149,185 +148,11 @@ bool tilt_setup(void)
     tilt_check();
     gfx_clear(C_BG);
     gfx_text_center(SCREEN_W / 2, 96, "Tilt setup done!", F_BOLD, C_GREEN);
-    gfx_text_center(SCREEN_W / 2, 122, "Now tilt to steer in Marble Maze, Paddle,", F_SMALL, C_MUTED);
+    gfx_text_center(SCREEN_W / 2, 122, "Now tilt to steer in Marble Maze, Bricks,", F_SMALL, C_MUTED);
     gfx_text_center(SCREEN_W / 2, 138, "Bricks and Star Shooter.", F_SMALL, C_MUTED);
     game_frame();
     vTaskDelay(pdMS_TO_TICKS(2000));
     return true;
-}
-
-// ---------------------------------------------------------------- spirit level
-
-void game_level(void)
-{
-    if (!mpu_present()) { no_sensor_screen("SPIRIT LEVEL"); return; }
-    if (!mpu_calibrated() && !tilt_setup()) return;
-    bool was_level = false;
-    const int CX = 108, CY = 124, R = 84;
-    while (1)
-    {
-        input_event_t ev = game_input();
-        if (ev == EV_STOP) return;
-        if (ev == EV_SELECT)
-        {
-            gfx_round_rect(70, 110, 180, 30, 10, C_ACCENT);
-            gfx_text_center(SCREEN_W / 2, 117, "Setting zero...", F_BOLD_S, C_SEL_TEXT);
-            game_frame();
-            mpu_set_flat();
-            SFX_SELECT();
-        }
-        if (ev == EV_SELECT_LONG) tilt_setup();
-
-        float tx, ty;
-        mpu_tilt(&tx, &ty);
-        float ax = asinf(tx > 1 ? 1 : tx < -1 ? -1 : tx) * 57.2958f;
-        float ay = asinf(ty > 1 ? 1 : ty < -1 ? -1 : ty) * 57.2958f;
-        bool level = fabsf(ax) < 0.8f && fabsf(ay) < 0.8f;
-        if (level && !was_level) sfx_play((const int[]){1046, 60, 1568, 120, 0});
-        was_level = level;
-
-        gfx_clear(C_BG);
-        gfx_rect(0, 0, SCREEN_W, 24, C_HEADER);
-        gfx_rect(0, 24, SCREEN_W, 2, C_GREEN);
-        gfx_text(10, 5, "SPIRIT LEVEL", F_BOLD_S, C_GREEN, 0);
-        // the round vial
-        uint16_t liquid = level ? HEX(0x2F8F5A) : HEX(0x6E8F2A);
-        gfx_circle(CX, CY, R + 3, C_LINE);
-        gfx_circle(CX, CY, R, liquid);
-        gfx_circle(CX, CY, R * 2 / 3, HEX(level ? 0x37A066 : 0x7DA032));
-        gfx_circle(CX, CY, R * 2 / 3 - 2, liquid);
-        gfx_circle(CX, CY, 16, C_WHITE);
-        gfx_circle(CX, CY, 14, liquid);
-        gfx_rect(CX - R, CY, 2 * R, 1, HEX(0x4E6A20));
-        gfx_rect(CX, CY - R, 1, 2 * R, HEX(0x4E6A20));
-        // the bubble floats to the HIGH side (opposite to where it tilts down)
-        float bxp = -tx / 0.35f * (R - 12), byp = -ty / 0.35f * (R - 12);
-        float d = sqrtf(bxp * bxp + byp * byp);
-        if (d > R - 12) { bxp *= (R - 12) / d; byp *= (R - 12) / d; }
-        gfx_circle(CX + (int)bxp, CY + (int)byp, 11, HEX(0xF2FFE0));
-        gfx_circle(CX + (int)bxp - 3, CY + (int)byp - 3, 3, C_WHITE);
-
-        // numbers on the right
-        char s[24];
-        gfx_text(214, 40, "Left/right", F_SMALL, C_MUTED, 0);
-        snprintf(s, sizeof(s), "%+.1f°", ax);
-        gfx_text_big(214, 56, s, F_BOLD, fabsf(ax) < 0.8f ? C_GREEN : C_WHITE, 2);
-        gfx_text(214, 100, "Front/back", F_SMALL, C_MUTED, 0);
-        snprintf(s, sizeof(s), "%+.1f°", ay);
-        gfx_text_big(214, 116, s, F_BOLD, fabsf(ay) < 0.8f ? C_GREEN : C_WHITE, 2);
-        if (level)
-        {
-            gfx_round_rect(214, 160, 96, 26, 10, C_GREEN);
-            gfx_text_center(262, 165, "LEVEL!", F_BOLD, C_SEL_TEXT);
-        }
-        gfx_rect(0, 222, SCREEN_W, 18, C_HEADER);
-        gfx_text_center(SCREEN_W / 2, 224, "Click: set zero   Hold: tilt setup   C: back", F_SMALL, C_MUTED);
-        game_frame();
-        vTaskDelay(pdMS_TO_TICKS(20));
-    }
-}
-
-// ---------------------------------------------------------------- Fortune Ball
-
-static const char *const ANSWERS[] = {
-    "Yes - totally!", "Nope, not today.", "Ask me after dinner.", "The stars say YES.", "Hmm... maybe?",
-    "Definitely not!", "Only if you do your homework first.", "Ask Sparky, I'm on a break.", "100% yes!",
-    "Signs say no.", "Try again, I wasn't listening.", "Yes, but bring an umbrella.", "My crystal is foggy. Shake again!",
-    "Absolutely, no doubt!", "I wouldn't bet my pixels on it.", "The cat says yes.", "Too soon to tell.",
-    "Of course!", "Not a chance, friend.", "Lucky you - yes!",
-};
-#define ANSWER_COUNT (int)(sizeof(ANSWERS) / sizeof(ANSWERS[0]))
-
-// text inside the little window of the ball, split into lines of max `w` pixels
-static void window_text(int cx, int cy, const char *text, int w)
-{
-    char lines[4][40];
-    int n = 0;
-    const char *p = text;
-    while (*p && n < 4)
-    {
-        int len = 0, last_space = -1;
-        char tmp[40];
-        while (p[len] && len < 38)
-        {
-            memcpy(tmp, p, len + 1);
-            tmp[len + 1] = 0;
-            if (gfx_text_width(tmp, F_SMALL) > w) break;
-            if (p[len] == ' ') last_space = len;
-            len++;
-        }
-        if (p[len] && last_space > 0) len = last_space;
-        memcpy(lines[n], p, len);
-        lines[n][len] = 0;
-        n++;
-        p += len;
-        while (*p == ' ') p++;
-    }
-    int y = cy - n * 13 / 2;
-    for (int i = 0; i < n; i++) gfx_text_center(cx, y + i * 13, lines[i], F_SMALL, C_WHITE);
-}
-
-static void draw_ball(int ox, int oy, const char *answer, bool hint)
-{
-    gfx_clear(HEX(0x1B1035));
-    gfx_rect(0, 0, SCREEN_W, 24, C_HEADER);
-    gfx_rect(0, 24, SCREEN_W, 2, C_PURPLE);
-    gfx_text(10, 5, "FORTUNE BALL", F_BOLD_S, C_PURPLE, 0);
-    int cx = SCREEN_W / 2 + ox, cy = 122 + oy;
-    gfx_circle(cx + 4, cy + 6, 82, HEX(0x0E0820));            // shadow
-    gfx_circle(cx, cy, 82, HEX(0x15151C));                    // the ball
-    gfx_circle(cx - 26, cy - 30, 22, HEX(0x24242E));          // shine
-    gfx_circle(cx - 32, cy - 36, 8, HEX(0x3A3A48));
-    gfx_circle(cx, cy, 50, HEX(0x2A2A36));                    // window rim
-    gfx_circle(cx, cy, 46, HEX(0x0A0F3A));                    // dark blue liquid
-    if (answer)
-    {
-        gfx_triangle(cx - 44, cy - 26, cx + 44, cy - 26, cx, cy + 44, HEX(0x2F48D6));
-        window_text(cx, cy - 6, answer, 70);
-    }
-    else
-        gfx_text_big(cx - gfx_text_width("?", F_BOLD), cy - 18, "?", F_BOLD, HEX(0x4A5AA8), 2);
-    if (hint)
-    {
-        gfx_rect(0, 212, SCREEN_W, 28, C_HEADER);
-        gfx_text_center(SCREEN_W / 2, 214, shake_mode ? "Ask a yes/no question, then SHAKE me!" : "Ask a yes/no question, then click!", F_SMALL, C_YELLOW);
-        gfx_text_center(SCREEN_W / 2, 227, "C: back", F_SMALL, C_DIM);
-    }
-    game_frame();
-}
-
-void game_fortune(void)
-{
-    int ctl = control_choose("FORTUNE BALL", "fortune", "shake it for an answer", "click for an answer");
-    if (ctl < 0) return;
-    shake_mode = ctl == 1;
-    const char *answer = NULL;
-    draw_ball(0, 0, NULL, true);
-    mpu_shaken();   // forget shakes from before
-    while (1)
-    {
-        input_event_t ev = game_input();
-        if (ev == EV_STOP) return;
-        if (ev == EV_SELECT || (mpu_shaken() && shake_mode))
-        {
-            // rattle the ball around for a moment
-            for (int i = 0; i < 16; i++)
-            {
-                int ox = rnd(17) - 8, oy = rnd(11) - 5;
-                draw_ball(ox, oy, NULL, false);
-                sfx_tone(140 + rnd(120), 25);
-                vTaskDelay(pdMS_TO_TICKS(45));
-            }
-            const char *next;
-            do next = ANSWERS[rnd(ANSWER_COUNT)]; while (next == answer);
-            answer = next;
-            // the answer floats up out of the dark liquid
-            sfx_play((const int[]){523, 70, 784, 70, 1046, 140, 0});
-            draw_ball(0, 0, answer, true);
-            mpu_shaken();
-        }
-        vTaskDelay(pdMS_TO_TICKS(15));
-    }
 }
 
 // ---------------------------------------------------------------- "joystick or tilt?" screen

@@ -1,6 +1,7 @@
 #include "theme.h"   // the pop-ups follow Dark / Light + accent
 #include "ui.h"
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 #include "touch.h"
 #include "esp_heap_caps.h"
@@ -132,4 +133,124 @@ void ui_message(const char *a, const char *b, uint16_t col)
     gfx_text_center(SCREEN_W / 2, 98, a, F_BOLD, col);
     if (b) gfx_text_center(SCREEN_W / 2, 122, b, F_SMALL, th.muted);
     lcd_flush();
+}
+
+// ---------------------------------------------------------------- typing one line (questions, names...)
+
+static const char *const KB_ROWS[3][3][10] = {
+    {{"q", "w", "e", "r", "t", "y", "u", "i", "o", "p"},
+     {"a", "s", "d", "f", "g", "h", "j", "k", "l", "'"},
+     {"z", "x", "c", "v", "b", "n", "m", ",", ".", "?"}},
+    {{"1", "2", "3", "4", "5", "6", "7", "8", "9", "0"},
+     {"-", "/", ":", "(", ")", "&", "@", "\"", "!", "+"},
+     {"\xC3\xA9", "\xC3\xA8", "\xC3\xAB", "\xC3\xA0", "\xC3\xA7", "\xC3\xBC", "\xC3\xB6", "#", "%", "="}},
+    {{"😀", "😂", "😍", "😎", "🤔", "😭", "😡", "😴", "👍", "❤"},
+     {"🍕", "🍔", "🍟", "🌭", "🍝", "🍣", "🌮", "🍦", "🍩", "🍎"},
+     {"⚽", "🎮", "🎵", "📚", "🎬", "🏊", "🚲", "🐶", "⭐", "🎉"}},
+};
+enum { KB_SHIFT = 30, KB_PAGE, KB_EMO, KB_SPACE, KB_DEL, KB_OK };
+static const int KB_W[6] = {40, 42, 36, 108, 44, 48};
+
+bool ui_type(const char *title, char *buf, int max)
+{
+    static ui_t u;
+    const int KY = 98, KH = 28, KP = 31;
+    ui_clear(&u);
+    for (int r = 0; r < 3; r++)
+        for (int c = 0; c < 10; c++) ui_add(&u, c * 32, KY + r * KP, 31, KH, r * 10 + c);
+    for (int i = 0, x = 0; i < 6; i++) { ui_add(&u, x, KY + 3 * KP, KB_W[i], KH, KB_SHIFT + i); x += KB_W[i] + 1; }
+    u.focus = 0;
+    int page = 0, len = strlen(buf);
+    bool shift = len == 0;   // the first letter is a capital
+    bool focus = !touch_enabled();
+    int tx, ty;
+    int64_t blink = 0;
+    while (touch_tap(&tx, &ty)) {}
+    while (1)
+    {
+        gfx_clear(th.bg);
+        gfx_rect(0, 0, SCREEN_W, 24, th.bar);
+        gfx_text(8, 4, title, F_BOLD, th.accent, 230);
+        gfx_round_rect(258, 2, 58, 20, 6, th.card2);
+        gfx_text_center(287, 5, "Cancel", F_SMALL, th.text);
+        // the line being typed (the end of it when it's long)
+        gfx_round_rect(8, 36, SCREEN_W - 16, 40, 10, th.accent);
+        gfx_round_rect(10, 38, SCREEN_W - 20, 36, 9, th.light ? HEX(0xFFFFFF) : HEX(0x0E1A2A));
+        const char *show = buf;
+        while (gfx_text_width(show, F_NORMAL) > SCREEN_W - 44 && *show) { show++; while ((*show & 0xC0) == 0x80) show++; }
+        int ex = gfx_text(20, 47, show, F_NORMAL, th.bright, 0);
+        if (!len) gfx_text(20, 47, "type here...", F_NORMAL, th.dim, 0);
+        if ((++blink / 25) % 2 == 0) gfx_rect(len ? ex + 1 : 19, 46, 2, 18, th.accent);
+        char cnt[12];
+        snprintf(cnt, sizeof(cnt), "%d/%d", len, max - 1);
+        gfx_text(SCREEN_W - 12 - gfx_text_width(cnt, F_SMALL), 80, cnt, F_SMALL, th.dim, 0);
+        for (int i = 0; i < u.n; i++)
+        {
+            ui_btn_t *b = &u.b[i];
+            char lab[12];
+            uint16_t bg = th.card2, fg = th.bright;
+            if (b->id < 30)
+            {
+                strcpy(lab, KB_ROWS[page][b->id / 10][b->id % 10]);
+                if (shift && page == 0 && lab[0] >= 'a' && lab[0] <= 'z') lab[0] -= 32;
+            }
+            else
+            {
+                static const char *const names[6] = {"Shift", "?123", "😀", "space", "Del", "OK"};
+                strcpy(lab, names[b->id - KB_SHIFT]);
+                if (b->id == KB_PAGE && page == 1) strcpy(lab, "ABC");
+                if (b->id == KB_EMO && page == 2) strcpy(lab, "ABC");
+                bg = th.card;
+                if (b->id == KB_SHIFT && shift) { bg = th.bright; fg = th.bg; }
+                if (b->id == KB_OK) { bg = th.accent; fg = th.on_accent; }
+                if (b->id == KB_DEL) bg = HEX(0x8A3434), fg = HEX(0xFFFFFF);
+            }
+            gfx_round_rect(b->x, b->y, b->w, b->h, 5, bg);
+            gfx_text_center(b->x + b->w / 2, b->y + (b->h - 15) / 2, lab, b->id < 30 ? F_NORMAL : F_SMALL, fg);
+        }
+        if (focus) ui_focus_frame(&u, th.accent);
+        lcd_flush();
+
+        int act = -1;
+        input_event_t ev = input_poll();
+        if (ev == EV_EXIT) exit_to_bootmenu();
+        if (ev >= EV_UP && ev <= EV_RIGHT) { if (ui_nav(&u, ev)) SFX_MOVE(); focus = true; }
+        else if (ev == EV_SELECT) { act = ui_focus_id(&u); focus = true; }
+        else if (ev == EV_STOP) { if (len) act = KB_DEL; else return false; }
+        else if (ev == EV_OPTION) act = KB_SHIFT;
+        else if (ev == EV_SELECT_LONG) act = KB_OK;   // MENU = done
+        if (touch_tap(&tx, &ty))
+        {
+            focus = false;
+            if (ty < 24 && tx > 250) return false;
+            act = ui_hit(&u, tx, ty);
+        }
+        if (act < 0) { vTaskDelay(pdMS_TO_TICKS(12)); continue; }
+        SFX_MOVE();
+        if (act < 30)
+        {
+            char lab[12];
+            strcpy(lab, KB_ROWS[page][act / 10][act % 10]);
+            if (shift && page == 0 && lab[0] >= 'a' && lab[0] <= 'z') lab[0] -= 32;
+            int n = strlen(lab);
+            if (len + n < max) { memcpy(buf + len, lab, n + 1); len += n; }
+            else SFX_HIT();
+            shift = false;
+        }
+        else switch (act)
+        {
+        case KB_SHIFT: shift = !shift; break;
+        case KB_PAGE: page = page == 1 ? 0 : 1; break;
+        case KB_EMO: page = page == 2 ? 0 : 2; break;
+        case KB_SPACE: if (len + 1 < max && len) { buf[len++] = ' '; buf[len] = 0; } break;
+        case KB_DEL:
+            if (len) { len--; while (len > 0 && (buf[len] & 0xC0) == 0x80) len--; buf[len] = 0; }
+            if (!len) shift = true;
+            break;
+        case KB_OK:
+            while (len && buf[len - 1] == ' ') buf[--len] = 0;
+            SFX_SELECT();
+            return true;
+        }
+    }
 }

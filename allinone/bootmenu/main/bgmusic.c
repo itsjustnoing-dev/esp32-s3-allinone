@@ -63,6 +63,8 @@ static bool speaker(int r)
     return true;
 }
 
+static volatile bool lent;   // a test uses the speaker now (bgm_lend_speaker)
+
 static void beep_now(void)
 {
     static int16_t b[441 * 2];
@@ -83,6 +85,7 @@ static void beep_now(void)
 
 void topbar_beep(void)
 {
+    if (lent) return;
     if (active) { beeps++; return; }   // the music task plays it between two blocks
     if (!lock || xSemaphoreTake(lock, pdMS_TO_TICKS(50)) != pdTRUE) return;
     if (speaker(44100)) beep_now();
@@ -125,6 +128,12 @@ static void music_task(void *arg)
     while (active)
     {
         xSemaphoreTake(lock, portMAX_DELAY);
+        if (lent)
+        {
+            xSemaphoreGive(lock);
+            vTaskDelay(pdMS_TO_TICKS(50));
+            continue;
+        }
         speaker(rate * f);
         while (beeps > 0) { beeps--; beep_now(); }
         if (paused)
@@ -229,3 +238,20 @@ void bgm_before_switch(void)
     if (!active) return;
     save(!paused);   // the next program (Media Player) or the home screen later goes on from here
 }
+
+// Settings > Tests make their own sound: the music waits and lets go of the speaker
+void bgm_lend_speaker(void)
+{
+    bgm_init();
+    xSemaphoreTake(lock, portMAX_DELAY);
+    lent = true;
+    if (tx)
+    {
+        i2s_channel_disable(tx);
+        i2s_del_channel(tx);
+        tx = NULL;
+    }
+    xSemaphoreGive(lock);
+}
+
+void bgm_take_back_speaker(void) { lent = false; }

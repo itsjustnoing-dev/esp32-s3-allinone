@@ -14,10 +14,11 @@
 static const struct { const char *name, *text; } HELP[] = {
     // ---- games
     {"DOOM", "The famous 3D shooter. The WAD files are on the SD card (roms/doom).|A=fire|B=use, open doors|C=next weapon|Hold click=run|MENU=menu|MODE=map"},
+    {"Fizz Tap", "Pour drinks for funny customers. Stop exactly on the line for a PERFECT! The foam rises, then sinks: wait and top it up.|Stick in circles=pour (like a crank)|Hold B=pour slowly|Click / A / C=serve (or tap the bell)|Hold MODE / tilt=tilt the glass: less foam|MENU=pause"},
+    {"Spin It!", "Ask a question and spin the wheel: it picks an answer, just by luck. Make your own wheels too, like \"What will I eat?\" with your favorite foods.|Click / B / tap / shake=spin|Up=type a new question|Left / right=other wheels|MODE=change the answers|C=back"},
     {"Runner", "Run as far as you can! Jump over boxes, duck under birds, grab the coins. Your Pixel Art hero can run too!|Click / B / up=jump (in the air: jump again)|Down=duck (in the air: drop fast)|MENU=pause"},
     {"Tilt Racer", "Race down the road, pass the cars and reach every checkpoint before the time runs out.|Tilt / stick=steer|B / click=NITRO boost|C / A=brake|MENU=pause"},
     {"Air Hockey", "Hit the puck into the other goal. First to 7! Play the CPU, or a friend who plays with touch.|Stick=move your mallet (left)|Player 2=drag on the right half|MENU=pause"},
-    {"Tug of War", "Press your button as fast as you can to pull the rope to your side!|Player 1 (left)=A button|Player 2 (right)=B button|MENU=pause"},
     {"Quick Draw", "Wait... wait... at DRAW! press your button first. Too early = you lose the round!|Player 1 (left)=A button|Player 2 (right)=B button|1 player=it measures how fast you are"},
     {"Pet", "Your own little pet! It gets hungry, bored, tired and dirty, also while the device is off. Take good care and it grows up.|Left / right=choose|Click / B=do it|Tap the pet=pat it|C=back"},
     {"Blocks", "Stack the falling blocks. A full row disappears. Don't let them reach the top!|Left / right=move|Up / click=turn|Down=faster|A / C=drop|MENU=pause"},
@@ -31,20 +32,15 @@ static const struct { const char *name, *text; } HELP[] = {
     {"Tic Tac Toe", "Three in a row wins!|Stick=move|Click=put your X"},
     {"Bricks", "Bounce the ball and break every brick.|Stick or tilt=move the bat|Click=launch the ball|MENU=pause"},
     {"Flashcards", "Learn with cards from the SD card (/flashcards).|Click=flip the card|Left / right=back / next|Up=I knew it|Down=not yet (comes back)|MENU=menu"},
-    {"Paddle", "Table tennis against the CPU. First to 7! Where the ball hits the bat changes its angle.|Stick or tilt=move|MENU=pause"},
-    {"Hopper", "Hop through the gaps between the pillars.|Click / B / C=hop|MENU=pause"},
     {"Star Shooter", "Stop the alien waves! Your ship shoots by itself. Blue star = double shot, heart = extra life.|Stick or tilt=fly (also up / down)|MENU=pause"},
     {"Tiles", "Slide the tiles: two the same merge (2+2=4). Can you make 2048?|Stick=slide|A / C=undo|MENU=pause"},
     {"Memory", "Watch the lights, then do the same pattern. It gets one longer every round.|Stick=push towards a light"},
     {"Four in a Row", "Four of your color in a line wins: across, down or slanted.|Left / right=column|Click=drop"},
     {"Marble Maze", "Tilt the device to roll the marble to the green goal. Watch out for the holes!|Tilt=roll (or the stick)|MENU=pause"},
-    {"Fortune Ball", "Ask a yes / no question, then shake the device for the answer.|Shake / click=answer"},
-    {"Spirit Level", "Is your table straight? The bubble shows it.|Hold click=new tilt setup"},
     {"Sorcery Clash", "A 3D arena: train your star moves on the dummy.|Stick=walk and turn|B=punch|Click=dash|Hold C + stick=moves 1 to 4|A=special|MODE=ultimate (bar full)"},
     {"Block World", "Dig, collect, build and craft in a world of blocks.|Stick=walk, up=jump|B (hold)=dig|A=place|MODE=next block|Hold C + stick=cursor|MENU=craft, save"},
     {"Gem Match", "Swap two gems to make lines of 3. Four = striped gem, five = rainbow gem!|Click=pick a gem|Stick=swap that way|Touch=tap two gems"},
     {"Ragdoll Lab", "A physics box: drop things, grab them, throw them, blow them up!|Stick=move the hand|B / click (hold)=use|Shake / tilt=throw everything around"},
-    {"Circuit Lab", "Build circuits with batteries, LEDs, motors and buzzers. No resistor? The LED burns!|Stick=move|B=place / use|MODE=next part|A=turn|C=remove|MENU=menu"},
     // ---- studio
     {"Camera", "Photos, video, slow-mo and time-lapse with the camera board.|Left / right=mode|Click=photo / record|MENU=settings|C=back"},
     {"Photo Booth", "4 photos with a countdown and a cool filter. They are saved as a photo strip in /pictures/booth.|Left / right=filter|Click=start (3, 2, 1...)|C=back"},
@@ -62,7 +58,6 @@ static const struct { const char *name, *text; } HELP[] = {
     {"Calculator", "Plus, minus, times, divided by.|Stick + click=press a button|Touch=tap the buttons"},
     {"Dice & Coin", "Roll dice, flip a coin, pick a number or spin the wheel.|Left / right=which one|Click=roll|Up / down=how many|Shake=roll too"},
     {"Text Reader", "Read the .txt files in /texts.|Up / down=scroll|Left / right=page|MENU=text size|C=back"},
-    {"IR Remote", "Press the buttons of the remote: they light up here with their code.|C=back"},
 };
 
 const char *help_text(const char *name)

@@ -1,5 +1,6 @@
 // Settings > Tests: little programs that check every part of the device.
-//   Pin check (which wires are connected), Screen colors, Buttons, Joystick, Touch screen, Sound, SD card, Camera, IR remote,
+//   Pin check (which wires are connected), Screen colors, Buttons, Joystick, Touch screen (draw / tap the dots), Sound,
+//   Sound lab (a tone you choose + sound effects), Emoji, SD card, Camera, IR remote,
 //   Motion sensor, Temperature sensor
 // Inside a test: B = back (in the button test: tap the top left corner, it checks B too).
 #include "tests.h"
@@ -11,6 +12,9 @@
 #include "link.h"
 #include "syscfg.h"
 #include "devtest.h"
+#include "emoji.h"
+#include "bgmusic.h"
+#include "nvs.h"
 #include "../../games/main/mpu.h"
 #include <stdio.h>
 #include <string.h>
@@ -310,7 +314,47 @@ static void test_joystick(void)
 
 // ------------------------------------------------------------------ touch
 
+static void touch_draw(void);
+static void touch_dots(void);
+
 static void test_touch(void)
+{
+    wait_release();
+    if (touch_ready())
+    {
+        int sel = 0;
+        while (1)
+        {
+            gfx_clear(C_BG);
+            header("Touch test", "click / tap: start    C = back");
+            static const char *const T[2] = {"Draw", "Tap the dots"};
+            static const char *const I[2] = {"draw with your finger", "dots in random places: how close are you?"};
+            for (int i = 0; i < 2; i++)
+            {
+                int y = 60 + i * 64;
+                if (i == sel) gfx_round_rect(18, y - 2, SCREEN_W - 36, 56, 10, acc);
+                gfx_round_rect(20, y, SCREEN_W - 40, 52, 9, i == sel ? C_CARD2 : C_CARD);
+                gfx_text(34, y + 8, T[i], F_BOLD, C_BRIGHT, 0);
+                gfx_text(34, y + 28, I[i], F_SMALL, C_DIM, 250);
+            }
+            lcd_flush();
+            input_event_t ev = input_poll();
+            if (want_back() || ev == EV_STOP) return;
+            if (ev == EV_UP || ev == EV_DOWN) sel ^= 1;
+            int tx, ty, hit = -1;
+            if (touch_tap(&tx, &ty) && ty >= 58 && ty < 186) hit = sel = (ty - 58) / 64;
+            if (ev == EV_SELECT || hit >= 0)
+            {
+                if (sel == 0) touch_draw(); else touch_dots();
+                wait_release();
+            }
+            pause_ms(15);
+        }
+    }
+    touch_draw();
+}
+
+static void touch_draw(void)
 {
     wait_release();
     if (!touch_ready())
@@ -362,12 +406,13 @@ static void test_touch(void)
 
 // ------------------------------------------------------------------ sound
 
-#define RATE 22050
+#define RATE 44100
 static i2s_chan_handle_t tx;
 
 static bool sound_open(void)
 {
     if (tx) return true;
+    bgm_lend_speaker();   // the background music lets go of the speaker
     i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     cc.auto_clear = true;
     if (i2s_new_channel(&cc, &tx, NULL) != ESP_OK) { tx = NULL; return false; }
@@ -385,10 +430,13 @@ static bool sound_open(void)
 
 static void sound_close(void)
 {
-    if (!tx) return;
-    i2s_channel_disable(tx);
-    i2s_del_channel(tx);
-    tx = NULL;
+    if (tx)
+    {
+        i2s_channel_disable(tx);
+        i2s_del_channel(tx);
+        tx = NULL;
+    }
+    bgm_take_back_speaker();
 }
 
 // a soft tone (fades in and out so it doesn't click). left / right: 0..1 loudness per side
@@ -435,6 +483,7 @@ static void test_sound(void)
     wait_release();
     if (!sound_open())
     {
+        bgm_take_back_speaker();
         sound_screen("Sound chip didn't start", NULL);
         pause_ms(2000);
         return;
@@ -475,6 +524,564 @@ static void test_sound(void)
     lcd_flush();
     wait_release();
     pause_ms(1800);
+}
+
+// ------------------------------------------------------------------ Sound lab: a tone you choose + sound effects
+// A little audio task plays what the screen asks for: a tone (Hz, wave, volume, side) or a sound effect.
+
+typedef struct { float f0, f1, curve, dur, attack, vib_depth, vib_rate, arp_t, arp_mul, repeat; uint8_t wave; } snd_fx_t;
+enum { W_SINE, W_SQUARE, W_SAW, W_TRIANGLE, W_NOISE, W_N };
+static const char *const WAVE_NAME[W_N] = {"Smooth (sine)", "Buzzy (square)", "Sharp (saw)", "Soft buzz (triangle)", "Noise"};
+
+static volatile int lab_mode;            // 0 quiet, 1 tone, 2 sound effect
+static volatile bool lab_quit, lab_done;
+static volatile float lab_hz = 440, lab_vol = 0.5f;
+static volatile int lab_wave, lab_side;  // side: 0 both, 1 left, 2 right
+static snd_fx_t lab_fx;
+static volatile int lab_fx_seq;
+static int16_t lab_scope[160];           // the last samples (drawn on the screen)
+
+static float wave_at(int w, float ph, uint32_t *rng)
+{
+    switch (w)
+    {
+    case W_SQUARE: return ph < 0.5f ? 0.7f : -0.7f;
+    case W_SAW: return (ph * 2 - 1) * 0.8f;
+    case W_TRIANGLE: return ph < 0.5f ? ph * 4 - 1 : 3 - ph * 4;
+    case W_NOISE: *rng = *rng * 1664525u + 1013904223u; return ((int)(*rng >> 16) - 32768) / 32768.0f * 0.8f;
+    default: return sinf(ph * 2 * (float)M_PI);
+    }
+}
+
+static void lab_task(void *arg)
+{
+    static int16_t buf[256 * 2];
+    float ph = 0, amp = 0, t = 0, noise_v = 0, noise_ph = 0;
+    uint32_t rng = 12345;
+    int seq = -1;
+    while (!lab_quit)
+    {
+        int mode = lab_mode;
+        if (mode == 2 && seq != lab_fx_seq) { seq = lab_fx_seq; t = 0; ph = 0; }
+        for (int i = 0; i < 256; i++)
+        {
+            float v = 0;
+            if (mode == 1)
+            {
+                amp += (lab_vol - amp) * 0.002f;   // glide: no clicks
+                ph += lab_hz / RATE;
+                if (ph >= 1) ph -= 1;
+                v = wave_at(lab_wave, ph, &rng) * amp;
+            }
+            else if (mode == 2)
+            {
+                const snd_fx_t *e = &lab_fx;
+                if (t >= e->dur) { mode = 0; lab_mode = 0; v = 0; }
+                else
+                {
+                    float tt = e->repeat > 0 ? fmodf(t, e->repeat) : t, len = e->repeat > 0 ? e->repeat : e->dur;
+                    float k = tt / len;
+                    float f = e->f0 + (e->f1 - e->f0) * powf(k, e->curve);
+                    if (e->arp_t > 0 && t > e->arp_t) f *= e->arp_mul;
+                    if (e->vib_depth > 0) f *= 1 + e->vib_depth * sinf(2 * (float)M_PI * e->vib_rate * t);
+                    if (f < 10) f = 10;
+                    float env = t < e->attack ? t / e->attack : 1 - (t - e->attack) / (e->dur - e->attack + 0.0001f);
+                    if (env < 0) env = 0;
+                    if (e->wave == W_NOISE)
+                    {
+                        noise_ph += f / RATE;   // noise "pitch": how often it changes
+                        if (noise_ph >= 1) { noise_ph -= 1; rng = rng * 1664525u + 1013904223u; noise_v = ((int)(rng >> 16) - 32768) / 32768.0f; }
+                        v = noise_v * 0.8f;
+                    }
+                    else
+                    {
+                        ph += f / RATE;
+                        if (ph >= 1) ph -= 1;
+                        v = wave_at(e->wave, ph, &rng);
+                    }
+                    v *= env * lab_vol;
+                    t += 1.0f / RATE;
+                }
+            }
+            else amp = 0;
+            int s16 = (int)(v * 14000);
+            buf[i * 2] = lab_side == 2 ? 0 : s16;
+            buf[i * 2 + 1] = lab_side == 1 ? 0 : s16;
+            if (i < 160) lab_scope[i] = s16;
+        }
+        size_t w;
+        i2s_channel_write(tx, buf, sizeof(buf), &w, portMAX_DELAY);
+    }
+    lab_done = true;
+    vTaskDelete(NULL);
+}
+
+static bool lab_start(void)
+{
+    if (!sound_open()) return false;
+    lab_quit = lab_done = false;
+    lab_mode = 0;
+    if (xTaskCreatePinnedToCore(lab_task, "soundlab", 4096, NULL, 6, NULL, 1) != pdPASS) { sound_close(); return false; }
+    return true;
+}
+
+static void lab_stop(void)
+{
+    lab_mode = 0;
+    lab_quit = true;
+    for (int i = 0; i < 100 && !lab_done; i++) pause_ms(10);
+    sound_close();
+}
+
+// "A4", "C#5"... and how far off (cents)
+static void note_name(float hz, char *out, int n)
+{
+    static const char *const N[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    float m = 12 * log2f(hz / 440.0f) + 69;
+    int k = (int)lroundf(m);
+    int cents = (int)lroundf((m - k) * 100);
+    if (k < 0) k = 0;
+    snprintf(out, n, "%s%d  %+d cents", N[k % 12], k / 12 - 1, cents);
+}
+
+static float hz_step(float hz, int dir, int held)
+{
+    float s = hz < 100 ? 1 : hz < 1000 ? 5 : hz < 5000 ? 10 : 50;
+    if (held > 12) s *= 5;
+    else if (held > 5) s *= 2;
+    hz += dir * s;
+    return hz < 20 ? 20 : hz > 20000 ? 20000 : hz;
+}
+
+// the Hz bar: 20 .. 20000 on a log scale
+#define BAR_X 20
+#define BAR_W 280
+static int hz_to_x(float hz) { return BAR_X + (int)(log10f(hz / 20.0f) / 3.0f * BAR_W); }
+static float x_to_hz(int x) { float k = (x - BAR_X) / (float)BAR_W; if (k < 0) k = 0; if (k > 1) k = 1; return 20.0f * powf(10, k * 3); }
+
+static void tone_maker(void)
+{
+    static const float NICE[] = {20, 30, 50, 60, 100, 200, 261.63f, 440, 500, 1000, 2000, 4000, 8000, 10000, 12000, 15000, 17000, 20000};
+    int row = 0, held = 0;
+    input_event_t last_ev = EV_NONE;
+    bool playing = false;
+    lab_mode = 0;
+    wait_release();
+    while (1)
+    {
+        lab_mode = playing ? 1 : 0;
+        gfx_clear(C_BG);
+        header("Tone maker", "^v: choose  </>: change  click: play/stop  MODE: jump  C: back");
+        // the big number
+        char t[48];
+        snprintf(t, sizeof(t), "%.0f Hz", lab_hz);
+        gfx_text_big(SCREEN_W / 2 - gfx_text_width(t, F_BOLD), 28, t, F_BOLD, playing ? acc : C_BRIGHT, 2);
+        note_name(lab_hz, t, sizeof(t));
+        gfx_text_center(SCREEN_W / 2, 60, t, F_SMALL, C_DIM);
+        // the Hz bar
+        gfx_round_rect(BAR_X, 80, BAR_W, 8, 4, C_CARD2);
+        gfx_round_rect(BAR_X, 80, hz_to_x(lab_hz) - BAR_X + 4, 8, 4, acc);
+        gfx_circle(hz_to_x(lab_hz), 84, 7, row == 0 ? C_BRIGHT : C_TEXT);
+        static const int MARK[] = {20, 100, 1000, 10000, 20000};
+        static const char *const MARKT[] = {"20", "100", "1k", "10k", "20k"};
+        for (int i = 0; i < 5; i++) gfx_text_center(hz_to_x(MARK[i]), 92, MARKT[i], F_SMALL, C_DIM);
+        // the settings
+        static const char *const SIDE[3] = {"Both sides", "Left only", "Right only"};
+        const char *val[4];
+        char vol[16];
+        snprintf(vol, sizeof(vol), "%d %%", (int)lroundf(lab_vol * 100));
+        snprintf(t, sizeof(t), "%.0f Hz", lab_hz);
+        val[0] = t; val[1] = WAVE_NAME[lab_wave]; val[2] = vol; val[3] = SIDE[lab_side];
+        static const char *const LABEL[4] = {"Pitch", "Wave", "Volume", "Speaker"};
+        for (int i = 0; i < 4; i++)
+        {
+            int y = 110 + i * 22;
+            if (i == row) gfx_round_rect(8, y - 2, 196, 20, 6, C_CARD2);
+            gfx_text(16, y, LABEL[i], F_BOLDS, i == row ? acc : C_TEXT, 0);
+            gfx_text(80, y, val[i], F_SMALL, i == row ? C_BRIGHT : C_TEXT, 120);
+            if (i == row) { gfx_text(190, y, ">", F_SMALL, C_DIM, 0); gfx_text(70, y, "<", F_SMALL, C_DIM, 0); }
+        }
+        // what the speaker sends (live)
+        gfx_round_rect(212, 106, 100, 88, 8, C_CARD);
+        gfx_rect(216, 150, 92, 1, C_CARD2);
+        for (int i = 0; i < 91; i++)
+        {
+            int v = playing ? lab_scope[i] * 38 / 14000 : 0;
+            if (v > 40) v = 40;
+            if (v < -40) v = -40;
+            gfx_rect(216 + i, 150 - v, 2, 2, acc);
+        }
+        gfx_text_center(262, 196, playing ? "playing" : "click = play", F_SMALL, playing ? acc : C_DIM);
+        gfx_text_center(SCREEN_W / 2, 204, lab_hz > 16000 ? "Most grown-ups can't hear this high!" : lab_hz < 60 ? "Small speakers can hardly play this low" : "",
+                        F_SMALL, C_ORANGE);
+        lcd_flush();
+
+        input_event_t ev = input_poll();
+        held = ev != EV_NONE && ev == last_ev ? held + 1 : 0;
+        if (ev != EV_NONE) last_ev = ev;
+        if (want_back() || ev == EV_STOP) break;
+        if (ev == EV_UP) row = (row + 3) % 4;
+        if (ev == EV_DOWN) row = (row + 1) % 4;
+        if (ev == EV_LEFT || ev == EV_RIGHT)
+        {
+            int d = ev == EV_RIGHT ? 1 : -1;
+            if (row == 0) lab_hz = hz_step(lab_hz, d, held);
+            if (row == 1) lab_wave = (lab_wave + W_N + d) % W_N;
+            if (row == 2) { float v = lab_vol + d * 0.05f; lab_vol = v < 0.05f ? 0.05f : v > 1 ? 1 : v; }
+            if (row == 3) lab_side = (lab_side + 3 + d) % 3;
+        }
+        if (ev == EV_SELECT) playing = !playing;
+        if (ev == EV_OPTION)   // the next "nice" pitch
+        {
+            int k = 0;
+            while (k < (int)(sizeof(NICE) / sizeof(NICE[0])) && NICE[k] <= lab_hz + 0.5f) k++;
+            lab_hz = k < (int)(sizeof(NICE) / sizeof(NICE[0])) ? NICE[k] : NICE[0];
+            row = 0;
+        }
+        int tx, ty;
+        if (touch_read(&tx, &ty) && ty >= 72 && ty < 104) { lab_hz = x_to_hz(tx); row = 0; }
+        pause_ms(15);
+    }
+    lab_mode = 0;
+}
+
+// the ready-made sound effects
+static const struct { const char *name; snd_fx_t fx; } PRESET[] = {
+    {"Pop",       {900, 200, 0.5f, 0.09f, 0.002f, 0, 0, 0, 1, 0, W_SINE}},
+    {"Boing",     {140, 420, 0.7f, 0.55f, 0.005f, 0.25f, 16, 0, 1, 0, W_SINE}},
+    {"Laser",     {1800, 180, 0.6f, 0.25f, 0.002f, 0, 0, 0, 1, 0, W_SQUARE}},
+    {"Coin",      {988, 988, 1, 0.4f, 0.002f, 0, 0, 0.07f, 1.335f, 0, W_SQUARE}},
+    {"Jump",      {300, 760, 0.8f, 0.2f, 0.003f, 0, 0, 0, 1, 0, W_SQUARE}},
+    {"Explosion", {1400, 60, 0.5f, 1.0f, 0.004f, 0, 0, 0, 1, 0, W_NOISE}},
+    {"Bubbles",   {300, 1400, 2.0f, 0.5f, 0.004f, 0, 0, 0, 1, 0.1f, W_SINE}},
+    {"Whoosh",    {500, 4000, 1.0f, 0.5f, 0.22f, 0, 0, 0, 1, 0, W_NOISE}},
+    {"Siren",     {720, 720, 1, 1.8f, 0.05f, 0.28f, 1.6f, 0, 1, 0, W_TRIANGLE}},
+    {"Robot",     {180, 240, 1, 0.7f, 0.01f, 0.5f, 28, 0, 1, 0.175f, W_SQUARE}},
+    {"Power-up",  {260, 1100, 0.7f, 0.75f, 0.003f, 0.04f, 22, 0, 1, 0.19f, W_SQUARE}},
+    {"Ouch",      {650, 150, 0.6f, 0.25f, 0.002f, 0, 0, 0, 1, 0, W_SAW}},
+    {"Blip",      {1500, 1500, 1, 0.06f, 0.002f, 0, 0, 0, 1, 0, W_SQUARE}},
+    {"Zap",       {2600, 90, 0.4f, 0.14f, 0.001f, 0, 0, 0, 1, 0, W_SAW}},
+    {"Ding",      {1320, 1320, 1, 0.9f, 0.002f, 0.004f, 6, 0, 1, 0, W_SINE}},
+};
+#define PRESET_N (int)(sizeof(PRESET) / sizeof(PRESET[0]))
+#define MY_N 6
+
+typedef struct { char name[24]; snd_fx_t fx; } my_snd_t;
+
+static void random_fx(snd_fx_t *e, char *name, int n)
+{
+    static const char *const ADJ[] = {"Wobbly", "Sparkly", "Spooky", "Bouncy", "Tiny", "Mega", "Slimy", "Zippy", "Grumpy", "Cosmic", "Fizzy", "Crunchy", "Silly", "Turbo"};
+    static const char *const NOUN[] = {"Zap", "Boing", "Blip", "Whoosh", "Bloop", "Beep", "Ping", "Splat", "Wobble", "Zoom", "Plonk", "Twang", "Fizz", "Honk"};
+    uint32_t r = esp_random();
+    e->wave = r % W_N;
+    e->f0 = 80 + esp_random() % 2400;
+    e->f1 = (esp_random() % 3 == 0) ? e->f0 : 60 + esp_random() % 2600;
+    e->curve = 0.3f + (esp_random() % 250) / 100.0f;
+    e->dur = 0.06f + (esp_random() % 90) / 100.0f;
+    e->attack = (esp_random() % 4 == 0) ? e->dur * 0.3f : 0.002f;
+    e->vib_depth = (esp_random() % 3 == 0) ? (esp_random() % 40) / 100.0f : 0;
+    e->vib_rate = 2 + esp_random() % 30;
+    e->arp_t = (esp_random() % 4 == 0) ? e->dur * 0.3f : 0;
+    e->arp_mul = 0.5f + (esp_random() % 150) / 100.0f;
+    e->repeat = (esp_random() % 4 == 0) ? e->dur / (2 + esp_random() % 4) : 0;
+    if (e->wave == W_NOISE) { e->f0 = 200 + esp_random() % 4000; e->f1 = 100 + esp_random() % 4000; }
+    snprintf(name, n, "%s %s", ADJ[esp_random() % 14], NOUN[esp_random() % 14]);
+}
+
+static void play_fx(const snd_fx_t *e)
+{
+    lab_mode = 0;
+    pause_ms(15);
+    lab_fx = *e;
+    lab_fx_seq++;
+    lab_mode = 2;
+}
+
+static void sound_effects(void)
+{
+    my_snd_t my[MY_N];
+    int my_n = 0;
+    nvs_handle_t h;
+    size_t sz = sizeof(my);
+    if (nvs_open("soundlab", NVS_READONLY, &h) == ESP_OK)
+    {
+        if (nvs_get_blob(h, "my", my, &sz) == ESP_OK) my_n = sz / sizeof(my_snd_t);
+        nvs_close(h);
+    }
+    snd_fx_t rnd_fx = PRESET[0].fx;
+    char rnd_name[24] = "";
+    int sel = 0;
+    const int COLS = 4, BW = 76, BH = 26;
+    wait_release();
+    while (1)
+    {
+        int n = PRESET_N + 1 + my_n;   // + the random button + my sounds
+        gfx_clear(C_BG);
+        header("Sound effects", "click: play  MODE: keep the random one  C: back");
+        for (int i = 0; i < n; i++)
+        {
+            int x = 4 + (i % COLS) * (BW + 3), y = 26 + (i / COLS) * (BH + 3);
+            bool s = i == sel;
+            const char *name;
+            uint16_t bg = C_CARD;
+            if (i < PRESET_N) name = PRESET[i].name;
+            else if (i == PRESET_N) { name = "\xF0\x9F\x8E\xB2 Random"; bg = HEX(0x6A3AB0); }
+            else { name = my[i - PRESET_N - 1].name; bg = HEX(0x2A5A3A); }
+            if (s) gfx_round_rect(x - 2, y - 2, BW + 4, BH + 4, 8, acc);
+            gfx_round_rect(x, y, BW, BH, 7, s ? C_CARD2 : bg);
+            gfx_text(x + 6, y + 6, name, F_SMALL, s ? C_BRIGHT : C_TEXT, BW - 10);
+        }
+        if (rnd_name[0])
+        {
+            char t[48];
+            snprintf(t, sizeof(t), "Random made: %s", rnd_name);
+            gfx_text_center(SCREEN_W / 2, 206, t, F_BOLDS, acc);
+        }
+        // the live wave
+        if (lab_mode == 2)
+            for (int i = 0; i < 160; i++) { int v = lab_scope[i] * 8 / 14000; gfx_rect(80 + i, 196 - v, 1, 1, acc); }
+        lcd_flush();
+
+        input_event_t ev = input_poll();
+        if (want_back() || ev == EV_STOP) break;
+        if (ev == EV_LEFT && sel > 0) sel--;
+        if (ev == EV_RIGHT && sel < n - 1) sel++;
+        if (ev == EV_UP && sel >= COLS) sel -= COLS;
+        if (ev == EV_DOWN) sel = sel + COLS < n ? sel + COLS : n - 1;
+        int tx, ty, hit = -1;
+        if (touch_tap(&tx, &ty) && ty >= 26)
+        {
+            int c = (tx - 4) / (BW + 3), r = (ty - 26) / (BH + 3), k = r * COLS + c;
+            if (c >= 0 && c < COLS && k < n) hit = sel = k;
+        }
+        if (ev == EV_SELECT || hit >= 0)
+        {
+            if (sel < PRESET_N) play_fx(&PRESET[sel].fx);
+            else if (sel == PRESET_N) { random_fx(&rnd_fx, rnd_name, sizeof(rnd_name)); play_fx(&rnd_fx); }
+            else play_fx(&my[sel - PRESET_N - 1].fx);
+        }
+        if (ev == EV_OPTION)
+        {
+            if (sel > PRESET_N)   // on one of mine: forget it
+            {
+                int k = sel - PRESET_N - 1;
+                memmove(&my[k], &my[k + 1], (my_n - k - 1) * sizeof(my_snd_t));
+                my_n--;
+                sel--;
+            }
+            else if (rnd_name[0])   // keep the random one
+            {
+                if (my_n == MY_N) memmove(&my[0], &my[1], (MY_N - 1) * sizeof(my_snd_t));
+                else my_n++;
+                strlcpy(my[my_n - 1].name, rnd_name, sizeof(my[0].name));
+                my[my_n - 1].fx = rnd_fx;
+                rnd_name[0] = 0;
+                sel = PRESET_N + my_n;
+            }
+            if (nvs_open("soundlab", NVS_READWRITE, &h) == ESP_OK)
+            {
+                nvs_set_blob(h, "my", my, my_n * sizeof(my_snd_t));
+                nvs_commit(h);
+                nvs_close(h);
+            }
+        }
+        pause_ms(15);
+    }
+    lab_mode = 0;
+}
+
+static void test_soundlab(void)
+{
+    wait_release();
+    if (!lab_start())
+    {
+        gfx_clear(C_BG);
+        header("Sound lab", NULL);
+        gfx_text_center(SCREEN_W / 2, 100, "The sound chip didn't start", F_BOLD, C_ORANGE);
+        lcd_flush();
+        pause_ms(2000);
+        return;
+    }
+    static const char *const ITEMS[3] = {"Tone maker", "Sound effects", "Back"};
+    static const char *const INFO[3] = {"choose the Hz (20 - 20000), the wave, the side", "pop, boing, laser... and random ones", ""};
+    int sel = 0;
+    while (1)
+    {
+        gfx_clear(C_BG);
+        header("Sound lab", "click: open    C: back");
+        for (int i = 0; i < 3; i++)
+        {
+            int y = 50 + i * 50;
+            bool s = i == sel;
+            if (s) gfx_round_rect(18, y - 2, SCREEN_W - 36, 44, 10, acc);
+            gfx_round_rect(20, y, SCREEN_W - 40, 40, 9, s ? C_CARD2 : C_CARD);
+            gfx_text(34, y + 4, ITEMS[i], F_BOLD, C_BRIGHT, 0);
+            gfx_text(34, y + 22, INFO[i], F_SMALL, C_DIM, 250);
+        }
+        lcd_flush();
+        input_event_t ev = input_poll();
+        if (want_back() || ev == EV_STOP) break;
+        if (ev == EV_UP) sel = (sel + 2) % 3;
+        if (ev == EV_DOWN) sel = (sel + 1) % 3;
+        int tx, ty, hit = -1;
+        if (touch_tap(&tx, &ty) && ty >= 50 && ty < 200) hit = sel = (ty - 50) / 50;
+        if (ev == EV_SELECT || hit >= 0)
+        {
+            if (sel == 0) tone_maker();
+            else if (sel == 1) sound_effects();
+            else break;
+            wait_release();
+        }
+        pause_ms(15);
+    }
+    lab_stop();
+}
+
+// ------------------------------------------------------------------ emoji
+
+const char *emo_name(int i);   // common/emoji_names.c
+
+static void test_emoji(void)
+{
+    wait_release();
+    int n = emo_count();
+    if (!n)
+    {
+        gfx_clear(C_BG);
+        header("Emoji test", "any button = back");
+        gfx_text_center(SCREEN_W / 2, 70, "No emoji pictures found!", F_BOLD, C_ORANGE);
+        gfx_text_center(SCREEN_W / 2, 100, "They live in the flash chip, next to", F_SMALL, C_TEXT);
+        gfx_text_center(SCREEN_W / 2, 116, "the Station. Flash them again on the PC:", F_SMALL, C_TEXT);
+        gfx_text_center(SCREEN_W / 2, 140, "allinone.ps1 flash COMx station", F_BOLDS, C_BRIGHT);
+        lcd_flush();
+        while (!input_buttons_raw()) { int tx, ty; if (touch_tap(&tx, &ty)) break; pause_ms(10); }
+        wait_release();
+        return;
+    }
+    const int COLS = 11, ROWSV = 5, CELL = 28, GX = 6, GY = 26;
+    int sel = 0, top = 0;
+    int64_t pop_at = 0;
+    uint16_t *fb = lcd_framebuffer();
+    while (1)
+    {
+        int row = sel / COLS, rows = (n + COLS - 1) / COLS;
+        if (row < top) top = row;
+        if (row >= top + ROWSV) top = row - ROWSV + 1;
+        gfx_clear(C_BG);
+        header("Emoji test", "move: choose  click: random  MODE: page  C: back");
+        for (int r = 0; r < ROWSV; r++)
+            for (int c = 0; c < COLS; c++)
+            {
+                int k = (top + r) * COLS + c;
+                if (k >= n) break;
+                int x = GX + c * CELL, y = GY + r * CELL;
+                if (k == sel) gfx_round_rect(x - 2, y - 2, CELL, CELL, 6, acc);
+                emo_draw(fb, SCREEN_W, SCREEN_H, x + 2, y + 2, emo_at(k), 20);
+            }
+        // scroll bar
+        gfx_rect(SCREEN_W - 4, GY, 2, ROWSV * CELL, C_CARD2);
+        int bh = ROWSV * CELL * ROWSV / rows;
+        gfx_rect(SCREEN_W - 4, GY + (ROWSV * CELL - bh) * top / (rows - ROWSV > 0 ? rows - ROWSV : 1), 2, bh, acc);
+        // the chosen one, big (it "pops" after a random pick)
+        int64_t age = ms() - pop_at;
+        int big = age < 250 ? 24 + (int)(age * 24 / 250) : 48;
+        gfx_round_rect(6, 170, 56, 50, 8, C_CARD);
+        emo_draw(fb, SCREEN_W, SCREEN_H, 34 - big / 2, 195 - big / 2, emo_at(sel), big);
+        char t[64];
+        const char *nm = emo_name(sel);
+        gfx_text(70, 168, nm[0] ? nm : "(no name)", F_BOLDS, C_BRIGHT, 244);
+        snprintf(t, sizeof(t), "U+%04lX     %d of %d", (unsigned long)emo_at(sel), sel + 1, n);
+        gfx_text(70, 184, t, F_SMALL, C_DIM, 0);
+        gfx_text(70, 202, "Text: I \xE2\x9D\xA4 \xF0\x9F\x8D\x95 + \xF0\x9F\x8E\xAE! \xF0\x9F\x98\x80\xF0\x9F\x91\x8D", F_TEXT, C_TEXT, 244);
+        lcd_flush();
+
+        input_event_t ev = input_poll();
+        if (want_back() || ev == EV_STOP) break;
+        if (ev == EV_LEFT && sel > 0) sel--;
+        if (ev == EV_RIGHT && sel < n - 1) sel++;
+        if (ev == EV_UP && sel >= COLS) sel -= COLS;
+        if (ev == EV_DOWN) sel = sel + COLS < n ? sel + COLS : n - 1;
+        if (ev == EV_OPTION) sel = sel + COLS * ROWSV < n ? sel + COLS * ROWSV : 0;   // next page
+        if (ev == EV_SELECT) { sel = esp_random() % n; pop_at = ms(); top = sel / COLS; }
+        int tx, ty;
+        if (touch_tap(&tx, &ty) && ty >= GY && ty < GY + ROWSV * CELL && tx >= GX && tx < GX + COLS * CELL)
+        {
+            int k = (top + (ty - GY) / CELL) * COLS + (tx - GX) / CELL;
+            if (k < n) sel = k;
+        }
+        pause_ms(15);
+    }
+}
+
+// ------------------------------------------------------------------ touch: tap the dots
+
+#define DOTS 10
+
+static void touch_dots(void)
+{
+    int dx[DOTS], dy[DOTS], hx[DOTS], hy[DOTS];
+    for (int i = 0; i < DOTS; i++) { dx[i] = 24 + esp_random() % 272; dy[i] = 40 + esp_random() % 170; }
+    int done = 0;
+    int64_t shown = ms();
+    wait_release();
+    while (done < DOTS)
+    {
+        gfx_clear(C_BG);
+        char t[48];
+        snprintf(t, sizeof(t), "Tap the middle of the dot: %d / %d", done + 1, DOTS);
+        header("Tap the dots", "C = back");
+        gfx_text_center(SCREEN_W / 2, 24, t, F_SMALL, C_DIM);
+        for (int i = 0; i < done; i++)   // the ones before: where you tapped
+        {
+            gfx_circle(dx[i], dy[i], 3, C_DIM);
+            gfx_rect(hx[i] - 1, hy[i] - 1, 3, 3, C_ORANGE);
+        }
+        int pulse = (int)((ms() - shown) / 80 % 4);
+        gfx_circle(dx[done], dy[done], 12 + pulse, acc);
+        gfx_circle(dx[done], dy[done], 8, C_BRIGHT);
+        gfx_circle(dx[done], dy[done], 3, acc);
+        lcd_flush();
+        if (want_back()) return;
+        int tx, ty;
+        if (touch_tap(&tx, &ty) && ty > 22)
+        {
+            hx[done] = tx;
+            hy[done] = ty;
+            done++;
+            shown = ms();
+        }
+        pause_ms(15);
+    }
+    // the result: every dot with a line to your tap
+    float sum = 0, worst = 0;
+    for (int i = 0; i < DOTS; i++)
+    {
+        float d = sqrtf((float)((hx[i] - dx[i]) * (hx[i] - dx[i]) + (hy[i] - dy[i]) * (hy[i] - dy[i])));
+        sum += d;
+        if (d > worst) worst = d;
+    }
+    float avg = sum / DOTS;
+    gfx_clear(C_BG);
+    header("Tap the dots", "any button = back");
+    for (int i = 0; i < DOTS; i++)
+    {
+        int n = abs(hx[i] - dx[i]) > abs(hy[i] - dy[i]) ? abs(hx[i] - dx[i]) : abs(hy[i] - dy[i]);
+        for (int k = 0; k <= n; k++) gfx_rect(dx[i] + (hx[i] - dx[i]) * k / (n ? n : 1), dy[i] + (hy[i] - dy[i]) * k / (n ? n : 1), 1, 1, C_ORANGE);
+        gfx_circle(dx[i], dy[i], 4, acc);
+        gfx_rect(hx[i] - 1, hy[i] - 1, 3, 3, C_ORANGE);
+    }
+    const char *verdict = avg < 6 ? "Super accurate!" : avg < 12 ? "Good!" : "A bit off: redo the touch setup";
+    uint16_t vc = avg < 6 ? C_GREEN : avg < 12 ? acc : C_ORANGE;
+    gfx_round_rect(40, 92, 240, 58, 10, C_BAR);
+    gfx_text_center(SCREEN_W / 2, 98, verdict, F_BOLD, vc);
+    char t[64];
+    snprintf(t, sizeof(t), "off by %.1f pixels on average, at most %.0f", avg, worst);
+    gfx_text_center(SCREEN_W / 2, 122, t, F_SMALL, C_TEXT);
+    if (avg >= 12) gfx_text_center(SCREEN_W / 2, 136, "Settings > Calibrate the touch screen", F_SMALL, C_DIM);
+    lcd_flush();
+    wait_release();
+    while (!input_buttons_raw()) { int tx, ty; if (touch_tap(&tx, &ty)) break; pause_ms(10); }
+    wait_release();
 }
 
 // ------------------------------------------------------------------ SD card
@@ -1015,8 +1622,10 @@ static const struct { const char *name, *info; void (*run)(void); unsigned color
     {"Screen colors", "red, green, blue... then random colors", test_screen, 0xE0503A},
     {"Buttons", "it says which one to press", test_buttons, 0x2B6FE0},
     {"Joystick", "where the stick is, the click", test_joystick, 0x8A4AD0},
-    {"Touch screen", "draw with your finger", test_touch, 0x28A86A},
+    {"Touch screen", "draw, or tap dots in random places", test_touch, 0x28A86A},
     {"Sound", "plays notes: did you hear them?", test_sound, 0xE0A020},
+    {"Sound lab", "choose the Hz, random sound effects", test_soundlab, 0xD04A9A},
+    {"Emoji", "all 1402 emoji, a random one", test_emoji, 0xF0B020},
     {"SD card", "write, read back, speed", test_sd, 0x4A6A8A},
     {"Camera", "live picture, take a photo", test_camera, 0x2C3440},
     {"IR remote", "shows the button you press", test_ir, 0xC03030},

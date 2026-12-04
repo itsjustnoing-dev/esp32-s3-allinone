@@ -1,6 +1,5 @@
 // Party games for 1 or 2 players on one device:
 //   Air Hockey  - stick moves your mallet, player 2 drags on the touch screen (or play the CPU)
-//   Tug of War  - press your button faster than the other one (player 1 = GPIO3, player 2 = A)
 //   Quick Draw  - wait for DRAW!, then press first. Too early = you lose the round. 1 player = reaction test
 #include "games.h"
 #include "touch.h"
@@ -215,107 +214,6 @@ restart:;
 }
 
 // ================================================================ TUG OF WAR
-
-static void kid(int x, int y, uint16_t c, int lean, bool flip)
-{
-    // a little stick kid pulling a rope: head, body leaning back, arms forward, legs
-    int d = flip ? -1 : 1;
-    gfx_circle(x - d * lean, y - 34, 8, c);
-    gfx_circle(x - d * lean + d * 3, y - 36, 2, C_WHITE);
-    for (int k = 0; k < 4; k++) gfx_rect(x - d * lean * (4 - k) / 4 - 2, y - 26 + k * 6, 5, 6, c);
-    gfx_triangle(x - 2, y, x + 2, y, x + d * 10, y + 16, c);
-    gfx_triangle(x - 2, y, x + 2, y, x - d * 6, y + 16, c);
-    gfx_rect(x + (flip ? -14 : 0), y - 18, 14, 3, c);
-}
-
-void game_tug(void)
-{
-    int opp = choose_opponent("TUG OF WAR", HEX(0xE0A050), score_load("tug_opp", OPP_2P), true);
-    if (opp < 0) return;
-    score_save("tug_opp", opp);
-    int wins1 = 0, wins2 = 0;
-    while (wins1 < 2 && wins2 < 2)
-    {
-        float rope = 0;   // -100: player 1 (left) wins, +100: player 2 (right) wins
-        int taps1 = 0, taps2 = 0;
-        bool b1 = false, b2 = false;
-        int64_t go_at = millis() + 3000, next_cpu = 0;
-        float cpu_rate = opp == OPP_EASY ? 4.5f : opp == OPP_MEDIUM ? 6.5f : 8.5f;   // presses per second
-        int last_count = -1;
-        while (1)
-        {
-            input_event_t ev = game_input();
-            if (ev == EV_SELECT_LONG && input_btn(BTN_START))
-            {
-                if (game_pause_menu("TUG OF WAR") == PAUSE_QUIT) return;
-                go_at = millis() + 3000;
-            }
-            int64_t now = millis();
-            bool go = now >= go_at;
-            bool d1 = p1_down(), d2 = opp == OPP_2P && p2_down();
-            if (go && d1 && !b1) { rope -= 3.2f; taps1++; sfx_tone(520, 10); }
-            if (go && d2 && !b2) { rope += 3.2f; taps2++; sfx_tone(700, 10); }
-            b1 = d1; b2 = d2;
-            if (go && opp != OPP_2P && now >= next_cpu)
-            {
-                rope += 3.2f;
-                taps2++;
-                next_cpu = now + (int64_t)(1000 / cpu_rate) + rnd(60) - 30;
-            }
-            // draw: grass, a mud puddle in the middle, the rope and two kids
-            gfx_clear(HEX(0x8ACBFF));
-            gfx_rect(0, 150, SCREEN_W, 90, HEX(0x5FAE5A));
-            gfx_round_rect(SCREEN_W / 2 - 34, 162, 68, 18, 9, HEX(0x6B4A2A));
-            int off = (int)(rope * 1.1f);
-            int k1 = 90 + off, k2 = 230 + off;
-            gfx_rect(k1, 147, k2 - k1, 3, HEX(0xC8A060));
-            gfx_triangle(SCREEN_W / 2 + off - 5, 138, SCREEN_W / 2 + off + 5, 138, SCREEN_W / 2 + off, 150, HEX(0xFF2A2A));
-            int lean = go ? 6 + (int)(4 * fabsf(sinf(now * 0.02f))) : 4;
-            kid(k1 - 10, 166, P1_COL, lean, false);
-            kid(k2 + 10, 166, P2_COL, lean, true);
-            char t[32];
-            snprintf(t, sizeof(t), "%d", wins1);
-            gfx_text_big(14, 6, t, F_BOLD, P1_COL, 2);
-            snprintf(t, sizeof(t), "%d", wins2);
-            gfx_text_big(SCREEN_W - 30, 6, t, F_BOLD, P2_COL, 2);
-            gfx_text(14, 40, "A", F_BOLD_S, P1_COL, 0);
-            gfx_text(SCREEN_W - 14 - gfx_text_width(opp == OPP_2P ? "B" : "CPU", F_BOLD_S), 40, opp == OPP_2P ? "B" : "CPU", F_BOLD_S, P2_COL, 0);
-            snprintf(t, sizeof(t), "%d taps", taps1);
-            gfx_text(14, 206, t, F_SMALL, HEX(0x0A2A10), 0);
-            snprintf(t, sizeof(t), "%d taps", taps2);
-            gfx_text(SCREEN_W - 14 - gfx_text_width(t, F_SMALL), 206, t, F_SMALL, HEX(0x0A2A10), 0);
-            if (!go)
-            {
-                int c = (int)((go_at - now) / 1000) + 1;
-                if (c != last_count) { last_count = c; sfx_tone(660, 100); }
-                snprintf(t, sizeof(t), "%d", c);
-                big_text(60, t, C_YELLOW, 3);
-            }
-            else if (now - go_at < 700)
-            {
-                if (last_count != 0) { last_count = 0; sfx_tone(1320, 250); }
-                big_text(64, "PULL!", C_YELLOW, 2);
-            }
-            game_frame();
-            if (rope <= -100 || rope >= 100)
-            {
-                bool p1 = rope <= -100;
-                if (p1) wins1++; else wins2++;
-                sfx_play(SFX_WIN);
-                big_text(70, p1 ? "RED pulls!" : (opp == OPP_2P ? "BLUE pulls!" : "CPU pulls!"), p1 ? P1_COL : P2_COL, 2);
-                game_frame();
-                vTaskDelay(pdMS_TO_TICKS(1800));
-                break;
-            }
-            vTaskDelay(pdMS_TO_TICKS(4));
-        }
-    }
-    char l1[32];
-    snprintf(l1, sizeof(l1), "%d - %d", wins1, wins2);
-    if (game_over_panel(wins1 > wins2 ? "RED WINS!" : (opp == OPP_2P ? "BLUE WINS!" : "CPU WINS"), l1, NULL, false)) game_tug();
-}
-
-// ================================================================ QUICK DRAW
 
 static void duel_scene(int64_t now, bool draw_sign, int shot)
 {

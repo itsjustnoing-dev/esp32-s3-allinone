@@ -16,3 +16,6 @@ void emo_draw(uint16_t *fb, int fbw, int fbh, int x, int y, uint32_t cp, int siz
 
 // a look-alike that the fonts have (’ -> ', “ -> ", – -> -, … -> ., ...) or 0
 uint32_t emo_plain(uint32_t cp);
+
+int emo_count(void);                   // how many pictures there are (0 = the emoji file is missing)
+uint32_t emo_at(int i);                // the character of picture i (sorted)

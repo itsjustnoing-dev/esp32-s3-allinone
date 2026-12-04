@@ -201,3 +201,7 @@ uint32_t emo_plain(uint32_t c)
     if (c == 0x0219 || c == 0x021B) return c == 0x0219 ? 's' : 't';
     return 0;
 }
+
+// the list of all the pictures (for the emoji test)
+int emo_count(void) { return load() ? count : 0; }
+uint32_t emo_at(int i) { return load() && i >= 0 && i < count ? index_[i].cp : 0; }

@@ -2,6 +2,7 @@
 #include "games.h"
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_ota_ops.h"
@@ -43,11 +44,12 @@ static const char *const GAME_TABS[] = {"All", "Action", "Puzzle", "Board", "2 P
 static const char *const STUDIO_TABS[] = {"All", "Make", "Music", "Camera", "Tools"};
 
 static const game_t games[] = {
+    {"Fizz Tap", "Pour drinks to the line: go for PERFECT!", "fizz", "Best: %d", game_fizz, 50, 0xE0458A, T_ACT | T_FUN, true, NULL},
+    {"Spin It!", "Yes or no? What to eat? The wheel decides", NULL, NULL, game_spin, 49, 0x7A3FD0, T_FUN, true, "Spin It"},
     {"Runner", "Jump, duck and run as far as you can", "runner", "Best: %d m", game_runner, 40, 0xFF8A3D, T_ACT, true, NULL},
     {"Tilt Racer", "3D racing: tilt to steer, beat the clock", "racer", "Best: %d m", game_racer, 41, 0xE0344A, T_ACT | T_TILT, true, NULL},
     {"Pet", "Your own little pet to take care of", NULL, NULL, game_pet, 45, 0xFF7EB6, T_FUN, true, NULL},
     {"Air Hockey", "Score in the other goal: CPU or 2 players", "hockey", "Wins vs CPU: %d", game_hockey, 42, 0x2B8CD9, T_ACT | T_2P, true, NULL},
-    {"Tug of War", "2 players: press faster than your friend!", NULL, NULL, game_tug, 43, 0xC97B2E, T_2P, true, NULL},
     {"Quick Draw", "Wait for DRAW!, then be the fastest", "quickms", "Fastest: %d ms", game_quickdraw, 44, 0xB8863B, T_2P | T_ACT, true, NULL},
     {"DOOM", "DOOM / DOOM II / Freedoom from the SD card", NULL, NULL, NULL, 0, 0x5A1414, T_ACT, false, NULL},
     {"Blocks", "Stack falling blocks, clear full rows", "blocks", "Best: %d", game_blocks, 1, 0x5B3FA8, T_PUZ | T_ACT, false, NULL},
@@ -61,8 +63,6 @@ static const game_t games[] = {
     {"Tic Tac Toe", "CPU easy / medium / hard, or 2 players", NULL, NULL, game_tictactoe, 5, 0x3A3F8F, T_BRD | T_2P, false, "Tic Tac"},
     {"Bricks", "Bounce the ball, break every brick", "bricks", "Best: %d", game_bricks, 6, 0x9A3B2A, T_ACT | T_TILT, false, NULL},
     {"Flashcards", "Study decks from the SD card (/flashcards)", NULL, NULL, game_flashcards, 7, 0x2B5F9E, T_PUZ, false, "Cards"},
-    {"Paddle", "Table tennis against the CPU, first to 7", "paddle", "Wins: %d", game_paddle, 8, 0x1D6F7A, T_ACT | T_TILT, false, NULL},
-    {"Hopper", "Hop through the gaps between the pillars", "hopper", "Best: %d", game_hopper, 9, 0x2A6FB0, T_ACT, false, NULL},
     {"Star Shooter", "Stop the alien waves, grab the power-ups", "shooter", "Best: %d", game_shooter, 10, 0x2B2466, T_ACT | T_TILT, false, "Shooter"},
     {"Tiles", "Slide and merge the numbers up to 2048", "tiles", "Best: %d", game_tiles, 11, 0xB07A2A, T_PUZ, false, NULL},
     {"Memory", "Repeat the pattern of lights and sounds", "memory", "Best round: %d", game_memory, 12, 0x3D3D5C, T_PUZ, false, NULL},
@@ -72,9 +72,6 @@ static const game_t games[] = {
     {"Block World", "Dig, build and craft in a world of blocks", NULL, NULL, game_world, 27, 0x3F7A2E, T_FUN, false, "Blocks 2D"},
     {"Gem Match", "Swap gems, make lines of 3, combos!", "gems", "Best level: %d", game_gems, 28, 0x7A2A6B, T_PUZ, false, "Gems"},
     {"Ragdoll Lab", "Physics sandbox: ragdolls, melons, bombs", NULL, NULL, game_ragdoll, 29, 0x8A4A2A, T_FUN | T_TILT, false, "Ragdoll"},
-    {"Circuit Lab", "Build circuits: LEDs, motors, buzzers", NULL, NULL, game_circuit, 30, 0x2A5A4A, T_FUN, false, "Circuits"},
-    {"Fortune Ball", "Ask a question and shake for the answer", NULL, NULL, game_fortune, 15, 0x23233A, T_FUN | T_TILT, false, "Fortune"},
-    {"Spirit Level", "A bubble level - is your desk straight?", NULL, NULL, game_level, 16, 0x4E6A20, T_FUN | T_TILT, false, "Level"},
 };
 #define GAME_COUNT_INIT (int)(sizeof(games) / sizeof(games[0]))
 
@@ -101,7 +98,6 @@ static const game_t studio[] = {
     {"Calculator", "Plus, minus, times, divided by", NULL, NULL, app_calc, 25, 0x4A4A5A, T_TOOL, false, "Calc"},
     {"Dice & Coin", "Roll dice, flip a coin, spin a wheel", NULL, NULL, app_dice, 38, 0x8A2A3A, T_TOOL, false, "Dice"},
     {"Text Reader", "Read the .txt files in /texts", NULL, NULL, app_reader, 31, 0x5A4A3A, T_TOOL, false, "Reader"},
-    {"IR Remote", "Test the infrared remote (receiver on GPIO17)", NULL, NULL, app_irremote, 32, 0x3A3A3A, T_TOOL, false, NULL},
 };
 #define STUDIO_COUNT (int)(sizeof(studio) / sizeof(studio[0]))
 
@@ -165,19 +161,6 @@ static void icon(int i, int cx, int cy, uint16_t fg, uint16_t bg)
         gfx_round_rect(cx - 11, cy - 5, 18, 12, 2, C_YELLOW);
         gfx_text(cx - 7, cy - 6, "A", F_BOLD_S, C_SEL_TEXT, 0);
         break;
-    case 8: // Paddle
-        gfx_rect(cx - 9, cy - 12, 18, 4, C_PINK);
-        gfx_rect(cx - 9, cy + 8, 18, 4, C_ACCENT);
-        gfx_circle(cx + 4, cy - 1, 3, fg);
-        for (int x = -12; x < 12; x += 6) gfx_rect(cx + x, cy + 1, 3, 1, C_DIM);
-        break;
-    case 9: // Hopper
-        gfx_rect(cx + 6, cy - 14, 8, 9, C_GREEN);
-        gfx_rect(cx + 6, cy + 6, 8, 9, C_GREEN);
-        gfx_circle(cx - 6, cy, 6, C_YELLOW);
-        gfx_rect(cx - 12, cy - 1, 6, 4, C_ORANGE);
-        gfx_triangle(cx, cy, cx + 4, cy + 1, cx, cy + 3, C_RED);
-        break;
     case 10: // Star Shooter
         gfx_round_rect(cx - 9, cy - 13, 18, 9, 4, C_PURPLE);
         gfx_rect(cx - 5, cy - 11, 3, 3, bg); gfx_rect(cx + 2, cy - 11, 3, 3, bg);
@@ -206,18 +189,6 @@ static void icon(int i, int cx, int cy, uint16_t fg, uint16_t bg)
         gfx_rect(cx - 2, cy - 9, 3, 11, HEX(0x6B4A2E));
         gfx_circle(cx + 6, cy + 4, 3, HEX(0x0E0A08));
         gfx_circle(cx - 6, cy - 3, 3, HEX(0xA8B4C4));
-        break;
-    case 15: // Fortune Ball
-        gfx_circle(cx, cy, 13, HEX(0x15151C));
-        gfx_circle(cx, cy, 7, HEX(0x0A0F3A));
-        gfx_triangle(cx - 5, cy - 3, cx + 5, cy - 3, cx, cy + 5, HEX(0x2F48D6));
-        gfx_circle(cx - 6, cy - 7, 2, HEX(0x3A3A48));
-        break;
-    case 16: // Spirit Level: a bar with a bubble
-        gfx_round_rect(cx - 15, cy - 6, 30, 12, 5, HEX(0x6E8F2A));
-        gfx_circle(cx + 2, cy, 4, HEX(0xF2FFE0));
-        gfx_rect(cx - 6, cy - 6, 1, 12, HEX(0x4E6A20));
-        gfx_rect(cx + 7, cy - 6, 1, 12, HEX(0x4E6A20));
         break;
     case 17: // Paint: a palette with color blobs and a brush
         gfx_circle(cx - 2, cy + 1, 12, HEX(0xD2A86E));
@@ -286,22 +257,10 @@ static void icon(int i, int cx, int cy, uint16_t fg, uint16_t bg)
         for (int i = 0; i < 7; i++) { gfx_rect(cx + 4 + i, cy + 4 - i / 2, 2, 2, HEX(0x3050A0)); gfx_rect(cx + 3 + i / 2, cy + 4 + i, 2, 2, HEX(0x3050A0)); }
         for (int i = 0; i < 8; i++) gfx_rect(cx - 2 - i, cy - 1 + i / 2, 2, 2, HEX(0xF0C8A0));
         break;
-    case 30: // Circuit Lab: a battery and a glowing LED
-        gfx_rect(cx - 14, cy - 12, 28, 2, C_WHITE); gfx_rect(cx - 14, cy + 10, 28, 2, C_WHITE);
-        gfx_rect(cx - 14, cy - 12, 2, 24, C_WHITE); gfx_rect(cx + 12, cy - 12, 2, 24, C_WHITE);
-        gfx_round_rect(cx - 19, cy - 6, 12, 14, 2, HEX(0x303844)); gfx_rect(cx - 15, cy - 9, 4, 3, C_RED);
-        gfx_circle(cx + 13, cy, 7, HEX(0xFF5050)); gfx_circle(cx + 13, cy, 3, C_WHITE);
-        break;
     case 31: // Text Reader: an open book
         gfx_triangle(cx - 15, cy - 10, cx, cy - 7, cx, cy + 12, HEX(0xF6F1E4)); gfx_triangle(cx - 15, cy - 10, cx - 15, cy + 9, cx, cy + 12, HEX(0xF6F1E4));
         gfx_triangle(cx + 15, cy - 10, cx, cy - 7, cx, cy + 12, HEX(0xE8E0CC)); gfx_triangle(cx + 15, cy - 10, cx + 15, cy + 9, cx, cy + 12, HEX(0xE8E0CC));
         for (int i = 0; i < 4; i++) { gfx_rect(cx - 12, cy - 5 + i * 4, 9, 1, C_DIM); gfx_rect(cx + 3, cy - 5 + i * 4, 9, 1, C_DIM); }
-        break;
-    case 32: // IR Remote: a small black remote with buttons
-        gfx_round_rect(cx - 9, cy - 15, 18, 30, 5, HEX(0x1C1C20));
-        gfx_circle(cx - 4, cy - 10, 2, C_RED);
-        for (int r = 0; r < 4; r++) for (int c = 0; c < 3; c++) gfx_rect(cx - 6 + c * 5, cy - 4 + r * 4, 3, 2, C_WHITE);
-        for (int i = 0; i < 3; i++) gfx_rect(cx + 11 + i * 3, cy - 12 - i * 2, 1, 4 + i * 4, C_RED);
         break;
     case 33: // Camera: a camera body with a big lens
         gfx_round_rect(cx - 16, cy - 9, 32, 22, 5, HEX(0x2A2F38));
@@ -379,13 +338,6 @@ static void icon(int i, int cx, int cy, uint16_t fg, uint16_t bg)
         gfx_circle(cx + 10, cy - 5, 6, HEX(0x4AA8FF)); gfx_circle(cx + 10, cy - 5, 3, HEX(0x9AD0FF));
         gfx_circle(cx + 1, cy + 9, 4, HEX(0x101010));
         break;
-    case 43: // Tug of War: a rope with a red ribbon in the middle
-        for (int k = -15; k < 15; k += 4) { gfx_rect(cx + k, cy - 1, 3, 3, HEX(0xE0B070)); gfx_rect(cx + k + 2, cy, 2, 2, HEX(0xA07840)); }
-        gfx_triangle(cx - 3, cy - 10, cx + 3, cy - 10, cx, cy, HEX(0xFF3B3B));
-        gfx_rect(cx - 1, cy - 2, 2, 8, HEX(0xFF3B3B));
-        gfx_triangle(cx - 15, cy - 6, cx - 15, cy + 6, cx - 20, cy, fg);
-        gfx_triangle(cx + 15, cy - 6, cx + 15, cy + 6, cx + 20, cy, fg);
-        break;
     case 44: // Quick Draw: a burst with "!"
         for (int k = 0; k < 8; k++) { int dx = (k % 4 == 0) ? 0 : (k < 4 ? 1 : -1), dy = (k % 4 == 2) ? 0 : (k > 2 && k < 6 ? 1 : -1); gfx_triangle(cx, cy, cx + dx * 15 - dy * 3, cy + dy * 15 + dx * 3, cx + dx * 15 + dy * 3, cy + dy * 15 - dx * 3, C_YELLOW); }
         gfx_circle(cx, cy, 9, HEX(0xFF6A2A));
@@ -421,6 +373,33 @@ static void icon(int i, int cx, int cy, uint16_t fg, uint16_t bg)
         gfx_round_rect(cx - 9, cy - 4, 22, 7, 2, HEX(0x5AA9FF)); gfx_rect(cx - 4, cy + 2, 5, 2, HEX(0x5AA9FF));
         gfx_round_rect(cx - 9, cy + 5, 22, 7, 2, HEX(0xB98CFF));
         gfx_rect(cx - 13, cy - 6, 3, 18, HEX(0xFFB454)); gfx_round_rect(cx - 13, cy + 11, 12, 4, 2, HEX(0xFFB454));
+        break;
+    case 49: // Spin It!: a lucky wheel with a pointer
+    {
+        static const unsigned SC[6] = {0xFF5A5F, 0xFFB400, 0x3DC46B, 0x2E9BFF, 0xA66BFF, 0xFF7EB6};
+        gfx_circle(cx, cy + 2, 15, HEX(0xE8B030));
+        for (int k = 0; k < 6; k++)
+        {
+            float a0 = k * 1.0472f, a1 = a0 + 1.0472f;
+            for (int q = 0; q < 3; q++)
+            {
+                float b0 = a0 + (a1 - a0) * q / 3, b1 = a0 + (a1 - a0) * (q + 1) / 3;
+                gfx_triangle(cx, cy + 2, cx + (int)(cosf(b0) * 13), cy + 2 + (int)(sinf(b0) * 13), cx + (int)(cosf(b1) * 13), cy + 2 + (int)(sinf(b1) * 13),
+                             HEX(SC[k]));
+            }
+        }
+        gfx_circle(cx, cy + 2, 3, HEX(0xFFF3C4));
+        gfx_triangle(cx - 5, cy - 16, cx + 5, cy - 16, cx, cy - 8, HEX(0xFF3048));
+        break;
+    }
+    case 50: // Fizz Tap: a fizzy glass with foam and a straw
+        gfx_rect(cx + 3, cy - 17, 2, 12, HEX(0xFF5A8A));
+        gfx_triangle(cx - 10, cy - 8, cx + 10, cy - 8, cx + 7, cy + 14, HEX(0x6A2C10));
+        gfx_triangle(cx - 10, cy - 8, cx + 7, cy + 14, cx - 7, cy + 14, HEX(0x6A2C10));
+        gfx_round_rect(cx - 11, cy - 12, 22, 7, 3, HEX(0xF4E6CC));
+        gfx_circle(cx - 6, cy - 12, 3, HEX(0xF4E6CC)); gfx_circle(cx + 1, cy - 13, 4, HEX(0xF4E6CC)); gfx_circle(cx + 7, cy - 12, 3, HEX(0xF4E6CC));
+        gfx_circle(cx - 3, cy + 2, 1, HEX(0xC08A60)); gfx_circle(cx + 2, cy + 7, 1, HEX(0xC08A60)); gfx_circle(cx + 1, cy - 2, 1, HEX(0xC08A60));
+        gfx_rect(cx - 7, cy - 4, 2, 14, HEX(0x9A5A30));
         break;
     }
 }
@@ -565,7 +544,7 @@ static void run_game(const game_t *g)
     help_current = g->name;
     help_color = mix(g->color, 420);
     help_first_time(g->name, help_color);
-    if (g->run == game_marble || g->run == game_fortune || g->run == game_level || g->run == game_ragdoll ||
+    if (g->run == game_marble || g->run == game_ragdoll || g->run == game_spin || g->run == game_fizz ||
         g->run == app_dice || g->run == game_racer || g->run == game_pet) mpu_on();
     g->run();
     mpu_off();
