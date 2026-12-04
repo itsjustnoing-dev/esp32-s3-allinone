@@ -28,6 +28,7 @@
 #include "driver/gpio.h"
 #include "esp_adc/adc_oneshot.h"
 #include "nvs_flash.h"
+#include "link.h"
 
 #define DATA_DIR "/sd/wolf3d"
 #define F_SMALL (&font_DejaVu12)
@@ -392,8 +393,14 @@ void SDL_Delay(Uint32 ms)
 
 static bool sd_ok;
 
+static bool link_no_card;   // the camera board answers, but its SD card doesn't work
+
 static bool mount_sd(void)
 {
+    // the SD card sits in the camera board (talked to over the link wires)
+    if (link_sd(SD_MOUNT, 2500)) return true;
+    if (link_alive()) { link_no_card = true; return false; }   // (keep the wires for the link)
+    // no camera board: an old SD module on the same pins
     spi_bus_config_t bus = {
         .mosi_io_num = PIN_SD_MOSI, .miso_io_num = PIN_SD_MISO, .sclk_io_num = PIN_SD_SCK,
         .quadwp_io_num = -1, .quadhd_io_num = -1, .max_transfer_sz = 4096,
@@ -466,6 +473,8 @@ void app_main(void)
     if (!sd_ok)
     {
         static const char *const L[] = {"Wolfenstein 3D needs its game files from the", "SD card, but there is no SD card (or it", "didn't start). Put it in and try again."};
+        static const char *const LC[] = {"The camera board answers, but its SD card", "doesn't. Push the card in well (it clicks),", "or take it out and put it back."};
+        if (link_no_card) info_screen("The SD card doesn't answer", LC, 3, HEX(0xFFB454));
         info_screen("No SD card", L, 3, HEX(0xFFB454));
     }
     char miss[160];

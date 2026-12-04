@@ -181,6 +181,9 @@ bool sd_mount(void)
     if (mounted) return true;
     // the SD card sits in the camera board now (talked to over the link wires)
     if (link_sd(SD_MOUNT, 1200)) { mounted = true; return true; }
+    // the camera board answered but its SD card doesn't work: keep the link wires for the camera.
+    // (An SD module "on the same pins" would talk over the link wires and the camera would be lost.)
+    if (link_alive()) return false;
     spi_bus_config_t bus = {
         .mosi_io_num = PIN_SD_MOSI, .miso_io_num = PIN_SD_MISO, .sclk_io_num = PIN_SD_SCK,
         .quadwp_io_num = -1, .quadhd_io_num = -1, .max_transfer_sz = 4096,
