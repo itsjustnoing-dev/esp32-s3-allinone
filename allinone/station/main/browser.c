@@ -6,11 +6,15 @@
 //              click = open the link   C = back   MENU = menu
 // Pictures (JPG / PNG / GIF) load after the text and are kept on the SD card as .thb files, pages for a day:
 // see webimg.c. A page or picture you saw before comes back at once.
+// Search results have tabs like a search engine (push up at the top of the results to reach them):
+//   All = FrogFind   Images = a grid of pictures (Bing, SafeSearch strict): click = big, MODE = save it in
+//   /sd/pictures/web for the Media Player   News = Bing news as a simple page.
 #include "station.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include <ctype.h>
+#include <sys/stat.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_http_client.h"
@@ -35,6 +39,8 @@ static const char *TAG = "browser";
 #define LINE_H 16
 #define VIS_LINES 11
 #define HISTORY 12
+#define IMG_MAX_W (TEXT_W - 4)
+#define IMG_MAX_H 150
 
 typedef struct { int start, end; char *href; } link_t;
 typedef struct { int start, len; int16_t img, part; } line_t;   // img >= 0: this row shows (a part of) a picture
@@ -46,8 +52,9 @@ static uint8_t *head_of;        // for every character: ST_ bits (bold, web addr
 #define ST_BOLD 1               // headings, <b>: bold
 #define ST_URL  2               // a web address under a search result: green
 #define IMG_MARK 1              // in text: IMG_MARK, 'A' + picture number, '\n'
-#define MAX_IMGS 32
-typedef struct { char *url; char alt[40]; volatile int state; webimg_t im; } pimg_t;   // state 0 wait, 1 loading, 2 ok, 3 failed
+#define MAX_IMGS 72             // (a page uses up to 32, the picture search up to 72)
+#define PAGE_IMGS 32
+typedef struct { char *url; char alt[40]; volatile int state; webimg_t im; int16_t mw, mh; } pimg_t;   // mw x mh: the biggest size it gets   // state 0 wait, 1 loading, 2 ok, 3 failed
 static pimg_t imgs[MAX_IMGS];
 static int img_count;
 static volatile int img_gen;           // a new page: pictures still loading for the old one are thrown away
@@ -65,6 +72,16 @@ static char page_url[512];
 static char history[HISTORY][512];
 static int hist_n;
 static char status[96];
+
+// search tabs (like a search engine): All = FrogFind, Images + News = Bing (SafeSearch "strict")
+enum { TAB_ALL, TAB_IMAGES, TAB_NEWS, TAB_N };
+static const char *TAB_NAME[TAB_N] = {"All", "Images", "News"};
+static bool tab_focus;                 // the tabs are chosen (up at the top of the results)
+static int tab_sel;
+static enum { V_PAGE, V_GRID, V_PHOTO } view;   // a page / the picture grid / one picture big
+typedef struct { char *thumb, *page; char title[80]; char site[40]; int16_t w, h; } gres_t;   // a picture result
+static gres_t gres[MAX_IMGS];
+static int gres_n;
 
 // ------------------------------------------------------------------ downloading
 
@@ -273,7 +290,7 @@ static void put_str(const char *s) { while (*s) put_char(*s++); }
 // a picture: its own line in the text (the layout makes room for it)
 static void put_image(const char *src, const char *alt)
 {
-    if (img_count >= MAX_IMGS || text_len >= MAX_TEXT - 8) return;
+    if (img_count >= PAGE_IMGS || text_len >= MAX_TEXT - 8) return;
     char full[512];
     if (!resolve(page_url, src, full, sizeof(full))) return;
     pimg_t *m = &imgs[img_count];
@@ -282,6 +299,8 @@ static void put_image(const char *src, const char *alt)
     strlcpy(m->alt, alt ? alt : "", sizeof(m->alt));
     m->state = 0;
     m->im.px = NULL;
+    m->mw = IMG_MAX_W;
+    m->mh = IMG_MAX_H;
     int save = cur_link;
     cur_link = -1;
     last_nl = 0;
@@ -300,6 +319,7 @@ static void put_utf8(unsigned cp)
     switch (cp)
     {
     case 160: put_char(' '); return;
+    case 173: return;   // a soft hyphen: invisible
     case 8211: case 8212: case 8722: put_char('-'); return;
     case 8216: case 8217: case 8242: put_char('\''); return;
     case 8220: case 8221: case 8243: put_char('"'); return;
@@ -321,7 +341,7 @@ static int entity(const char *s)
         {"ndash", 8211}, {"rsquo", 8217}, {"lsquo", 8216}, {"rdquo", 8221}, {"ldquo", 8220}, {"hellip", 8230},
         {"copy", 169}, {"reg", 174}, {"deg", 176}, {"eacute", 233}, {"egrave", 232}, {"euml", 235}, {"auml", 228},
         {"ouml", 246}, {"uuml", 252}, {"iuml", 239}, {"ccedil", 231}, {"middot", 183}, {"bull", 8226}, {"times", 215},
-        {"euro", 8364}, {"laquo", 171}, {"raquo", 187},
+        {"euro", 8364}, {"laquo", 171}, {"raquo", 187}, {"shy", 173},
     };
     const char *semi = strchr(s, ';');
     if (!semi || semi - s > 10) { put_char('&'); return 1; }
@@ -546,8 +566,6 @@ static int span_width(int start, int len, const font_t *f)
 
 static int top_line, sel_link = -1;
 
-#define IMG_MAX_W (TEXT_W - 4)
-#define IMG_MAX_H 150
 
 // how many text rows a picture takes
 static int img_rows(int i)
@@ -651,15 +669,70 @@ static void blit(const webimg_t *im, int x, int y, int y_min, int y_max)
 static uint16_t link_col(void) { return th.light ? HEX(0x1A5FD0) : C_BLUE; }
 static uint16_t url_col(void) { return th.light ? HEX(0x188038) : HEX(0x6FD08C); }
 
+// which search tab a page is (and the words searched for), -1 = not a search
+static int search_tab_of(const char *url, char *q, int qlen)
+{
+    const char *p = NULL;
+    int t = -1;
+    if ((p = strstr(url, "frogfind.com/?q="))) { p += 16; t = TAB_ALL; }
+    else if (!strncmp(url, "about:images?q=", 15)) { p = url + 15; t = TAB_IMAGES; }
+    else if (!strncmp(url, "about:news?q=", 13)) { p = url + 13; t = TAB_NEWS; }
+    if (t >= 0 && q)
+    {
+        int n = strcspn(p, "&");
+        if (n >= qlen) n = qlen - 1;
+        memcpy(q, p, n);
+        q[n] = 0;
+        url_decode(q);
+    }
+    return t;
+}
+
+static void search_url(int tab, const char *q, char *out, int len)
+{
+    char e[300];
+    url_encode(q, e, sizeof(e));
+    if (tab == TAB_IMAGES) snprintf(out, len, "about:images?q=%s", e);
+    else if (tab == TAB_NEWS) snprintf(out, len, "about:news?q=%s&first=1", e);
+    else snprintf(out, len, "http://frogfind.com/?q=%s", e);
+}
+
+// the bar at the top. On search results: the words + the tabs All / Images / News under it
+static void draw_top(void)
+{
+    char q[128];
+    int tab = search_tab_of(page_url, q, sizeof(q));
+    gfx_rect(0, 0, SCREEN_W, 40, C_HEADER);
+    logo_mark(12, 10, 7);
+    if (net_connected()) wifi_bars(SCREEN_W - 24, 2, net_rssi(), C_ACCENT, C_LINE);
+    if (tab < 0)
+    {
+        gfx_text(24, 2, title[0] ? title : "Browser", F_BOLD_S, C_WHITE, 264);
+        gfx_round_rect(4, 19, SCREEN_W - 8, 18, 8, C_CARD);
+        gfx_text(10, 21, page_url[0] ? page_url : "about:home", F_SMALL, C_MUTED, SCREEN_W - 40);
+        return;
+    }
+    gfx_round_rect(24, 2, SCREEN_W - 56, 16, 8, C_CARD);
+    gfx_text(32, 2, q, F_SMALL, C_WHITE, SCREEN_W - 72);
+    int x = 14;
+    for (int i = 0; i < TAB_N; i++)
+    {
+        bool on = i == tab, f = tab_focus && i == tab_sel;
+        const font_t *fn = on ? F_BOLD_S : F_SMALL;
+        int w = gfx_text_width(TAB_NAME[i], fn);
+        if (f) gfx_round_rect(x - 7, 21, w + 14, 17, 8, C_ACCENT);
+        gfx_text(x, on ? 23 : 22, TAB_NAME[i], fn, f ? C_SEL_TEXT : on ? C_WHITE : C_MUTED, 0);
+        if (on && !f) gfx_rect(x - 3, 37, w + 6, 3, C_ACCENT);
+        x += w + 28;
+    }
+}
+
+#define TAB_HINT "</>: choose a tab   click: open   v: back"
+
 static void draw_browser(bool loading)
 {
     gfx_clear(C_BG);
-    gfx_rect(0, 0, SCREEN_W, 40, C_HEADER);
-    logo_mark(12, 10, 7);
-    gfx_text(24, 2, title[0] ? title : "Browser", F_BOLD_S, C_WHITE, 264);
-    gfx_round_rect(4, 19, SCREEN_W - 8, 18, 8, C_CARD);
-    gfx_text(10, 21, page_url[0] ? page_url : "about:home", F_SMALL, C_MUTED, SCREEN_W - 40);
-    if (net_connected()) wifi_bars(SCREEN_W - 24, 2, net_rssi(), C_ACCENT, C_LINE);
+    draw_top();
     if (loading)
     {
         draw_spinner(SCREEN_W / 2, 110, 16, C_ACCENT);
@@ -719,7 +792,9 @@ static void draw_browser(bool loading)
         gfx_rect(SCREEN_W - 5, TOP_Y, 3, track, C_LINE);
         gfx_rect(SCREEN_W - 5, by, 3, bh, C_ACCENT);
     }
-    draw_footer(sel_link >= 0 ? "^v: move   click: open   C: back   MENU: menu" : "^v: move   </>: page   C: back   MENU: menu");
+    if (tab_focus) draw_footer(TAB_HINT);
+    else if (top_line == 0 && search_tab_of(page_url, NULL, 0) >= 0) draw_footer("^: Images / News tabs   v: move   click: open");
+    else draw_footer(sel_link >= 0 ? "^v: move   click: open   C: back   MENU: menu" : "^v: move   </>: page   C: back   MENU: menu");
 }
 
 // ------------------------------------------------------------------ home: logo + search box (like a search engine)
@@ -731,11 +806,12 @@ static int home_row, home_col;        // 0 = the search box, 1 = the round butto
 
 static const struct { const char *label; uint32_t col; const char *mark; } SHORTCUT[] = {
     {"Wikipedia", 0xE9EDF2, "W"},
-    {"Surprise!", 0xA97CFF, "?"},
+    {"Pictures", 0x34B36A, ""},
     {"News", 0xFF9F43, "N"},
+    {"Surprise!", 0xA97CFF, "?"},
     {"Website", 0x3A8EE6, ""},
 };
-#define SHORT_N 4
+#define SHORT_N 5
 
 static void recent_load(void)
 {
@@ -804,13 +880,21 @@ static void draw_home(void)
     // the round shortcut buttons
     for (int i = 0; i < SHORT_N; i++)
     {
-        int cx = 46 + i * 76, cy = 142;
+        int cx = 32 + i * 64, cy = 142;
         bool s = home_row == 1 && home_col == i;
         if (s) gfx_circle(cx, cy, 21, C_ACCENT);
         gfx_circle(cx, cy, 18, th.light ? HEX(0xFFFFFF) : C_CARD2);
         uint16_t c = HEX(SHORTCUT[i].col);
         gfx_circle(cx, cy, 13, c);
         if (SHORTCUT[i].mark[0]) gfx_text_center(cx, cy - 8, SHORTCUT[i].mark, F_BOLD, i == 0 ? HEX(0x222831) : HEX(0xFFFFFF));
+        else if (i == 1)
+        {   // a little photo: a frame, a mountain, a sun
+            gfx_round_rect(cx - 8, cy - 6, 17, 13, 2, HEX(0xFFFFFF));
+            gfx_rect(cx - 6, cy - 4, 13, 9, c);
+            gfx_triangle(cx - 6, cy + 5, cx - 1, cy - 2, cx + 4, cy + 5, HEX(0xFFFFFF));
+            gfx_triangle(cx + 1, cy + 5, cx + 4, cy + 1, cx + 7, cy + 5, HEX(0xFFFFFF));
+            gfx_circle(cx + 4, cy - 1, 2, HEX(0xFFE07A));
+        }
         else
         {   // a little globe
             gfx_circle(cx, cy, 8, HEX(0xFFFFFF));
@@ -847,6 +931,8 @@ static void free_page(void)
     img_gen++;
     for (int i = 0; i < img_count; i++) { free(imgs[i].url); free(imgs[i].im.px); imgs[i].url = NULL; imgs[i].im.px = NULL; }
     img_count = 0;
+    for (int i = 0; i < gres_n; i++) { free(gres[i].thumb); free(gres[i].page); }
+    gres_n = 0;
     xSemaphoreGive(img_mx);
 }
 
@@ -859,16 +945,16 @@ static void img_task(void *arg)
         vTaskDelay(pdMS_TO_TICKS(80));
         if (page_loading) continue;
         char url[512];
-        int idx = -1, gen;
+        int idx = -1, gen, mw = IMG_MAX_W, mh = IMG_MAX_H;
         xSemaphoreTake(img_mx, portMAX_DELAY);
         gen = img_gen;
         for (int i = 0; i < img_count; i++)
-            if (imgs[i].state == 0 && imgs[i].url) { idx = i; strlcpy(url, imgs[i].url, sizeof(url)); imgs[i].state = 1; break; }
+            if (imgs[i].state == 0 && imgs[i].url) { idx = i; strlcpy(url, imgs[i].url, sizeof(url)); mw = imgs[i].mw; mh = imgs[i].mh; imgs[i].state = 1; break; }
         xSemaphoreGive(img_mx);
         if (idx < 0) continue;
         ESP_LOGI(TAG, "picture %d: %.120s", idx, url);
         webimg_t im = {0};
-        bool ok = webimg_get(url, IMG_MAX_W, IMG_MAX_H, download_image, &im);
+        bool ok = webimg_get(url, mw, mh, download_image, &im);
         if (ok && (im.w < 24 || im.h < 16)) { ok = false; free(im.px); im.px = NULL; }   // a tiny icon: not worth a row
         xSemaphoreTake(img_mx, portMAX_DELAY);
         if (gen == img_gen && idx < img_count)
@@ -921,12 +1007,11 @@ static void search_with(const char *fmt, const char *title_txt, const char *sub,
     open_url(u, true);
 }
 
-static void search_for(const char *q)
+static void search_for(const char *q, int tab)
 {
-    char e[300], u[512];
+    char u[512];
     recent_add(q);
-    url_encode(q, e, sizeof(e));
-    snprintf(u, sizeof(u), "http://frogfind.com/?q=%s", e);
+    search_url(tab, q, u, sizeof(u));
     open_url(u, true);
 }
 
@@ -959,13 +1044,19 @@ static void go_home(void)
     strlcpy(title, "Browser", sizeof(title));
     strlcpy(page_url, "about:home", sizeof(page_url));
     at_home = true;
+    view = V_PAGE;
+    tab_focus = false;
 }
 
 static bool force_reload;   // "Reload": don't take the saved page
 
+static void images_open(void);
+static void news_open(void);
+
 static void open_url(const char *url, bool remember)
 {
-    if (!strncmp(url, "about:", 6) && strcmp(url, "about:home"))
+    bool virt = !strncmp(url, "about:images?", 13) || !strncmp(url, "about:news?", 11);   // our Images / News tabs
+    if (!strncmp(url, "about:", 6) && strcmp(url, "about:home") && !virt)
     {
         special(url);
         return;
@@ -981,7 +1072,15 @@ static void open_url(const char *url, bool remember)
         return;
     }
     at_home = false;
+    tab_focus = false;
+    view = V_PAGE;
     strlcpy(page_url, url, sizeof(page_url));
+    if (virt)
+    {
+        if (url[6] == 'i') images_open();
+        else news_open();
+        return;
+    }
     snprintf(status, sizeof(status), "Loading %.80s", url);
     draw_browser(true);
     lcd_flush();
@@ -1073,6 +1172,494 @@ static void move_up(void)
     else if (!link_visible(sel_link)) sel_link = -1;
 }
 
+// ------------------------------------------------------------------ Images + News tabs (Bing, SafeSearch strict)
+
+#define TILE_W 100
+#define TILE_H 72
+#define GRID_ROWS 2
+#define GRID_GAP 5
+#define BING_PAGE 36
+
+static char g_q[128];                  // the words of the picture search
+static int g_sel, g_top;               // the chosen picture, the first row on the screen
+static bool g_more;                    // Bing may have more pictures
+static char g_last_url[512];           // coming back to the same search: the same picture is chosen again
+static int g_last_sel;
+static webimg_t ph;                    // the big picture
+static int ph_k = -1;
+
+// "&quot;" "&amp;" ... in an attribute -> the characters
+static void unescape_html(char *s)
+{
+    static const struct { const char *e; char c; } E[] = {{"&quot;", '"'}, {"&amp;", '&'}, {"&#39;", '\''}, {"&lt;", '<'}, {"&gt;", '>'}};
+    char *o = s;
+    while (*s)
+    {
+        bool done = false;
+        if (*s == '&')
+            for (size_t i = 0; i < sizeof(E) / sizeof(E[0]); i++)
+                if (!strncmp(s, E[i].e, strlen(E[i].e))) { *o++ = E[i].c; s += strlen(E[i].e); done = true; break; }
+        if (!done) *o++ = *s++;
+    }
+    *o = 0;
+}
+
+// a "key":"text" value from Bing's little JSON (\" \/ é ...). Bing's bold marks and soft hyphens are left out
+static bool json_str(const char *j, const char *key, char *out, int n)
+{
+    char k[24];
+    snprintf(k, sizeof(k), "\"%s\":\"", key);
+    const char *p = strstr(j, k);
+    if (!p) return false;
+    p += strlen(k);
+    int o = 0;
+    while (*p && *p != '"' && o < n - 5)
+    {
+        unsigned cp = (unsigned char)*p++;
+        if (cp == '\\' && *p)
+        {
+            char c = *p++;
+            if (c == 'u' && hexval(p[0]) >= 0 && hexval(p[1]) >= 0 && hexval(p[2]) >= 0 && hexval(p[3]) >= 0)
+            {
+                cp = hexval(p[0]) << 12 | hexval(p[1]) << 8 | hexval(p[2]) << 4 | hexval(p[3]);
+                p += 4;
+            }
+            else cp = c == 'n' || c == 't' ? ' ' : (unsigned char)c;
+            if (cp == 0xAD || (cp >= 0xE000 && cp <= 0xF8FF)) continue;
+            if (cp < 0x80) out[o++] = cp;
+            else if (cp < 0x800) { out[o++] = 0xC0 | (cp >> 6); out[o++] = 0x80 | (cp & 63); }
+            else { out[o++] = 0xE0 | (cp >> 12); out[o++] = 0x80 | ((cp >> 6) & 63); out[o++] = 0x80 | (cp & 63); }
+            continue;
+        }
+        if (cp == 0xC2 && (unsigned char)*p == 0xAD) { p++; continue; }   // a soft hyphen (UTF-8)
+        if (cp == 0xEE && (unsigned char)p[0] == 0x80 && ((unsigned char)p[1] == 0x80 || (unsigned char)p[1] == 0x81)) { p += 2; continue; }   // Bing's bold marks
+        out[o++] = cp;
+    }
+    out[o] = 0;
+    return o > 0;
+}
+
+// the picture results of one Bing page -> gres[] + imgs[] (the small pictures load in the picture task)
+static int grid_parse(const char *h)
+{
+    int added = 0;
+    char *m = heap_caps_malloc(4096, MALLOC_CAP_SPIRAM);
+    if (!m) return 0;
+    const char *p = h;
+    while ((p = strstr(p, "class=\"iusc\"")) && gres_n < MAX_IMGS)
+    {
+        p += 12;
+        const char *tag_close = strchr(p, '>');
+        const char *mv = strstr(p, " m=\"");
+        if (!tag_close || !mv || mv > tag_close) continue;
+        mv += 4;
+        const char *me = strchr(mv, '"');
+        if (!me || me - mv >= 4096) continue;
+        memcpy(m, mv, me - mv);
+        m[me - mv] = 0;
+        unescape_html(m);
+        char turl[300], purl[400], t[80];
+        if (!json_str(m, "turl", turl, sizeof(turl)) || strncmp(turl, "http", 4)) continue;
+        if (!json_str(m, "purl", purl, sizeof(purl))) purl[0] = 0;
+        if (!json_str(m, "t", t, sizeof(t))) t[0] = 0;
+        // the size of the real picture (in the link after it): "exph=1414&amp;expw=2121"
+        int w = 0, hh = 0;
+        const char *e = strstr(me, "expw=");
+        if (e && e < tag_close) w = atoi(e + 5);
+        e = strstr(me, "exph=");
+        if (e && e < tag_close) hh = atoi(e + 5);
+        gres_t *g = &gres[gres_n];
+        char u[400];
+        snprintf(u, sizeof(u), "%s&w=%d&h=%d&c=7", turl, TILE_W, TILE_H);   // Bing makes the small picture just the right size
+        g->thumb = strdup(turl);
+        g->page = strdup(purl);
+        pimg_t *im = &imgs[gres_n];
+        im->url = strdup(u);
+        if (!g->thumb || !g->page || !im->url) { free(g->thumb); free(g->page); free(im->url); im->url = NULL; break; }
+        strlcpy(g->title, t, sizeof(g->title));
+        // the website's name: "https://www.example.com/x" -> "example.com"
+        const char *s = strstr(purl, "://");
+        s = s ? s + 3 : purl;
+        if (!strncmp(s, "www.", 4)) s += 4;
+        int sl = strcspn(s, "/?#");
+        snprintf(g->site, sizeof(g->site), "%.*s", sl < 39 ? sl : 39, s);
+        g->w = w;
+        g->h = hh;
+        im->alt[0] = 0;
+        im->state = 0;
+        im->im.px = NULL;
+        im->mw = TILE_W;
+        im->mh = TILE_H;
+        gres_n++;
+        img_count = gres_n;
+        added++;
+        p = tag_close;
+    }
+    free(m);
+    return added;
+}
+
+static bool grid_fetch(void)
+{
+    char e[300], u[512], *html = NULL, ctype[48], final[512];
+    int len = 0, st = 200;
+    url_encode(g_q, e, sizeof(e));
+    snprintf(u, sizeof(u), "https://www.bing.com/images/async?q=%s&first=%d&count=%d&adlt=strict&mmasync=1", e, gres_n, BING_PAGE);
+    page_loading = true;
+    if (!webpage_get(u, &html, &len, final, sizeof(final), ctype, sizeof(ctype)))
+    {
+        st = download(u, &html, &len, NULL, 0, NULL, 0);
+        if (st == 200 && html && len > 2000) webpage_put(u, html, len, u, "text/html");
+    }
+    page_loading = false;
+    int added = 0;
+    if (st == 200 && html)
+    {
+        xSemaphoreTake(img_mx, portMAX_DELAY);
+        added = grid_parse(html);
+        xSemaphoreGive(img_mx);
+    }
+    free(html);
+    g_more = added > 0 && gres_n < MAX_IMGS;
+    ESP_LOGI(TAG, "pictures of '%s': %d more, %d in all", g_q, added, gres_n);
+    return st == 200;
+}
+
+static void images_open(void)
+{
+    search_tab_of(page_url, g_q, sizeof(g_q));
+    free_page();
+    text_len = line_count = 0;
+    top_line = 0;
+    sel_link = -1;
+    g_sel = g_top = 0;
+    g_more = true;
+    title[0] = 0;
+    snprintf(status, sizeof(status), "Looking for pictures of %.60s", g_q);
+    draw_browser(true);
+    lcd_flush();
+    bool ok = grid_fetch();
+    if (!gres_n)
+    {
+        static char msg[600];
+        snprintf(msg, sizeof(msg), "<title>Images</title><h2>%s</h2><p>%s</p><a href='about:home'>Home</a>",
+                 ok ? "No pictures found" : "Can't reach the picture search",
+                 ok ? "Try other words, or fewer words." : "Is the WiFi working? Try again in a moment.");
+        show_html(msg, strlen(msg), false);
+        view = V_PAGE;
+        return;
+    }
+    if (!strcmp(g_last_url, page_url))   // came back: the same picture is chosen again
+    {
+        while (g_last_sel >= gres_n && g_more) grid_fetch();
+        if (g_last_sel < gres_n) g_sel = g_last_sel;
+    }
+    g_last_sel = g_sel;
+    g_top = g_sel / 3 > 0 ? g_sel / 3 - 1 : 0;
+    strlcpy(g_last_url, page_url, sizeof(g_last_url));
+    view = V_GRID;
+}
+
+static void draw_grid(void)
+{
+    gfx_clear(C_BG);
+    draw_top();
+    for (int r = 0; r < GRID_ROWS; r++)
+        for (int c = 0; c < 3; c++)
+        {
+            int k = (g_top + r) * 3 + c;
+            if (k >= gres_n) continue;
+            int x = GRID_GAP + c * (TILE_W + GRID_GAP), y = TOP_Y + r * (TILE_H + 4);
+            if (k == g_sel && !tab_focus) gfx_round_rect(x - 3, y - 3, TILE_W + 6, TILE_H + 6, 6, C_ACCENT);
+            pimg_t *m = &imgs[k];
+            if (m->state == 2 && m->im.px) blit(&m->im, x + (TILE_W - m->im.w) / 2, y + (TILE_H - m->im.h) / 2, 0, SCREEN_H);
+            else
+            {
+                gfx_round_rect(x, y, TILE_W, TILE_H, 6, C_CARD);
+                gfx_text_center(x + TILE_W / 2, y + TILE_H / 2 - 8, m->state == 3 ? "\U0001F5BC" : "...", F_SMALL, C_DIM);
+            }
+        }
+    // the chosen picture: its name and website
+    int iy = TOP_Y + GRID_ROWS * (TILE_H + 4);
+    if (g_sel < gres_n)
+    {
+        gfx_text(6, iy, gres[g_sel].title[0] ? gres[g_sel].title : "(no name)", F_SMALL, C_WHITE, SCREEN_W - 12);
+        gfx_text(6, iy + 14, gres[g_sel].site, F_SMALL, url_col(), SCREEN_W - 70);
+        char n[16];
+        snprintf(n, sizeof(n), "%d / %d%s", g_sel + 1, gres_n, g_more ? "+" : "");
+        gfx_text(SCREEN_W - 6 - gfx_text_width(n, F_SMALL), iy + 14, n, F_SMALL, C_DIM, 0);
+    }
+    // scroll bar
+    int rows = (gres_n + 2) / 3;
+    if (rows > GRID_ROWS)
+    {
+        int track = GRID_ROWS * (TILE_H + 4) - 4, bh = track * GRID_ROWS / rows;
+        int by = TOP_Y + (track - bh) * g_top / (rows - GRID_ROWS);
+        gfx_rect(SCREEN_W - 3, TOP_Y, 2, track, C_LINE);
+        gfx_rect(SCREEN_W - 3, by, 2, bh, C_ACCENT);
+    }
+    draw_footer(tab_focus ? TAB_HINT : "move: choose   click: see it big   C: back   MENU: menu");
+}
+
+// the big picture: Bing makes it just the right size too (the real one can be huge, or WEBP)
+static void photo_url(int k, int max_w, int max_h, char *out, int len)
+{
+    int w = gres[k].w, h = gres[k].h;
+    if (w > 0 && h > 0)
+    {
+        float s = (float)max_w / w;
+        if (h * s > max_h) s = (float)max_h / h;
+        if (s > 1) s = 1;
+        int tw = w * s + 0.5f, th_ = h * s + 0.5f;
+        snprintf(out, len, "%s&w=%d&h=%d&c=7", gres[k].thumb, tw > 8 ? tw : 8, th_ > 8 ? th_ : 8);
+    }
+    else snprintf(out, len, "%s&w=%d", gres[k].thumb, max_w);
+}
+
+#define PH_W 316
+#define PH_H 184
+
+static void photo_load(int k)
+{
+    free(ph.px);
+    ph.px = NULL;
+    ph_k = k;
+    char u[512];
+    photo_url(k, PH_W, PH_H, u, sizeof(u));
+    gfx_rect(0, 0, SCREEN_W, PH_H + 4, HEX(0x000000));
+    draw_spinner(SCREEN_W / 2, PH_H / 2, 16, C_ACCENT);
+    lcd_flush();
+    if (!webimg_get(u, PH_W, PH_H, download_image, &ph)) { ph.px = NULL; toast("Can't load this picture"); }
+}
+
+static void draw_photo(void)
+{
+    gfx_clear(HEX(0x000000));
+    if (ph.px) blit(&ph, (SCREEN_W - ph.w) / 2, 2 + (PH_H - ph.h) / 2, 0, PH_H + 4);
+    else gfx_text_center(SCREEN_W / 2, PH_H / 2 - 8, "\U0001F5BC  (can't show this one)", F_SMALL, HEX(0x8A93A6));
+    gres_t *g = &gres[ph_k];
+    int y = PH_H + 5;
+    gfx_text(6, y, g->title[0] ? g->title : "(no name)", F_BOLD_S, HEX(0xFFFFFF), SCREEN_W - 12);
+    gfx_text(6, y + 15, g->site, F_SMALL, HEX(0x6FD08C), SCREEN_W - 120);
+    char n[24];
+    if (g->w) snprintf(n, sizeof(n), "%dx%d  %d/%d", g->w, g->h, ph_k + 1, gres_n);
+    else snprintf(n, sizeof(n), "%d/%d", ph_k + 1, gres_n);
+    gfx_text(SCREEN_W - 6 - gfx_text_width(n, F_SMALL), y + 15, n, F_SMALL, HEX(0x8A93A6), 0);
+    draw_footer("</>: next   click: website   MODE: save   C: back");
+}
+
+// MODE: keep the picture (a bigger one, up to 1024 x 768) in /sd/pictures/web for the Media Player
+static void photo_save(void)
+{
+    if (!sd_ok() && !sd_mount()) { toast("No SD card"); return; }
+    show_message("Saving...", "Putting it in your Pictures", NULL, C_ACCENT, 0);
+    char u[512], path[64];
+    photo_url(ph_k, 1024, 768, u, sizeof(u));
+    char *buf = NULL;
+    int len = 0;
+    int st = download_image(u, &buf, &len);
+    if (st == 200 && buf && len > 100 && (uint8_t)buf[0] == 0xFF && (uint8_t)buf[1] == 0xD8)
+    {
+        mkdir("/sd/pictures", 0775);
+        mkdir("/sd/pictures/web", 0775);
+        snprintf(path, sizeof(path), "/sd/pictures/web/web_%08lX.jpg", (unsigned long)web_hash(gres[ph_k].thumb));
+        FILE *f = fopen(path, "wb");
+        bool ok = f && fwrite(buf, 1, len, f) == (size_t)len;
+        if (f) fclose(f);
+        toast(ok ? "Saved! Media Player > Pictures > web" : "Can't write on the SD card");
+    }
+    else toast("Can't download this picture");
+    free(buf);
+}
+
+static void grid_keep_visible(void)
+{
+    int row = g_sel / 3;
+    if (row < g_top) g_top = row;
+    if (row >= g_top + GRID_ROWS) g_top = row - GRID_ROWS + 1;
+    // near the end: ask Bing for more
+    if (g_more && row >= (gres_n - 1) / 3 - 1)
+    {
+        int iy = TOP_Y + GRID_ROWS * (TILE_H + 4);
+        gfx_rect(0, iy, SCREEN_W, 28, C_BG);
+        gfx_text(6, iy + 6, "Loading more pictures...", F_SMALL, C_MUTED, 0);
+        lcd_flush();
+        grid_fetch();
+    }
+}
+
+static void grid_input(input_event_t ev)
+{
+    if (ev == EV_LEFT && g_sel > 0) { g_sel--; snd_move(); grid_keep_visible(); }
+    if (ev == EV_RIGHT && g_sel < gres_n - 1) { g_sel++; snd_move(); grid_keep_visible(); }
+    if (ev == EV_DOWN || ev == EV_OPTION)
+    {
+        if (g_sel + 3 < gres_n) g_sel += 3;
+        else if (g_sel / 3 < (gres_n - 1) / 3) g_sel = gres_n - 1;
+        else return;
+        snd_move();
+        grid_keep_visible();
+    }
+    if (ev == EV_UP)
+    {
+        if (g_sel >= 3) { g_sel -= 3; snd_move(); grid_keep_visible(); }
+        else { tab_focus = true; tab_sel = TAB_IMAGES; snd_move(); }
+    }
+    g_last_sel = g_sel;
+    if (ev == EV_SELECT && g_sel < gres_n) { snd_select(); view = V_PHOTO; photo_load(g_sel); }
+}
+
+static void photo_input(input_event_t ev)
+{
+    if (ev == EV_LEFT || ev == EV_RIGHT)
+    {
+        int k = ph_k + (ev == EV_RIGHT ? 1 : -1);
+        if (k < 0 || k >= gres_n) return;
+        snd_move();
+        g_sel = g_last_sel = k;
+        grid_keep_visible();
+        photo_load(k);
+    }
+    if (ev == EV_SELECT && gres[ph_k].page && gres[ph_k].page[0])
+    {
+        snd_select();
+        char u[512];
+        strlcpy(u, gres[ph_k].page, sizeof(u));
+        free(ph.px);
+        ph.px = NULL;
+        open_url(u, true);   // (C on that page comes back to the pictures)
+        return;
+    }
+    if (ev == EV_OPTION) { snd_select(); photo_save(); }
+    if (ev == EV_STOP || ev == EV_START) { snd_back(); free(ph.px); ph.px = NULL; view = V_GRID; }
+}
+
+// News: Bing's news cards -> a simple page (title link, newspaper, a few lines)
+static int news_cat(char *o, int n, int cap, const char *s, int len)
+{
+    for (int i = 0; i < len && n < cap - 1; i++)
+    {
+        if ((uint8_t)s[i] == 0xC2 && i + 1 < len && (uint8_t)s[i + 1] == 0xAD) { i++; continue; }
+        o[n++] = s[i] == '\n' || s[i] == '\r' ? ' ' : s[i];
+    }
+    o[n] = 0;
+    return n;
+}
+
+// the value of attribute name="..." between p and end (still HTML-escaped)
+static int news_attr(const char *p, const char *end, const char *name, const char **v)
+{
+    char k[24];
+    snprintf(k, sizeof(k), " %s=\"", name);
+    const char *a = strstr(p, k);
+    if (!a || a > end) return 0;
+    a += strlen(k);
+    const char *e = strchr(a, '"');
+    if (!e) return 0;
+    *v = a;
+    return e - a;
+}
+
+static int news_parse(const char *h, char *o, int n, int cap, int *count)
+{
+    const char *p = h;
+    while ((p = strstr(p, "class=\"news-card newsitem")) && n < cap - 3000)
+    {
+        const char *next = strstr(p + 10, "class=\"news-card newsitem");
+        const char *end = next ? next : p + strlen(p);
+        const char *tag_close = strchr(p, '>');
+        const char *t, *u, *a;
+        int tl = news_attr(p, tag_close, "data-title", &t), ul = news_attr(p, tag_close, "data-url", &u);
+        int al = news_attr(p, tag_close, "data-author", &a);
+        p = end;
+        if (!tl || !ul) continue;
+        n = news_cat(o, n, cap, "<p><a href=\"", 12);
+        n = news_cat(o, n, cap, u, ul);
+        n = news_cat(o, n, cap, "\"><b>", 5);
+        n = news_cat(o, n, cap, t, tl);
+        n = news_cat(o, n, cap, "</b></a><br>", 12);
+        if (al) { n = news_cat(o, n, cap, "<font size=1>", 13); n = news_cat(o, n, cap, a, al); n = news_cat(o, n, cap, "</font><br>", 11); }
+        const char *sd = strstr(tag_close, "class=\"snippet\"");
+        if (sd && sd < end && (sd = strchr(sd, '>')))
+        {
+            const char *se = strstr(sd, "</div>");
+            if (se && se < end) n = news_cat(o, n, cap, sd + 1, se - sd - 1 < 400 ? se - sd - 1 : 400);
+        }
+        n = news_cat(o, n, cap, "</p>", 4);
+        (*count)++;
+    }
+    return n;
+}
+
+static void news_open(void)
+{
+    char q[128], e[300], u[512];
+    search_tab_of(page_url, q, sizeof(q));
+    const char *f = strstr(page_url, "&first=");
+    int first = f ? atoi(f + 7) : 1;
+    if (first < 1) first = 1;
+    snprintf(status, sizeof(status), "Looking for news about %.60s", q);
+    draw_browser(true);
+    lcd_flush();
+    url_encode(q, e, sizeof(e));
+    int cap = 48 * 1024, n = 0, count = 0;
+    char *o = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
+    if (!o) return;
+    n = snprintf(o, cap, "<title>News</title>");
+    page_loading = true;
+    for (int round = 0; round < 2; round++)   // Bing gives about 6 at a time: ask twice
+    {
+        char *html = NULL;
+        int len = 0, before = count;
+        snprintf(u, sizeof(u), "https://www.bing.com/news/infinitescrollajax?q=%s&InfiniteScroll=1&first=%d&adlt=strict", e, first);
+        int st = download(u, &html, &len, NULL, 0, NULL, 0);
+        if (st == 200 && html) n = news_parse(html, o, n, cap, &count);
+        free(html);
+        if (count == before) break;
+        first += count - before;
+    }
+    page_loading = false;
+    if (count)
+    {
+        char more[400];
+        snprintf(more, sizeof(more), "<p><a href=\"about:news?q=%s&first=%d\">More news &gt;</a></p>", e, first);
+        n = news_cat(o, n, cap, more, strlen(more));
+    }
+    else
+    {
+        static const char *none = "<h2>No news found</h2><p>Try other words, or check the WiFi.</p><a href='about:home'>Home</a>";
+        n = news_cat(o, n, cap, none, strlen(none));
+    }
+    show_html(o, n, false);
+    free(o);
+}
+
+// the tabs are chosen: left / right = which one, click = open it
+static void tab_input(input_event_t ev)
+{
+    if (ev == EV_LEFT && tab_sel > 0) { tab_sel--; snd_move(); }
+    if (ev == EV_RIGHT && tab_sel < TAB_N - 1) { tab_sel++; snd_move(); }
+    if (ev == EV_DOWN || ev == EV_STOP)
+    {
+        tab_focus = false;
+        snd_move();
+        if (view == V_PAGE) first_visible_link();
+    }
+    if (ev == EV_SELECT)
+    {
+        snd_select();
+        tab_focus = false;
+        char q[128], u[512];
+        int cur = search_tab_of(page_url, q, sizeof(q));
+        if (tab_sel != cur && cur >= 0)
+        {
+            search_url(tab_sel, q, u, sizeof(u));
+            open_url(u, true);
+        }
+        else if (view == V_PAGE) first_visible_link();
+    }
+}
+
 // ------------------------------------------------------------------ the app
 
 static void menu(void)
@@ -1083,6 +1670,8 @@ static void menu(void)
     while (1)
     {
         if (at_home) draw_home();
+        else if (view == V_GRID) draw_grid();
+        else if (view == V_PHOTO) draw_photo();
         else draw_browser(false);
         gfx_round_rect(40, 40, 240, 30 + n * 22, 12, C_CARD);
         gfx_text_center(SCREEN_W / 2, 46, "MENU", F_BOLD_S, C_ACCENT);
@@ -1136,13 +1725,19 @@ static void menu(void)
 static void home_click(void)
 {
     if (home_row == 0) { special("about:search"); return; }
-    if (home_row == 2) { char q[48]; strlcpy(q, recent[home_col], sizeof(q)); search_for(q); return; }
+    if (home_row == 2) { char q[48]; strlcpy(q, recent[home_col], sizeof(q)); search_for(q, TAB_ALL); return; }
     switch (home_col)
     {
     case 0: special("about:wiki"); break;
-    case 1: open_url("https://en.m.wikipedia.org/wiki/Special:Random", true); break;
+    case 1:
+    {
+        char q[128];
+        if (ask("PICTURES", "Pictures of what?", q, sizeof(q), "puppies")) search_for(q, TAB_IMAGES);
+        break;
+    }
     case 2: open_url("http://68k.news/", true); break;
-    case 3: special("about:url"); break;
+    case 3: open_url("https://en.m.wikipedia.org/wiki/Special:Random", true); break;
+    case 4: special("about:url"); break;
     }
 }
 
@@ -1197,15 +1792,40 @@ void browser_app(void)
         {
             xSemaphoreTake(img_mx, portMAX_DELAY);
             img_new = false;
-            relayout_keep();
+            if (view == V_PAGE) relayout_keep();
             xSemaphoreGive(img_mx);
         }
-        draw_browser(false);
+        if (view == V_PHOTO) draw_photo();
+        else if (view == V_GRID) draw_grid();
+        else draw_browser(false);
         draw_toast();
         lcd_flush();
         input_event_t ev = get_input();
+        if (view == V_PHOTO)
+        {
+            photo_input(ev);
+            vTaskDelay(pdMS_TO_TICKS(15));
+            continue;
+        }
+        if (tab_focus)
+        {
+            tab_input(ev);
+            if (ev == EV_START) { snd_select(); menu(); }
+            vTaskDelay(pdMS_TO_TICKS(15));
+            continue;
+        }
+        if (view == V_GRID)
+        {
+            grid_input(ev);
+            if (ev != EV_START && ev != EV_STOP) ev = EV_NONE;   // (the grid used the rest)
+        }
         if (ev == EV_DOWN) move_down();
-        if (ev == EV_UP) move_up();
+        if (ev == EV_UP)
+        {
+            int s0 = sel_link, t0 = top_line, tab = search_tab_of(page_url, NULL, 0);
+            move_up();
+            if (tab >= 0 && s0 == sel_link && t0 == top_line) { tab_focus = true; tab_sel = tab; sel_link = -1; snd_move(); }   // at the top: the tabs
+        }
         if (ev == EV_RIGHT || ev == EV_OPTION) { scroll_by(VIS_LINES - 1); first_visible_link(); snd_move(); }   // page down
         if (ev == EV_LEFT) { scroll_by(-(VIS_LINES - 1)); first_visible_link(); snd_move(); }                   // page up
         if (ev == EV_SELECT && sel_link >= 0)
