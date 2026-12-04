@@ -1,6 +1,6 @@
 # Shared flash layout for the all-in-one device (16 MB)
 # (2026-12: the music player and DOOM slots got smaller and the SoundFont got lighter,
-#  to make room for the Retro Games players and Wolfenstein 3D)
+#  to make room for the Retro Games players and Wolfenstein 3D; the Games app got more room too)
 # Name,     Type, SubType, Offset,   Size
 nvs,        data, nvs,     0x9000,   0x4000
 otadata,    data, ota,     0xD000,   0x2000
@@ -10,9 +10,9 @@ launcher,   app,  ota_0,   0x110000, 0x180000
 prboom-go,  app,  ota_1,   0x290000, 0x100000
 player,     app,  ota_2,   0x390000, 0x1C0000
 soundfont,  data, 0x40,    0x550000, 0x4A0000
-games,      app,  ota_3,   0x9F0000, 0x100000
-station,    app,  ota_4,   0xAF0000, 0x1A0000
-retro-core, app,  ota_5,   0xC90000, 0x110000
-gwenesis,   app,  ota_6,   0xDA0000, 0x110000
-wolf3d,     app,  ota_7,   0xEB0000, 0x120000
+games,      app,  ota_3,   0x9F0000, 0x170000
+station,    app,  ota_4,   0xB60000, 0x1A0000
+retro-core, app,  ota_5,   0xD00000, 0x110000
+gwenesis,   app,  ota_6,   0xE10000, 0x110000
+wolf3d,     app,  ota_7,   0xF20000, 0xB0000
 storage,    data, spiffs,  0xFD0000, 0x30000

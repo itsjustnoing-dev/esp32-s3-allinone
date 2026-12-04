@@ -48,10 +48,10 @@ $parts = @{
     "player" = @("0x390000", "$player\build\music_player.bin")
     "soundfont" = @("0x550000", $sf2)
     "games"  = @("0x9F0000", "$games\build\games.bin")
-    "retro"  = @("0xC90000", "$doom\retro-core\build\retro-core.bin", "0xDA0000", "$doom\gwenesis\build\gwenesis.bin")
-    "wolf3d" = @("0xEB0000", "$wolf\build\wolf3d.bin")
+    "retro"  = @("0xD00000", "$doom\retro-core\build\retro-core.bin", "0xE10000", "$doom\gwenesis\build\gwenesis.bin")
+    "wolf3d" = @("0xF20000", "$wolf\build\wolf3d.bin")
     # the emoji pictures (common\emoji\emoji.bin) live at the end of that slot: 0x1F0000 (up to 640 KB)
-    "station" = @("0xAF0000", "$station\build\station.bin", "0x110000", "$station\main\codepack.bin", "0x1F0000", "$root\common\emoji\emoji.bin")
+    "station" = @("0xB60000", "$station\build\station.bin", "0x110000", "$station\main\codepack.bin", "0x1F0000", "$root\common\emoji\emoji.bin")
     "emoji"  = @("0x1F0000", "$root\common\emoji\emoji.bin")
     # the ESP32-S3-CAM board, on its OWN port:  .\allinone.ps1 flash COM7 cam
     "cam"    = @("0x0", "$cam\build\bootloader\bootloader.bin",
