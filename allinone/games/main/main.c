@@ -52,6 +52,8 @@ static const game_t games[] = {
     {"Air Hockey", "Score in the other goal: CPU or 2 players", "hockey", "Wins vs CPU: %d", game_hockey, 42, 0x2B8CD9, T_ACT | T_2P, true, NULL},
     {"Quick Draw", "Wait for DRAW!, then be the fastest", "quickms", "Fastest: %d ms", game_quickdraw, 44, 0xB8863B, T_2P | T_ACT, true, NULL},
     {"DOOM", "DOOM / DOOM II / Freedoom from the SD card", NULL, NULL, NULL, 0, 0x5A1414, T_ACT, false, NULL},
+    {"Wolfenstein 3D", "The classic 3D maze shooter (game files on the SD card)", NULL, NULL, NULL, 52, 0x3E4A34, T_ACT, true, "Wolf 3D"},
+    {"Retro Games", "NES, Game Boy, Sega, SNES... from the SD card", NULL, NULL, NULL, 51, 0x5A2FA8, T_ACT | T_FUN, true, "Retro"},
     {"Blocks", "Stack falling blocks, clear full rows", "blocks", "Best: %d", game_blocks, 1, 0x5B3FA8, T_PUZ | T_ACT, false, NULL},
     {"Snake", "Eat, grow longer, don't bite yourself", "snake", "Best: %d", game_snake, 2, 0x1F7A4A, T_ACT, false, NULL},
     {"Mines", "Find every safe square", "mines", "Best time: %d s", game_mines, 3, 0x4A5568, T_PUZ, false, NULL},
@@ -392,6 +394,21 @@ static void icon(int i, int cx, int cy, uint16_t fg, uint16_t bg)
         gfx_triangle(cx - 5, cy - 16, cx + 5, cy - 16, cx, cy - 8, HEX(0xFF3048));
         break;
     }
+    case 51: // Retro Games: an old game controller with a cable
+        gfx_rect(cx - 1, cy - 16, 2, 8, HEX(0x303030));
+        gfx_round_rect(cx - 16, cy - 8, 32, 17, 4, HEX(0xD8D8DC));
+        gfx_rect(cx - 16, cy - 8, 32, 4, HEX(0x9A9AA4));
+        gfx_rect(cx - 12, cy, 8, 2, HEX(0x101010)); gfx_rect(cx - 9, cy - 3, 2, 8, HEX(0x101010));
+        gfx_circle(cx + 6, cy + 2, 3, HEX(0xE02030)); gfx_circle(cx + 12, cy + 1, 3, HEX(0xE02030));
+        gfx_rect(cx - 3, cy + 3, 5, 2, HEX(0x505050));
+        break;
+    case 52: // Wolfenstein 3D: a stone wall with a blue door
+        gfx_rect(cx - 16, cy - 12, 32, 24, HEX(0x6E6E78));
+        for (int r = 0; r < 4; r++)
+            for (int k = 0; k < 4; k++)
+                gfx_rect(cx - 16 + k * 8 + (r & 1) * 4, cy - 12 + r * 6, 7, 5, HEX(((r * 3 + k) & 1) ? 0x8A8A96 : 0x7A7A86));
+        gfx_rect(cx - 6, cy - 8, 12, 20, HEX(0x2A8A9A)); gfx_rect(cx - 1, cy - 8, 2, 20, HEX(0x1A6070));
+        break;
     case 50: // Fizz Tap: a fizzy glass with foam and a straw
         gfx_rect(cx + 3, cy - 17, 2, 12, HEX(0xFF5A8A));
         gfx_triangle(cx - 10, cy - 8, cx + 10, cy - 8, cx + 7, cy + 14, HEX(0x6A2C10));
@@ -540,7 +557,19 @@ static void draw_menu(void)
 static void run_game(const game_t *g)
 {
     score_save(last_key, (int)(g - list));
-    if (!g->run) { launch_partition("prboom-go", "DOOM"); return; }
+    if (!g->run)   // these are other programs on the flash
+    {
+        if (!strcmp(g->name, "Wolfenstein 3D")) launch_partition("wolf3d", "Wolfenstein 3D");
+        else if (!strcmp(g->name, "Retro Games"))
+        {
+            // the console + game picker is in the Boot Manager: it opens it right away
+            nvs_handle_t h;
+            if (nvs_open("bootmenu", NVS_READWRITE, &h) == ESP_OK) { nvs_set_i32(h, "goto_retro", 1); nvs_commit(h); nvs_close(h); }
+            exit_to_bootmenu();
+        }
+        else launch_partition("prboom-go", "DOOM");
+        return;
+    }
     help_current = g->name;
     help_color = mix(g->color, 420);
     help_first_time(g->name, help_color);

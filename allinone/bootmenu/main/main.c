@@ -37,6 +37,7 @@
 #include "transition.h"
 #include "wallpaper.h"
 #include "jokes.h"
+#include "retro.h"
 #include "touch.h"
 #include "link.h"
 #include "syscfg.h"
@@ -64,7 +65,7 @@ static uint16_t accent, accent_dark;
 
 // ---------------------------------------------------------------- the apps on the home screen
 
-enum { K_APP, K_SETTINGS, K_INFO, K_RESTART, K_JOKES };
+enum { K_APP, K_SETTINGS, K_INFO, K_RESTART, K_JOKES, K_RETRO };
 typedef struct {
     const char *title;
     const char *subtitle;
@@ -93,7 +94,10 @@ static const entry_t entries[] = {
     {"Jokes", "Jokes, riddles and fun facts to make you laugh", NULL, 0, K_JOKES, 0xE8A21C},
     {"Calendar", "Birthdays, events, school tests and holidays", "station", 6, K_APP, 0xE84A5F},
     {"PC Transfer", "Send songs, videos and pictures over WiFi", "station", 7, K_APP, 0x16A394},
+    {"Retro Games", "NES, Game Boy, Sega, SNES... games from the SD card", "retro-core", 0, K_RETRO, 0x7A2FD0},
+    {"Wolfenstein 3D", "The classic 3D maze shooter (free episode, SD card)", "wolf3d", 0, K_APP, 0x4A5A3A},
 };
+#define RETRO_ENTRY 17
 #define ENTRY_COUNT (int)(sizeof(entries) / sizeof(entries[0]))
 #define COLS 4
 #define CELL_W 80
@@ -151,10 +155,10 @@ static void draw_glyph(int i, int cx, int cy);
 static int launch_i;
 static void launch_glyph(int cx, int cy) { draw_glyph(launch_i, cx, cy); }
 
-static void start_entry(int i)
+static void start_part(int i, const char *part)
 {
     const entry_t *e = &entries[i];
-    const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, e->partition);
+    const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, part);
     launch_i = i;
     if (p) trans_launch(e->title, e->color, launch_glyph);   // the tile grows to the full screen
     if (!p || esp_ota_set_boot_partition(p) != ESP_OK)
@@ -170,6 +174,8 @@ static void start_entry(int i)
     vTaskDelay(pdMS_TO_TICKS(150));
     esp_restart(); // fresh RAM for the next program
 }
+
+static void start_entry(int i) { start_part(i, entries[i].partition); }
 
 static bool mount_sd(void)
 {
@@ -392,6 +398,22 @@ static void draw_glyph(int i, int cx, int cy)
         gfx_rect(cx - 5, cy + 5, 6, 3, W); gfx_rect(cx - 9, cy + 8, 14, 2, W);
         gfx_round_rect(cx + 4, cy - 2, 12, 15, 2, HEX(0x2A2A30)); gfx_rect(cx + 6, cy - 2, 8, 3, HEX(0xE0B43A));
         gfx_rect(cx + 9, cy - 16, 2, 8, HEX(0xFFE066)); gfx_triangle(cx + 6, cy - 9, cx + 14, cy - 9, cx + 10, cy - 4, HEX(0xFFE066));
+        break;
+    case 17: // Retro Games: an old game controller with a cable
+        gfx_rect(cx - 1, cy - 16, 2, 8, HEX(0x303030));
+        gfx_round_rect(cx - 16, cy - 8, 32, 17, 4, HEX(0xD8D8DC));
+        gfx_rect(cx - 16, cy - 8, 32, 4, HEX(0x9A9AA4));
+        gfx_rect(cx - 12, cy, 8, 2, K); gfx_rect(cx - 9, cy - 3, 2, 8, K);
+        gfx_circle(cx + 6, cy + 2, 3, HEX(0xE02030)); gfx_circle(cx + 12, cy + 1, 3, HEX(0xE02030));
+        gfx_rect(cx - 3, cy + 3, 5, 2, HEX(0x505050));
+        break;
+    case 18: // Wolfenstein 3D: a stone wall with a door in 3D
+        gfx_rect(cx - 16, cy - 12, 32, 24, HEX(0x6E6E78));
+        for (int r = 0; r < 4; r++)
+            for (int k = 0; k < 4; k++)
+                gfx_rect(cx - 16 + k * 8 + (r & 1) * 4, cy - 12 + r * 6, 7, 5, HEX(((r * 3 + k) & 1) ? 0x8A8A96 : 0x7A7A86));
+        gfx_rect(cx - 6, cy - 8, 12, 20, HEX(0x2A8A9A)); gfx_rect(cx - 1, cy - 8, 2, 20, HEX(0x1A6070));
+        gfx_triangle(cx - 16, cy + 12, cx + 16, cy + 12, cx, cy + 4, HEX(0x40404A));
         break;
     case 13: // Terminal: a screen with ">_"
         gfx_round_rect(cx - 16, cy - 12, 32, 24, 4, HEX(0xC8D0DA)); gfx_rect(cx - 13, cy - 9, 26, 18, HEX(0x0A0F0A));
@@ -752,8 +774,9 @@ static void show_system_info(void)
     else
         snprintf(l[4], 64, "Camera board: %s", !sys_on(SYS_CAM) ? "switched off" : sd_module ? "- (SD module)" : "not connected");
     snprintf(l[5], 64, "Wires: %.1f MHz, camera board on for %lu min", link_get_hz() / 1e6, (unsigned long)(cam_info.uptime_s / 60));
-    snprintf(l[6], 64, "Games: %s   DOOM: %s", app_installed("games") ? "OK" : "missing",
-             app_installed("prboom-go") ? "OK" : "missing");
+    snprintf(l[6], 64, "Games %s  DOOM %s  Retro %s  Wolf3D %s", app_installed("games") ? "OK" : "missing",
+             app_installed("prboom-go") ? "OK" : "missing", app_installed("retro-core") ? "OK" : "missing",
+             app_installed("wolf3d") ? "OK" : "missing");
     snprintf(l[7], 64, "Media: %s   Weather: %s", app_installed("player") ? "OK" : "missing", app_installed("station") ? "OK" : "missing");
     int64_t up = esp_timer_get_time() / 1000000;
     snprintf(l[8], 64, "Running for %lld min %lld s", up / 60, up % 60);
@@ -1112,13 +1135,19 @@ static void settings_screen(void)
 
 static void open_entry(int i)
 {
-    if (entries[i].kind != K_APP && entries[i].kind != K_RESTART) lcd_set_rotation(0);   // these screens are wide
+    if (entries[i].kind != K_APP && entries[i].kind != K_RESTART) lcd_set_rotation(0);   // (Retro Games too)   // these screens are wide
     switch (entries[i].kind)
     {
     case K_APP: start_entry(i); break;
     case K_SETTINGS: settings_screen(); break;
     case K_INFO: show_system_info(); break;
     case K_JOKES: jokes_app(accent); break;
+    case K_RETRO:
+    {
+        const char *part = retro_app(accent);   // a console and a game: then the right player starts
+        if (part) start_part(i, part);
+        break;
+    }
     case K_RESTART: message_screen("Restarting...", NULL); vTaskDelay(pdMS_TO_TICKS(300)); esp_restart(); break;
     }
     apply_look_rotation();
@@ -1165,14 +1194,17 @@ void app_main(void)
     bgm_resume();            // the song from the Media Player goes on
     sel = nvs_get("bootmenu", "last", 0);
     if (sel < 0 || sel >= ENTRY_COUNT) sel = 0;
+    bool go_retro = nvs_get("bootmenu", "goto_retro", 0);   // the Retro Games tile in the Games app
+    if (go_retro) nvs_put("bootmenu", "goto_retro", 0);
 
     // start by itself after a few seconds (Settings > Start automatically). Holding the click skips it.
     int autostart = sys_get(SYS_AUTOSTART);
-    if (autostart > 0 && autostart <= AUTO_N && gpio_get_level(PIN_JOY_SW) != 0)
+    if (!go_retro && autostart > 0 && autostart <= AUTO_N && gpio_get_level(PIN_JOY_SW) != 0)
     {
         sel = autostart - 1;
         countdown = sys_get(SYS_AUTODELAY);
     }
+    if (go_retro) { sel = RETRO_ENTRY; draw_home(); open_entry(RETRO_ENTRY); }
 
     int64_t next_tick = esp_timer_get_time() + 1000000;
     int64_t next_link = esp_timer_get_time() + 2000000;

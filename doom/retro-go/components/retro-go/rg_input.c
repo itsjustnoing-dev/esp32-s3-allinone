@@ -430,6 +430,19 @@ bool rg_input_read_gamepad_raw(uint32_t *out)
     }
 #endif
 
+#if defined(RG_BOOTMENU_COMBO)
+    // The all-in-one board has no START button, and only DOOM uses X and Y. So in the console players
+    // (Retro Games): the joystick click (X) is also START, and the "B" button (Y) is also B.
+    static int console = -1;
+    if (console < 0)
+        console = strcmp(RG_PROJECT_APP, "prboom-go") != 0;
+    if (console)
+    {
+        if (state & RG_KEY_X) state |= RG_KEY_START;
+        if (state & RG_KEY_Y) state |= RG_KEY_B;
+    }
+#endif
+
     if (out)
         *out = state;
     return true;

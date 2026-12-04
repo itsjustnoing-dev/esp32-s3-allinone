@@ -13,6 +13,8 @@
 
 static const struct { const char *name, *text; } HELP[] = {
     // ---- games
+    {"Wolfenstein 3D", "Escape the castle! The game files go on the SD card (wolf3d folder).|A=fire|B=open doors|C=next weapon|Hold click=run|Hold MODE=sidestep|MENU=menu"},
+    {"Retro Games", "Old console games from the SD card (roms/nes, roms/gb...). It opens the picker in the Boot Manager.|A=A|B or C=B|Click=START|MODE=SELECT|MENU=save, load, quit"},
     {"DOOM", "The famous 3D shooter. The WAD files are on the SD card (roms/doom).|A=fire|B=use, open doors|C=next weapon|Hold click=run|MENU=menu|MODE=map"},
     {"Fizz Tap", "Pour drinks for funny customers. Stop exactly on the line for a PERFECT! The foam rises, then sinks: wait and top it up.|Stick in circles=pour (like a crank)|Hold B=pour slowly|Click / A / C=serve (or tap the bell)|Hold MODE / tilt=tilt the glass: less foam|MENU=pause"},
     {"Spin It!", "Ask a question and spin the wheel: it picks an answer, just by luck. Make your own wheels too, like \"What will I eat?\" with your favorite foods.|Click / B / tap / shake=spin|Up=type a new question|Left / right=other wheels|MODE=change the answers|C=back"},
