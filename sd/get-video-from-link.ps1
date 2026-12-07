@@ -97,35 +97,81 @@ if (-not $urls) {
 
 $ffmpeg = Find-Ffmpeg
 $ffmpegArgs = if ($ffmpeg) { @("--ffmpeg-location", (Split-Path $ffmpeg)) } else { @() }
-$got = 0; $failed = @()
-for ($i = 0; $i -lt $urls.Count; $i++) {
-    $url1 = $urls[$i]
-    Say ""
-    Say "[$($i + 1)/$($urls.Count)] Downloading  $url1" Cyan
+
+# one link -> VIDEO-IN.  Gives back "ok", "bot" (YouTube thinks this PC is a robot) or "fail"
+function Get-One($url1) {
     $tmp = Join-Path $env:TEMP ("esp-video-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
     New-Item -ItemType Directory -Force $tmp | Out-Null
     try {
         $titleFile = Join-Path $tmp "title.txt"
+        $script:bot = $false
         # small is plenty for the 320x240 screen (and much faster to get)
-        & $ytdlp --no-playlist --newline --no-warnings @ffmpegArgs `
+        & $ytdlp --no-playlist --newline --no-warnings --sleep-requests 1 @ffmpegArgs `
             -f "bv*[height<=480]+ba/b[height<=480]/bv*+ba/b" --merge-output-format mp4 `
             --print-to-file "%(title)s" $titleFile `
-            -o (Join-Path $tmp "video.%(ext)s") -- $url1
+            -o (Join-Path $tmp "video.%(ext)s") -- $url1 2>&1 | ForEach-Object {
+                $l = "$_"
+                if ($l -match 'not a bot|confirm your age|HTTP Error 429') { $script:bot = $true }
+                elseif ($l -match '^\[download\]|^\[Merger\]|^ERROR') { Write-Host "  $l" -ForegroundColor DarkGray }
+            }
+        $code = $LASTEXITCODE
+        if ($script:bot) { return "bot" }
         $file = Get-ChildItem $tmp -File | Where-Object { $_.Name -like "video.*" -and $_.Extension -notmatch '\.(part|ytdl)$' } |
             Sort-Object Length -Descending | Select-Object -First 1
-        if ($LASTEXITCODE -ne 0 -or -not $file) {
-            Say "  That one didn't work. Is the link right? (Private videos and some sites don't work.)" Red
-            $failed += $url1
-            continue
-        }
+        if ($code -ne 0 -or -not $file) { return "fail" }
         $title = if (Test-Path $titleFile) { Get-Content $titleFile -Encoding UTF8 | Select-Object -First 1 } else { "video" }
         $name = Clean-Name $title
         Move-Item -LiteralPath $file.FullName -Destination (Join-Path $inDir "$name$($file.Extension)")
         Say "  Saved as  VIDEO-IN\$name$($file.Extension)" Green
-        $got++
+        return "ok"
     } finally {
         Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }
+}
+
+# Cloudflare WARP (a VPN): YouTube often blocks its addresses as "robots"
+$warp = (Get-Command warp-cli -ErrorAction SilentlyContinue).Source
+function Warp-On { if (-not $warp) { return $false }; return ((& $warp status 2>$null) -join " ") -match 'Status update:\s*Connected' }
+$warpTurnedOff = $false
+
+$got = 0; $failed = @(); $todo = @($urls); $tries = 0
+try {
+    while ($todo.Count -gt 0) {
+        $blocked = @()
+        for ($i = 0; $i -lt $todo.Count; $i++) {
+            Say ""
+            Say "[$($got + $failed.Count + 1)/$($urls.Count)] Downloading  $($todo[$i])" Cyan
+            $r = Get-One $todo[$i]
+            if ($r -eq "ok") { $got++ }
+            elseif ($r -eq "fail") { Say "  That one didn't work. Is the link right? (Private videos and some sites don't work.)" Red; $failed += $todo[$i] }
+            else { $blocked = @($todo[$i..($todo.Count - 1)]); break }   # blocked: the rest would be too
+        }
+        $todo = @()
+        if (-not $blocked) { break }
+
+        Say ""
+        Say "YouTube says: 'Sign in to confirm you're not a bot'. It thinks this PC is a robot." Yellow
+        $tries++
+        if ($tries -gt 2) {
+            Say "Still blocked, so I stopped. Try again later (or tomorrow): YouTube lets you back in after a while." Red
+            $failed += $blocked; break
+        }
+        if (-not $warpTurnedOff -and (Warp-On)) {
+            Say "That happens a lot through Cloudflare WARP (the VPN that's on)." Yellow
+            $a = if ($quiet) { "n" } else { Read-Host "Turn WARP off while downloading? It turns back on at the end. (y/n)" }
+            if ($a -match '^[yYjJ]') {
+                & $warp disconnect | Out-Null
+                $warpTurnedOff = $true
+                Start-Sleep 4
+                $todo = $blocked; continue
+            }
+        }
+        Say "Waiting 1 minute, then trying the other $($blocked.Count) again..." Yellow
+        Start-Sleep 60
+        $todo = $blocked
+    }
+} finally {
+    if ($warpTurnedOff) { & $warp connect | Out-Null; Say "(WARP is back on)" DarkGray }
 }
 Say ""
 Say "Downloaded $got of $($urls.Count)." $(if ($failed) { "Yellow" } else { "Green" })
@@ -148,6 +194,7 @@ function Test-Esp($ip) {
 }
 
 $esp = if (Test-Path $addrFile) { "$(Get-Content $addrFile -ErrorAction SilentlyContinue | Select-Object -First 1)".Trim() } else { "" }
+if ($esp -notmatch '^\d{1,3}(\.\d{1,3}){3}(:\d+)?$') { $esp = "" }   # a saved address that isn't one (like a pasted link)
 $mb = ($new | ForEach-Object { $_.Length + $(if (Test-Path ([IO.Path]::ChangeExtension($_.FullName, ".mp3"))) { (Get-Item ([IO.Path]::ChangeExtension($_.FullName, ".mp3"))).Length } else { 0 }) } | Measure-Object -Sum).Sum
 $mins = [math]::Ceiling($mb / 110KB / 60)
 Say ""
@@ -159,6 +206,10 @@ while (-not (Test-Esp $esp)) {
     $a = Read-Host "  or just press Enter to skip"
     $a = ($a -replace '^\s*https?://', '' -replace '/.*$', '').Trim()
     if (-not $a) { Say "OK, copy the 'videos' folder onto the SD card yourself." Yellow; Pause-End; exit 0 }
+    if ($a -notmatch '^\d{1,3}(\.\d{1,3}){3}(:\d+)?$') {
+        Say "  '$a' isn't a device address. It looks like 192.168.1.42 (numbers and dots, shown in PC Transfer)." Red
+        $esp = ""; continue
+    }
     $esp = $a
     Set-Content $addrFile $esp -Encoding ascii
 }
