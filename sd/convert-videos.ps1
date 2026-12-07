@@ -3,7 +3,11 @@
 #                                videos\anything.mp3    (the sound)
 # Works in this folder on the PC AND copied onto the SD card itself (then the results go straight to \videos).
 # Videos that were already converted (and didn't change) are skipped.
-param([int]$Quality = 6)   # 2 = best picture / bigger files ... 10 = smaller files
+param(
+    [int]$Quality = 6,   # 2 = best picture / bigger files ... 10 = smaller files
+    [switch]$NoPause     # don't wait for Enter at the end (when "Get video from link" runs it)
+)
+function Pause-End { if (-not $NoPause) { Read-Host "Press Enter to close" | Out-Null } }
 
 $here = $PSScriptRoot
 $inDir = Join-Path $here "VIDEO-IN"
@@ -29,7 +33,7 @@ if (-not $ffmpeg) {
     }
     if (-not $ffmpeg) {
         Write-Host "ffmpeg still not found. Install it with:  winget install Gyan.FFmpeg   (then run this again)" -ForegroundColor Red
-        Read-Host "Press Enter to close"; exit 1
+        Pause-End; exit 1
     }
 }
 
@@ -38,7 +42,7 @@ if (-not $videos) {
     Write-Host ""
     Write-Host "No videos found. Drop your videos in:" -ForegroundColor Yellow
     Write-Host "  $inDir"
-    Read-Host "Press Enter to close"; exit 0
+    Pause-End; exit 0
 }
 
 Write-Host ""
@@ -81,4 +85,4 @@ if (-not (Test-Path (Join-Path $here "roms")) -and -not (Test-Path (Join-Path $h
 } else {
     Write-Host "They're already on the SD card - put it back in the device and open Media > Videos." -ForegroundColor Yellow
 }
-Read-Host "Press Enter to close"
+Pause-End

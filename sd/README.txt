@@ -25,18 +25,17 @@ In the Media Player: Videos. While a video plays:
      tap or drag the time bar = go to that spot
 
 
-GET A VIDEO FROM A LINK (YouTube, TikTok, ...) - Windows
-=========================================================
+GET VIDEOS FROM LINKS (YouTube, TikTok, ...) - Windows
+======================================================
 
-1. On the device open  PC Transfer  (the PC and the device must be on the same WiFi).
-2. Double-click  "Get video from link (Windows).bat".
-   The first time it downloads a free helper (yt-dlp) and asks for the device address
-   that PC Transfer shows (like 192.168.1.42). It remembers it.
-3. Paste a link and press Enter. It downloads, converts and sends the video to the device.
-   Then open Media Player > Videos. Paste the next link, or press Enter to stop.
+1. Double-click  "Get video from link (Windows).bat".
+   (The first time it downloads a free helper called yt-dlp.)
+2. Paste your links in the bar, with a space between them. Press Enter when you're done.
+3. It downloads them all into VIDEO-IN (as .mp4), then runs the converter:
+   the .mjpeg + .mp3 files land in the "videos" folder.
+4. At the end it asks if it should send the new videos to the device over WiFi:
+   open PC Transfer on the device and type the address it shows (like 192.168.1.42),
+   or just press Enter to skip and copy the "videos" folder onto the SD card yourself.
+   Sending is slow (about 2 minutes for every 1 minute of video).
 
-   - You can also drag a video file from your PC into the window instead of a link.
-   - Type  address  to change the device address.
-   - Sending is slow (about 2 minutes for every 1 minute of video), so short videos are best.
-   - If the device isn't found, the video stays in the "videos" folder: copy it to the SD card.
-   - Only download videos you're allowed to (your own, or ones the site lets you save).
+   Only download videos you're allowed to (your own, or ones the site lets you save).
