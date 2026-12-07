@@ -34,3 +34,8 @@ doom/retro-go-upstream.git/
 
 # personal study decks (copy them to the SD card yourself)
 music/flashcards/
+
+# the "Get video from link" tool's downloader and saved device address
+sd/tools/
+sd/esp-address.txt
+sd/videos/
