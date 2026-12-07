@@ -78,8 +78,8 @@ if ($quiet) {
 } else {
     Say ""
     Say " +----------------------------------------------------------------------------+" Cyan
-    Say " |  GET VIDEOS FROM LINKS  (YouTube, TikTok, ...)  ->  ESP32 Media Player      |" Cyan
-    Say " |  Paste links with a space between them. Press Enter when you're done.       |" Cyan
+    Say " |  GET VIDEOS FROM LINKS  (YouTube, TikTok, ...)  ->  ESP32 Media Player     |" Cyan
+    Say " |  Paste links with a space between them. Press Enter when you're done.      |" Cyan
     Say " +----------------------------------------------------------------------------+" Cyan
     Say "  Only get videos you're allowed to (your own, or ones the site lets you save)." DarkGray
     Say ""
