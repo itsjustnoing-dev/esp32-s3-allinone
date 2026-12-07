@@ -22,6 +22,7 @@ input_event_t input_poll(void);          // call every ~10 ms
 #include <stdbool.h>
 void input_tap_pos(int *x, int *y);      // where the last EV_TAP was
 bool input_touching(int *x, int *y);     // a finger on the screen right now (for sliders)
+void input_touch_used(void);             // this finger moves a slider: letting go is then no tap or swipe
 // for screens that only know the joystick: tap = click, swipe left = right (next), swipe right = left,
 // swipe down = back, swipe up = down
 input_event_t input_nav(input_event_t ev);

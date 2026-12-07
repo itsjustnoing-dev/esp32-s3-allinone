@@ -152,10 +152,11 @@ static input_event_t ir_event(void)
 
 // ---- touch: a finger going down and up is a tap, moving it far is a swipe
 static int tap_x, tap_y, cur_x, cur_y;
-static bool finger;
+static bool finger, touch_used;   // touch_used: the finger is moving a slider (not a tap or swipe)
 
 void input_tap_pos(int *x, int *y) { *x = tap_x; *y = tap_y; }
 bool input_touching(int *x, int *y) { if (finger) { *x = cur_x; *y = cur_y; } return finger; }
+void input_touch_used(void) { if (finger) touch_used = true; }
 
 input_event_t input_nav(input_event_t ev)
 {
@@ -176,12 +177,13 @@ static input_event_t poll_touch(void)
     int x, y;
     if (touch_read(&x, &y))
     {
-        if (!finger) { finger = true; x0 = x; y0 = y; reads = 0; }
+        if (!finger) { finger = true; touch_used = false; x0 = x; y0 = y; reads = 0; }
         cur_x = x; cur_y = y; reads++;
         return EV_NONE;
     }
     if (!finger) return EV_NONE;
     finger = false;
+    if (touch_used) { touch_used = false; return EV_NONE; }   // it moved a slider: not a tap or swipe
     if (reads < 2) return EV_NONE;             // one wild reading is not a touch
     int dx = cur_x - x0, dy = cur_y - y0;
     if (abs(dx) > 50 && abs(dx) > abs(dy)) return dx < 0 ? EV_SWIPE_LEFT : EV_SWIPE_RIGHT;

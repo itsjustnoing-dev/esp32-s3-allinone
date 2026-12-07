@@ -1740,12 +1740,14 @@ void ui_tick(void)
         bool tall = tall_now();
         int bx = tall ? 14 : 10, bw = tall ? lcd_width() - 28 : 300, by = tall ? 230 : 158;
         bool t = input_touching(&x, &y);
-        if (t && y >= by - 10 && y < by + 8) { seek_preview = (x - bx) / (float)bw; if (seek_preview < 0) seek_preview = 0; if (seek_preview > 1) seek_preview = 1; dirty = true; }
+        if (t && y >= by - 10 && y < by + 8) { input_touch_used(); seek_preview = (x - bx) / (float)bw; if (seek_preview < 0) seek_preview = 0; if (seek_preview > 1) seek_preview = 1; dirty = true; }
         else if (!t && seek_preview >= 0) { seek_to_frac(seek_preview); seek_preview = -1; dirty = true; }
     }
+    else seek_preview = -1;
     // dragging the volume bar on Now Playing
     if (screen == SCR_PLAYER && input_touching(&x, &y) && y >= (tall_now() ? 292 : 214))
     {
+        input_touch_used();
         int v = tall_now() ? (x - 30) * 100 / (lcd_width() - 70) : (x - 30) * 100 / 248;
         v = v < 0 ? 0 : v > 100 ? 100 : v;
         if (v != cfg.volume) { cfg.volume = v; audio_set_volume(v); dirty = true; }

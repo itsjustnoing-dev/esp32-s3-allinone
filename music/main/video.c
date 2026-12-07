@@ -449,6 +449,7 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
         if (ev == EV_RIGHT) jump_ms = 5000;
         if (input_touching(&tx, &ty) && ty >= 206)
         {
+            input_touch_used();   // letting go jumps; it's no swipe (next video / quieter)
             ov_preview = (tx - 8) / 220.0f;
             if (ov_preview < 0) ov_preview = 0;
             if (ov_preview > 1) ov_preview = 1;
