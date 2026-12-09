@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <time.h>
+#include <math.h>
 #include <sys/stat.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -42,6 +43,8 @@
 #include "link.h"
 #include "syscfg.h"
 #include "calevents.h"
+#include "appcat.h"
+#include "osparts.h"
 
 #include "theme.h"
 // the colors follow Settings > Look & Colors (Dark / Light + accent, see theme.h)
@@ -65,7 +68,7 @@ static uint16_t accent, accent_dark;
 
 // ---------------------------------------------------------------- the apps on the home screen
 
-enum { K_APP, K_SETTINGS, K_INFO, K_RESTART, K_JOKES, K_RETRO };
+enum { K_APP, K_SETTINGS, K_INFO, K_RESTART, K_JOKES, K_RETRO, K_STORE };
 typedef struct {
     const char *title;
     const char *subtitle;
@@ -96,9 +99,31 @@ static const entry_t entries[] = {
     {"PC Transfer", "Send songs, videos and pictures over WiFi", "station", 7, K_APP, 0x16A394},
     {"Retro Games", "NES, Game Boy, Sega, SNES... games from the SD card", "retro-core", 0, K_RETRO, 0x7A2FD0},
     {"Wolfenstein 3D", "The classic 3D maze shooter (free episode, SD card)", "wolf3d", 0, K_APP, 0x4A5A3A},
+    {"App Store", "Add or remove apps and games", NULL, 0, K_STORE, 0x1E88E5},
 };
 #define RETRO_ENTRY 17
 #define ENTRY_COUNT (int)(sizeof(entries) / sizeof(entries[0]))
+#define STORE_ENTRY 19
+
+// apps you removed in the App Store don't show on the home screen. These always stay:
+static bool core_entry(int i)
+{
+    static const char *const keep[] = {"Games", "Studio", "Media", "Settings", "About", "Restart", "Browser", "App Store"};
+    for (unsigned k = 0; k < sizeof(keep) / sizeof(keep[0]); k++) if (!strcmp(entries[i].title, keep[k])) return true;
+    return false;
+}
+static bool hidden[ENTRY_COUNT];
+static int vis[ENTRY_COUNT], vis_n;   // the apps on the home screen, in order
+static void refresh_hidden(void)
+{
+    vis_n = 0;
+    for (int i = 0; i < ENTRY_COUNT; i++)
+    {
+        hidden[i] = !core_entry(i) && app_removed(entries[i].title);
+        if (!hidden[i]) vis[vis_n++] = i;
+    }
+}
+static int pos_of(int e) { for (int k = 0; k < vis_n; k++) if (vis[k] == e) return k; return 0; }
 #define COLS 4
 #define CELL_W 80
 #define CELL_H 66
@@ -107,6 +132,8 @@ static const entry_t entries[] = {
 static int top_row = 0;
 
 static int sel = 0;
+static int sel_home(void) { return sel >= 0 && sel < ENTRY_COUNT ? sel : 0; }
+static void set_sel_home(int e) { sel = e; }
 static int countdown = -1;
 static bool sd_ok;
 static bool sd_module;     // an old SD card module on the SPI3 pins (instead of the camera board)
@@ -152,6 +179,12 @@ static void message_screen(const char *line1, const char *line2)
 }
 
 static void draw_glyph(int i, int cx, int cy);
+static void app_store(void);
+static void recents_screen(void);
+static int sel_home(void);
+static void set_sel_home(int e);
+static void draw_home(void);
+static void open_entry(int i);
 static int launch_i;
 static void launch_glyph(int cx, int cy) { draw_glyph(launch_i, cx, cy); }
 
@@ -407,6 +440,11 @@ static void draw_glyph(int i, int cx, int cy)
         gfx_circle(cx + 6, cy + 2, 3, HEX(0xE02030)); gfx_circle(cx + 12, cy + 1, 3, HEX(0xE02030));
         gfx_rect(cx - 3, cy + 3, 5, 2, HEX(0x505050));
         break;
+    case 19: // App Store: a shopping bag
+        gfx_round_rect(cx - 13, cy - 8, 26, 22, 5, W);
+        gfx_frame(cx - 7, cy - 15, 14, 10, 2, W);
+        for (int q = 0; q < 4; q++) gfx_rect(cx - 6 + (q % 2) * 7, cy - 3 + (q / 2) * 7, 5, 5, q == 0 ? HEX(0xFF5A5F) : q == 1 ? HEX(0x3DDC97) : q == 2 ? HEX(0x4AA8FF) : HEX(0xFFC23A));
+        break;
     case 18: // Wolfenstein 3D: a stone wall with a door in 3D
         gfx_rect(cx - 16, cy - 12, 32, 24, HEX(0x6E6E78));
         for (int r = 0; r < 4; r++)
@@ -479,7 +517,7 @@ static void make_cells(void)
         int k = 0;
         for (int e = 0; e < ENTRY_COUNT; e++)
         {
-            if (in_dock(e)) continue;
+            if (in_dock(e) || hidden[e]) continue;
             int c = k % 4, r = k / 4;
             cells[ncells++] = (cell_t){c * 60 + 8, P_ROW0 + r * P_ROWH, 44, 44, e};
             k++;
@@ -490,9 +528,10 @@ static void make_cells(void)
     }
     else if (look() == LOOK_PC)
     {
-        for (int e = 0; e < ENTRY_COUNT; e++)
+        for (int k = 0; k < vis_n; k++)
         {
-            int c = e / 4, r = e % 4;   // columns from the top left, like a desktop
+            int e = vis[k], c = k / 4, r = k % 4;   // columns from the top left, like a desktop
+            if (c > 4) break;
             cells[ncells++] = (cell_t){c * 64 + 14, 6 + r * 52, 36, 36, e};
         }
         cells[ncells++] = (cell_t){4, 218, 54, 20, -1};
@@ -637,12 +676,13 @@ static void draw_home_pc(void)
         gfx_rect(4, H - 28 - mh, 170, 2, accent);
         gfx_text(12, H - 24 - mh, "ESP32-S3 all-in-one", F_BOLDS, accent, 0);
         int per = 11, top = start_sel >= per ? start_sel - per + 1 : 0;
-        for (int i = 0; i < per && top + i < ENTRY_COUNT; i++)
+        for (int i = 0; i < per && top + i < vis_n; i++)
         {
-            int e = top + i, y = H - 8 - mh + i * 16;
-            if (e == start_sel) gfx_round_rect(8, y - 1, 162, 16, 4, accent);
+            int e = vis[top + i], y = H - 8 - mh + i * 16;
+            bool on = top + i == start_sel;
+            if (on) gfx_round_rect(8, y - 1, 162, 16, 4, accent);
             gfx_round_rect(12, y + 2, 10, 10, 3, HEX(entries[e].color));
-            gfx_text(28, y, entries[e].title, F_SMALL, e == start_sel ? C_ONACC : C_BRIGHT, 140);
+            gfx_text(28, y, entries[e].title, F_SMALL, on ? C_ONACC : C_BRIGHT, 140);
         }
     }
 }
@@ -663,12 +703,12 @@ static void draw_home(void)
     wp_draw();
     glass_status_bar();
     // keep the selected app on the screen (the grid scrolls by one row)
-    int rows = (ENTRY_COUNT + COLS - 1) / COLS;
-    if (sel / COLS < top_row) top_row = sel / COLS;
-    if (sel / COLS >= top_row + VIS_ROWS) top_row = sel / COLS - VIS_ROWS + 1;
-    for (int i = top_row * COLS; i < ENTRY_COUNT && i < (top_row + VIS_ROWS) * COLS; i++)
+    int rows = (vis_n + COLS - 1) / COLS, sp = pos_of(sel);
+    if (sp / COLS < top_row) top_row = sp / COLS;
+    if (sp / COLS >= top_row + VIS_ROWS) top_row = sp / COLS - VIS_ROWS + 1;
+    for (int k = top_row * COLS; k < vis_n && k < (top_row + VIS_ROWS) * COLS; k++)
     {
-        int c = i % COLS, r = i / COLS - top_row;
+        int i = vis[k], c = k % COLS, r = k / COLS - top_row;
         int cx = c * CELL_W + CELL_W / 2, cy = GRID_Y + r * CELL_H + 25;
         bool hl = i == sel;
         if (hl) wp_shade(cx - 37, cy - 25, 74, 62, 150);
@@ -705,14 +745,15 @@ static int home_move(input_event_t ev, bool tap, int tx, int ty)
     if (start_open)
     {
         if (ev == EV_UP && start_sel > 0) start_sel--;
-        if (ev == EV_DOWN && start_sel < ENTRY_COUNT - 1) start_sel++;
+        if (ev == EV_DOWN && start_sel < vis_n - 1) start_sel++;
         if (ev == EV_STOP || ev == EV_SELECT_LONG || ev == EV_LEFT) { start_open = false; return -1; }
-        if (ev == EV_SELECT) { start_open = false; sel = start_sel; return start_sel; }
+        if (ev == EV_SELECT) { start_open = false; sel = vis[start_sel]; return sel; }
         if (tap)
         {
             start_open = false;
             int H = lcd_height(), i = (ty - (H - 8 - 196)) / 16;
-            if (tx < 174 && i >= 0 && i < ENTRY_COUNT) { sel = i; return i; }
+            int per = 11, top = start_sel >= per ? start_sel - per + 1 : 0;
+            if (tx < 174 && i >= 0 && top + i < vis_n) { sel = vis[top + i]; return sel; }
         }
         return -1;
     }
@@ -722,7 +763,7 @@ static int home_move(input_event_t ev, bool tap, int tx, int ty)
     if (ev == EV_UP) cur = nav(cur, 0, -1);
     if (ev == EV_DOWN) cur = nav(cur, 0, 1);
     sel = cells[cur].entry;
-    if (look() == LOOK_PC && ev == EV_SELECT_LONG) { start_open = true; start_sel = sel >= 0 ? sel : 0; return -1; }
+    if (look() == LOOK_PC && ev == EV_SELECT_LONG) { start_open = true; start_sel = sel >= 0 ? pos_of(sel) : 0; return -1; }
     if (tap)
     {
         for (int i = 0; i < ncells; i++)
@@ -801,53 +842,58 @@ static void show_system_info(void)
 // ---------------------------------------------------------------- Settings
 
 enum { R_HEAD, R_TOGGLE, R_CHOICE, R_ACTION, R_TEXT };
-enum { A_WIRE_TEST = 1, A_TOUCH_SETUP, A_RESET, A_ERASE, A_TESTS, A_LOCK, A_WALLPAPER };
+enum { A_WIRE_TEST = 1, A_TOUCH_SETUP, A_RESET, A_ERASE, A_TESTS, A_LOCK, A_WALLPAPER, A_STORE, A_RECENTS, A_FACTORY };
 typedef struct { int type; const char *label; int id; } row_t;
+// every R_HEAD starts a group: a card on the first Settings page (its id = the card's color)
 static const row_t rows[] = {
-    {R_HEAD, "TESTS", 0},
-    {R_ACTION, "Test the hardware (screen, buttons...)", A_TESTS},
-    {R_HEAD, "SECURITY", 0},
-    {R_ACTION, "Password lock (code + secret pattern)", A_LOCK},
-    {R_HEAD, "MODULES (the screen always stays on)", 0},
+    {R_HEAD, "Look & colors", 0x7A5AE0},
+    {R_CHOICE, "Dark or Light", SYS_MODE},
+    {R_CHOICE, "Accent color", SYS_THEME},
+    {R_ACTION, "Wallpaper (styles, your photos)", A_WALLPAPER},
+    {R_CHOICE, "Device look", SYS_LOOK},
+    {R_CHOICE, "Clock", SYS_CLOCK24},
+    {R_CHOICE, "Status bar", SYS_STATUSBAR},
+    {R_CHOICE, "Top bar in every app", SYS_TOPBAR},
+    {R_HEAD, "Touch & buttons", 0x2E9BE8},
     {R_TOGGLE, "Touch screen", SYS_TOUCH},
+    {R_TOGGLE, "Touch helper (easier taps)", SYS_BIGTOUCH},
+    {R_CHOICE, "Phone buttons  < O |||", SYS_NAVBAR},
+    {R_ACTION, "Calibrate the touch screen", A_TOUCH_SETUP},
     {R_TOGGLE, "Joystick", SYS_JOY},
     {R_TOGGLE, "Buttons B, C, MENU, MODE", SYS_BTNS},
     {R_TOGGLE, "A button (GPIO3)", SYS_STOP},
     {R_TOGGLE, "IR remote", SYS_IR},
+    {R_HEAD, "Start-up & lock", 0xF08A24},
+    {R_TOGGLE, "Start-up screen (logo)", SYS_SPLASH},
+    {R_TOGGLE, "Start-up sound", SYS_BOOTSOUND},
+    {R_ACTION, "Password lock (code / pattern)", A_LOCK},
+    {R_CHOICE, "Start an app by itself", SYS_AUTOSTART},
+    {R_CHOICE, "Wait before starting", SYS_AUTODELAY},
+    {R_HEAD, "Sound", 0xF0505A},
+    {R_TOGGLE, "Speaker", SYS_SOUND},
+    {R_CHOICE, "Media Player start volume", SYS_VOLUME},
+    {R_HEAD, "Apps", 0x1E88E5},
+    {R_ACTION, "App Store (add / remove apps)", A_STORE},
+    {R_ACTION, "Recent apps", A_RECENTS},
+    {R_HEAD, "Sensors & camera", 0x24B38A},
     {R_TOGGLE, "Motion sensor (tilt, shake)", SYS_MPU},
     {R_TOGGLE, "Temperature sensor", SYS_DHT},
-    {R_TOGGLE, "Speaker (sound effects)", SYS_SOUND},
     {R_TOGGLE, "Camera board", SYS_CAM},
-    {R_TOGGLE, "WiFi", SYS_WIFI},
-    {R_HEAD, "START-UP", 0},
-    {R_CHOICE, "Start automatically", SYS_AUTOSTART},
-    {R_CHOICE, "Wait before starting", SYS_AUTODELAY},
-    {R_HEAD, "LOOK & COLORS (every app)", 0},
-    {R_CHOICE, "Dark or Light", SYS_MODE},
-    {R_CHOICE, "Accent color", SYS_THEME},
-    {R_CHOICE, "Clock", SYS_CLOCK24},
-    {R_CHOICE, "Status bar", SYS_STATUSBAR},
-    {R_CHOICE, "Top bar in every app", SYS_TOPBAR},
-    {R_CHOICE, "Device look", SYS_LOOK},
-    {R_ACTION, "Wallpaper (styles, your photos)", A_WALLPAPER},
-    {R_HEAD, "MEDIA PLAYER", 0},
-    {R_CHOICE, "Start volume", SYS_VOLUME},
-    {R_HEAD, "CAMERA BOARD WIRES", 0},
-    {R_CHOICE, "Wire speed", SYS_LINK_SPEED},
+    {R_CHOICE, "Camera board wire speed", SYS_LINK_SPEED},
     {R_ACTION, "Test the wires", A_WIRE_TEST},
-    {R_HEAD, "TOUCH SCREEN", 0},
-    {R_ACTION, "Calibrate the touch screen", A_TOUCH_SETUP},
-    {R_HEAD, "RESET", 0},
-    {R_ACTION, "Reset all settings", A_RESET},
-    {R_ACTION, "Erase saves + high scores (flash)", A_ERASE},
-    {R_HEAD, "LOCKED OUT? (always works)", 0},
-    {R_TEXT, "Hold B + C while the device starts,", 0},
+    {R_TOGGLE, "WiFi", SYS_WIFI},
+    {R_HEAD, "System & reset", 0x5A6478},
+    {R_ACTION, "Test the hardware (screen, buttons...)", A_TESTS},
+    {R_ACTION, "Reset the settings only", A_RESET},
+    {R_ACTION, "Erase saves + high scores", A_ERASE},
+    {R_ACTION, "Factory reset (like new)", A_FACTORY},
+    {R_TEXT, "Locked out? Hold B + C while starting,", 0},
     {R_TEXT, "or press A 5x fast on the home screen.", 0},
 };
 #define ROW_COUNT (int)(sizeof(rows) / sizeof(rows[0]))
-#define ROW_H 20
-#define LIST_Y 22
-#define LIST_ROWS 10
+#define ROW_H 24
+#define LIST_Y 24
+#define LIST_ROWS 8
 
 static const int delays[] = {2, 3, 5, 10, 20, 30};
 #define DELAY_N 6
@@ -868,6 +914,7 @@ static void choice_text(int id, char *out, int size)
     case SYS_LOOK: { static const char *n[4] = {"Classic", "Phone (tall)", "Phone (other way)", "PC desktop"}; snprintf(out, size, "%s", n[v & 3]); break; }
     case SYS_VOLUME: if (v < 0) snprintf(out, size, "Like last time"); else snprintf(out, size, "%d%%", v); break;
     case SYS_LINK_SPEED: { static const char *n[] = {"8 MHz (safe)", "20 MHz", "26.7 MHz", "40 MHz (fast)"}; snprintf(out, size, "%s", n[v >= 0 && v < 4 ? v : 2]); break; }
+    case SYS_NAVBAR: snprintf(out, size, "%s", v == 1 ? "Always" : v == 2 ? "Pop up (tap the bottom)" : "Off"); break;
     default: snprintf(out, size, "%d", v);
     }
 }
@@ -895,8 +942,36 @@ static int choice_step(int id, int v, int dir)
     case SYS_LINK_SPEED: return (v + dir + 4) % 4;
     case SYS_TOPBAR: return (v + dir + 3) % 3;
     case SYS_LOOK: return (v + dir + 4) % 4;
+    case SYS_NAVBAR: return (v + dir + 3) % 3;
     }
     return v;
+}
+
+static const char *row_help(const row_t *r)
+{
+    if (r->type == R_TOGGLE || r->type == R_CHOICE)
+        switch (r->id)
+        {
+        case SYS_BIGTOUCH: return "A tap just next to a button still hits it";
+        case SYS_NAVBAR: return "Back, home and recent apps at the bottom (touch)";
+        case SYS_SPLASH: return "The logo and loading dots after you switch it on";
+        case SYS_BOOTSOUND: return "A little tune with the start-up screen";
+        case SYS_TOPBAR: return "The timer / music pill at the top of every app";
+        case SYS_LOOK: return "Classic, phone (tall) or a PC desktop";
+        case SYS_AUTOSTART: return "Opens that app by itself after the start";
+        case SYS_LINK_SPEED: return "Slower = safer if the camera board has errors";
+        case SYS_MODE: return "Dark or light screens in every app";
+        }
+    if (r->type == R_ACTION)
+        switch (r->id)
+        {
+        case A_FACTORY: return "Everything back like new (not the SD card)";
+        case A_ERASE: return "Scores, pets, saved games in the ESP";
+        case A_RESET: return "Only these settings go back to normal";
+        case A_STORE: return "Remove the apps you don't use, add them back";
+        case A_TOUCH_SETUP: return "Tap 3 crosses: taps land where you touch";
+        }
+    return NULL;
 }
 
 static bool is_input(int id) { return id == SYS_TOUCH || id == SYS_JOY || id == SYS_BTNS || id == SYS_STOP || id == SYS_IR; }
@@ -980,6 +1055,19 @@ static void run_action(int id)
     case A_TESTS: tests_menu(accent); break;
     case A_LOCK: lock_settings(accent); break;
     case A_WALLPAPER: wp_picker(accent); break;
+    case A_STORE: app_store(); break;
+    case A_RECENTS: recents_screen(); break;
+    case A_FACTORY:
+        if (confirm("Factory reset?", "All settings, saves, pets, lock... like new") &&
+            confirm("Are you really sure?", "It can't be undone (the SD card stays)"))
+        {
+            message_screen("Resetting...", "like a brand new device");
+            os_factory_reset();
+            nvs_put("boot", "fr1209", 1);
+            vTaskDelay(pdMS_TO_TICKS(800));
+            esp_restart();
+        }
+        break;
     case A_TOUCH_SETUP:
     {
         // the setup screen lives in the Games program: open it there
@@ -1018,21 +1106,98 @@ static void run_action(int id)
     }
 }
 
+
+// the little picture on a Settings card
+static void cat_glyph(int g, int cx, int cy)
+{
+    uint16_t W = HEX(0xFFFFFF);
+    switch (g)
+    {
+    case 0: gfx_circle(cx, cy, 9, W); gfx_circle(cx + 4, cy + 4, 3, HEX(0x7A5AE0)); gfx_circle(cx - 4, cy - 3, 2, HEX(0xFF5A5F)); gfx_circle(cx + 2, cy - 5, 2, HEX(0x4AA8FF)); gfx_circle(cx - 4, cy + 3, 2, HEX(0x3DDC97)); break;   // palette
+    case 1: gfx_round_rect(cx - 4, cy - 10, 7, 14, 3, W); gfx_round_rect(cx - 8, cy - 1, 16, 11, 5, W); break;   // a finger
+    case 2: gfx_circle(cx, cy + 1, 8, W); gfx_circle(cx, cy + 1, 5, HEX(0xF08A24)); gfx_rect(cx - 1, cy - 10, 3, 9, W); break;   // power
+    case 3: gfx_rect(cx - 8, cy - 3, 5, 7, W); gfx_triangle(cx - 4, cy - 3, cx + 3, cy - 9, cx + 3, cy + 10, W); gfx_triangle(cx - 4, cy + 4, cx + 3, cy - 9, cx + 3, cy + 10, W); gfx_rect(cx + 6, cy - 4, 2, 9, W); break;   // speaker
+    case 4: for (int q = 0; q < 4; q++) gfx_round_rect(cx - 9 + (q % 2) * 10, cy - 9 + (q / 2) * 10, 8, 8, 2, W); break;   // apps
+    case 5: gfx_round_rect(cx - 9, cy - 6, 18, 13, 3, W); gfx_circle(cx, cy, 4, HEX(0x24B38A)); gfx_rect(cx - 3, cy - 9, 6, 3, W); break;   // camera
+    case 6: gfx_circle(cx, cy, 9, W); gfx_circle(cx, cy, 4, HEX(0x5A6478)); for (int k = 0; k < 8; k++) gfx_rect(cx + (int)(10 * cosf(k * 0.785f)) - 2, cy + (int)(10 * sinf(k * 0.785f)) - 2, 4, 4, W); break;   // gear
+    }
+}
+
+static const char *cat_sub(int g)
+{
+    static const char *const S[7] = {"Theme, wallpaper, look", "Touch, phone buttons, joystick", "Logo, sound, password",
+                                     "Speaker, volume", "App Store, recent apps", "Motion, camera, WiFi", "Tests, reset, factory reset"};
+    return g >= 0 && g < 7 ? S[g] : "";
+}
+
+static void settings_list(int first, int last, const char *title);
 static void settings_screen(void)
 {
-    int sel_row = 1, top = 0;
+    int heads[12], n = 0;
+    for (int i = 0; i < ROW_COUNT && n < 12; i++) if (rows[i].type == R_HEAD) heads[n++] = i;
+    static int sel = 0;
     int tx, ty;
     while (touch_tap(&tx, &ty)) {}
     while (1)
     {
-        if (sel_row < top + 1) top = sel_row - 1;
-        if (sel_row >= top + LIST_ROWS) top = sel_row - LIST_ROWS + 1;
-        if (top < 0) top = 0;
-        if (top > ROW_COUNT - LIST_ROWS) top = ROW_COUNT - LIST_ROWS;
-
         gfx_clear(C_BG);
         draw_status_bar("Settings");
-        for (int k = 0; k < LIST_ROWS && top + k < ROW_COUNT; k++)
+        for (int g = 0; g < n; g++)
+        {
+            int x = 6 + (g % 2) * 156, y = 25 + (g / 2) * 48;
+            bool hl = g == sel;
+            if (hl) gfx_round_rect(x - 2, y - 2, 152, 46, 12, accent);
+            gfx_round_rect(x, y, 148, 42, 10, C_CARD);
+            gfx_round_rect(x + 6, y + 6, 30, 30, 9, HEX(rows[heads[g]].id));
+            cat_glyph(g, x + 21, y + 21);
+            gfx_text(x + 42, y + 6, rows[heads[g]].label, F_BOLDS, C_BRIGHT, 104);
+            gfx_text(x + 42, y + 22, cat_sub(g), F_SMALL, C_DIM, 104);
+        }
+        gfx_rect(0, 220, SCREEN_W, 20, C_BAR);
+        gfx_text_center(SCREEN_W / 2, 223, "Click or tap = open    C = back", F_SMALL, C_TEXT);
+        lcd_flush();
+        input_event_t ev = input_poll();
+        int open = -1;
+        if (ev == EV_STOP || ev == EV_OPTION) return;
+        if (ev == EV_LEFT && sel % 2) sel--;
+        if (ev == EV_RIGHT && sel % 2 == 0 && sel + 1 < n) sel++;
+        if (ev == EV_UP) sel = sel >= 2 ? sel - 2 : sel;
+        if (ev == EV_DOWN) sel = sel + 2 < n ? sel + 2 : sel;
+        if (ev == EV_SELECT) open = sel;
+        if (touch_tap(&tx, &ty))
+        {
+            if (ty < 20 && tx < 100) return;
+            int g = (ty - 25) / 48 * 2 + (tx >= 160);
+            if (ty >= 25 && g >= 0 && g < n) { sel = g; open = g; }
+        }
+        if (open >= 0)
+        {
+            int first = heads[open] + 1, last = open + 1 < n ? heads[open + 1] : ROW_COUNT;
+            settings_list(first, last, rows[heads[open]].label);
+            while (touch_tap(&tx, &ty)) {}
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
+
+static void settings_list(int first, int last, const char *title)
+{
+    int sel_row = first, top = first;
+    while (sel_row < last && !selectable(sel_row)) sel_row++;
+    int tx, ty;
+    while (touch_tap(&tx, &ty)) {}
+    while (1)
+    {
+        if (sel_row < top) top = sel_row;
+        if (sel_row >= top + LIST_ROWS) top = sel_row - LIST_ROWS + 1;
+        if (top > last - LIST_ROWS) top = last - LIST_ROWS;
+        if (top < first) top = first;
+
+        gfx_clear(C_BG);
+        draw_status_bar(NULL);
+        gfx_text(8 + gfx_text_width("00:00 PM", F_BOLDS), 3, "<", F_BOLDS, accent, 0);
+        gfx_text_center(SCREEN_W / 2, 3, title, F_BOLDS, C_BRIGHT);
+        for (int k = 0; k < LIST_ROWS && top + k < last; k++)
         {
             int i = top + k;
             const row_t *r = &rows[i];
@@ -1040,59 +1205,64 @@ static void settings_screen(void)
             bool hl = i == sel_row;
             if (r->type == R_HEAD) { gfx_text(10, y + 5, r->label, F_BOLDS, accent, 0); continue; }
             if (r->type == R_TEXT) { gfx_text(14, y + 3, r->label, F_SMALL, C_DIM, 0); continue; }
-            if (hl) gfx_round_rect(4, y, SCREEN_W - 16, ROW_H - 1, 6, C_CARD);
-            gfx_text(14, y + 3, r->label, F_SMALL, hl ? C_BRIGHT : C_TEXT, 0);
+            if (hl) gfx_round_rect(4, y, SCREEN_W - 16, ROW_H - 2, 8, C_CARD);
+            gfx_text(14, y + 5, r->label, F_SMALL, hl ? C_BRIGHT : C_TEXT, 0);
             int rx = SCREEN_W - 20;
             if (r->type == R_TOGGLE)
             {
                 bool on = sys_on(r->id);
-                gfx_round_rect(rx - 30, y + 3, 30, 14, 7, on ? accent : th.line);
-                gfx_circle(on ? rx - 8 : rx - 22, y + 10, 5, HEX(0xFFFFFF));
+                gfx_round_rect(rx - 34, y + 4, 34, 16, 8, on ? accent : th.line);
+                gfx_circle(on ? rx - 9 : rx - 25, y + 12, 6, HEX(0xFFFFFF));
             }
             else if (r->type == R_CHOICE)
             {
                 char v[40];
                 choice_text(r->id, v, sizeof(v));
                 int w = gfx_text_width(v, F_BOLDS);
-                gfx_text(rx - w - 6, y + 4, v, F_BOLDS, hl ? accent : C_BRIGHT, 0);
-                if (r->id == SYS_THEME) gfx_circle(rx - w - (hl ? 26 : 16), y + 10, 5, accent);   // a dot in the color
-                if (hl) { gfx_triangle(rx - w - 12, y + 5, rx - w - 12, y + 15, rx - w - 17, y + 10, accent); gfx_triangle(rx - 2, y + 5, rx - 2, y + 15, rx + 3, y + 10, accent); }
+                gfx_text(rx - w - 6, y + 6, v, F_BOLDS, hl ? accent : C_BRIGHT, 0);
+                if (r->id == SYS_THEME) gfx_circle(rx - w - (hl ? 26 : 16), y + 12, 5, accent);   // a dot in the color
+                if (hl) { gfx_triangle(rx - w - 12, y + 7, rx - w - 12, y + 17, rx - w - 17, y + 12, accent); gfx_triangle(rx - 2, y + 7, rx - 2, y + 17, rx + 3, y + 12, accent); }
             }
-            else gfx_text(rx - 10, y + 2, ">", F_BOLD, hl ? accent : C_DIM, 0);
+            else gfx_text(rx - 10, y + 4, ">", F_BOLD, hl ? accent : C_DIM, 0);
         }
-        // scroll bar (tap its top / bottom half to scroll)
-        int bar_h = 200 * LIST_ROWS / ROW_COUNT;
-        int bar_y = LIST_Y + (200 - bar_h) * top / (ROW_COUNT - LIST_ROWS);
-        gfx_rect(SCREEN_W - 7, LIST_Y, 4, 200, C_BAR);
-        gfx_rect(SCREEN_W - 7, bar_y, 4, bar_h, accent);
-        gfx_rect(0, 222, SCREEN_W, 18, C_BAR);
-        gfx_text_center(SCREEN_W / 2, 224, "< > or click = change    C = back", F_SMALL, C_TEXT);
+        int count = last - first;
+        if (count > LIST_ROWS)
+        {
+            // scroll bar (tap its top / bottom half to scroll)
+            int bar_h = 190 * LIST_ROWS / count;
+            int bar_y = LIST_Y + (190 - bar_h) * (top - first) / (count - LIST_ROWS);
+            gfx_rect(SCREEN_W - 7, LIST_Y, 4, 190, C_BAR);
+            gfx_rect(SCREEN_W - 7, bar_y, 4, bar_h, accent);
+        }
+        gfx_rect(0, 220, SCREEN_W, 20, C_BAR);
+        const char *help = row_help(&rows[sel_row]);
+        gfx_text_center(SCREEN_W / 2, 223, help ? help : "< > or click = change    C = back", F_SMALL, help ? accent : C_TEXT);
         lcd_flush();
 
         int change = 0;
         input_event_t ev = input_poll();
         if (ev == EV_STOP || ev == EV_OPTION) return;
-        if (ev == EV_UP) { do sel_row = (sel_row + ROW_COUNT - 1) % ROW_COUNT; while (!selectable(sel_row)); }
-        if (ev == EV_DOWN) { do sel_row = (sel_row + 1) % ROW_COUNT; while (!selectable(sel_row)); }
+        if (ev == EV_UP) { do sel_row = sel_row > first ? sel_row - 1 : last - 1; while (!selectable(sel_row)); }
+        if (ev == EV_DOWN) { do sel_row = sel_row < last - 1 ? sel_row + 1 : first; while (!selectable(sel_row)); }
         if (ev == EV_LEFT) change = -1;
         if (ev == EV_RIGHT || ev == EV_SELECT) change = 1;
         if (touch_tap(&tx, &ty))
         {
             if (ty < 20 && tx < 100) return;   // tap the clock corner = back
-            if (tx >= SCREEN_W - 24 && ty >= LIST_Y && ty < 222)
+            if (tx >= SCREEN_W - 24 && ty >= LIST_Y && ty < 220 && last - first > LIST_ROWS)
             {
                 // scroll a page and pick the first row there
                 top += ty < 122 ? -LIST_ROWS + 1 : LIST_ROWS - 1;
-                if (top < 0) top = 0;
-                if (top > ROW_COUNT - LIST_ROWS) top = ROW_COUNT - LIST_ROWS;
-                sel_row = top + 1;
-                while (sel_row < ROW_COUNT - 1 && !selectable(sel_row)) sel_row++;
+                if (top > last - LIST_ROWS) top = last - LIST_ROWS;
+                if (top < first) top = first;
+                sel_row = top;
+                while (sel_row < last - 1 && !selectable(sel_row)) sel_row++;
                 continue;
             }
             if (ty >= LIST_Y && ty < LIST_Y + LIST_ROWS * ROW_H)
             {
                 int i = top + (ty - LIST_Y) / ROW_H;
-                if (i < ROW_COUNT && selectable(i))
+                if (i < last && selectable(i))
                 {
                     // switches change at once; the rest: first tap picks, the next one changes
                     if (i == sel_row || rows[i].type == R_TOGGLE) change = (rows[i].type == R_CHOICE && tx < 160) ? -1 : 1;
@@ -1131,13 +1301,251 @@ static void settings_screen(void)
     }
 }
 
+
+// ---------------------------------------------------------------- App Store
+// Every app with an Install / Remove button. Removed apps are hidden (home screen, Games, Studio, recent apps).
+typedef struct { const char *name, *about; int icon; unsigned color; } cat_t;
+#define CAT_ROW(n, l, a, k, f, fn, ic, col, t, fr) {n, a, ic, col},
+static const cat_t cat_games[] = { GAME_LIST(CAT_ROW) };
+static const cat_t cat_studio[] = { STUDIO_LIST(CAT_ROW) };
+#define CAT_G (int)(sizeof(cat_games) / sizeof(cat_games[0]))
+#define CAT_S (int)(sizeof(cat_studio) / sizeof(cat_studio[0]))
+
+static const cat_t *cat_find(const char *name)
+{
+    for (int i = 0; i < CAT_G; i++) if (!strcmp(cat_games[i].name, name)) return &cat_games[i];
+    for (int i = 0; i < CAT_S; i++) if (!strcmp(cat_studio[i].name, name)) return &cat_studio[i];
+    return NULL;
+}
+
+static int entry_find(const char *name)
+{
+    for (int i = 0; i < ENTRY_COUNT; i++) if (!strcmp(entries[i].title, name)) return i;
+    return -1;
+}
+
+// an app icon in a tile: home apps with their glyph, games / Studio apps with theirs
+static void any_icon(const char *name, int x, int y, int size)
+{
+    int e = entry_find(name);
+    const cat_t *c = cat_find(name);
+    unsigned col = e >= 0 ? entries[e].color : c ? c->color : 0x445566;
+    gfx_round_rect(x, y, size, size, size / 4, HEX(col));
+    if (e >= 0 && (!c || c->icon == 0)) draw_glyph(e, x + size / 2, y + size / 2 + 1);
+    else if (c) game_icon(c->icon, x + size / 2, y + size / 2, HEX(0xFFFFFF), HEX(col));
+}
+
+static void app_store(void)
+{
+    static int tab = 0;
+    int sel = 0, top = 0;
+    const char *names[64], *abouts[64];
+    bool core[64];
+    int tx, ty;
+    while (touch_tap(&tx, &ty)) {}
+    while (1)
+    {
+        // the list of this tab
+        int n = 0;
+        if (tab == 0)
+            for (int i = 0; i < ENTRY_COUNT && n < 64; i++)
+            {
+                if (entries[i].kind == K_STORE) continue;
+                names[n] = entries[i].title; abouts[n] = entries[i].subtitle; core[n] = core_entry(i); n++;
+            }
+        else
+        {
+            const cat_t *l = tab == 1 ? cat_games : cat_studio;
+            int m = tab == 1 ? CAT_G : CAT_S;
+            for (int i = 0; i < m && n < 64; i++) { names[n] = l[i].name; abouts[n] = l[i].about; core[n] = false; n++; }
+        }
+        if (sel >= n) sel = n - 1;
+        if (sel < 0) sel = 0;
+        if (sel < top) top = sel;
+        if (sel >= top + 5) top = sel - 4;
+        int installed = 0;
+        for (int i = 0; i < n; i++) installed += core[i] || !app_removed(names[i]);
+
+        gfx_clear(C_BG);
+        draw_status_bar("App Store");
+        static const char *const TABS[3] = {"Home apps", "Games", "Studio"};
+        int x = 8;
+        for (int t = 0; t < 3; t++)
+        {
+            int w = gfx_text_width(TABS[t], F_BOLDS) + 18;
+            gfx_round_rect(x, 24, w, 18, 9, t == tab ? accent : C_CARD);
+            gfx_text(x + 9, 26, TABS[t], F_BOLDS, t == tab ? C_ONACC : C_TEXT, 0);
+            x += w + 6;
+        }
+        char t[40];
+        snprintf(t, sizeof(t), "%d of %d installed", installed, n);
+        gfx_text(SCREEN_W - 8 - gfx_text_width(t, F_SMALL), 27, t, F_SMALL, C_DIM, 0);
+        for (int k = 0; k < 5 && top + k < n; k++)
+        {
+            int i = top + k, y = 46 + k * 34;
+            bool hl = i == sel, on = core[i] || !app_removed(names[i]);
+            if (hl) gfx_round_rect(4, y, SCREEN_W - 8, 32, 9, C_CARD);
+            any_icon(names[i], 10, y + 2, 28);
+            gfx_text(46, y + 2, names[i], F_BOLDS, on ? C_BRIGHT : C_DIM, 170);
+            gfx_text(46, y + 17, abouts[i], F_SMALL, C_DIM, 180);
+            const char *b = core[i] ? "Always" : on ? "Remove" : "Install";
+            int bw = 62, bx = SCREEN_W - 10 - bw;
+            if (core[i]) gfx_text(bx + 10, y + 9, b, F_SMALL, C_DIM, 0);
+            else if (on) { gfx_round_rect(bx, y + 6, bw, 20, 10, C_RED); gfx_round_rect(bx + 1, y + 7, bw - 2, 18, 9, hl ? C_CARD : C_BG); gfx_text_center(bx + bw / 2, y + 9, b, F_BOLDS, C_RED); }
+            else { gfx_round_rect(bx, y + 6, bw, 20, 10, accent); gfx_text_center(bx + bw / 2, y + 9, b, F_BOLDS, C_ONACC); }
+        }
+        gfx_rect(0, 220, SCREEN_W, 20, C_BAR);
+        gfx_text_center(SCREEN_W / 2, 223, "< > tabs   click = install / remove   C = back", F_SMALL, C_TEXT);
+        lcd_flush();
+
+        input_event_t ev = input_poll();
+        int act = -1;
+        if (ev == EV_STOP) break;
+        if (ev == EV_UP && sel > 0) sel--;
+        if (ev == EV_DOWN && sel < n - 1) sel++;
+        if (ev == EV_LEFT) { tab = (tab + 2) % 3; sel = top = 0; }
+        if (ev == EV_RIGHT) { tab = (tab + 1) % 3; sel = top = 0; }
+        if (ev == EV_SELECT) act = sel;
+        if (touch_tap(&tx, &ty))
+        {
+            if (ty < 20 && tx < 100) break;
+            if (ty >= 22 && ty < 44)
+            {
+                int xx = 8;
+                for (int t2 = 0; t2 < 3; t2++) { int w = gfx_text_width(TABS[t2], F_BOLDS) + 18; if (tx >= xx && tx < xx + w) { tab = t2; sel = top = 0; } xx += w + 6; }
+            }
+            else if (ty >= 46 && ty < 216) { int i = top + (ty - 46) / 34; if (i < n) { sel = i; if (tx > SCREEN_W - 80) act = i; } }
+        }
+        if (act >= 0 && !core[act])
+        {
+            const char *nm = names[act];
+            if (!app_removed(nm))
+            {
+                char q[48];
+                snprintf(q, sizeof(q), "Remove %s?", nm);
+                if (confirm(q, "Install brings it back (saved games stay)")) { app_set_removed(nm, true); popup("Removed", nm, C_ORANGE, 700); }
+            }
+            else
+            {
+                // a little "download" (it is already in the flash: it only comes back)
+                for (int pct = 0; pct <= 100; pct += 5)
+                {
+                    gfx_round_rect(40, 90, SCREEN_W - 80, 60, 12, C_CARD);
+                    any_icon(nm, 50, 100, 28);
+                    snprintf(t, sizeof(t), pct < 100 ? "Installing %s..." : "%s installed!", nm);
+                    gfx_text(86, 100, t, F_BOLDS, C_BRIGHT, 180);
+                    gfx_round_rect(86, 120, 180, 8, 4, C_BAR);
+                    gfx_round_rect(86, 120, 180 * pct / 100 + 1, 8, 4, accent);
+                    lcd_flush();
+                    vTaskDelay(pdMS_TO_TICKS(25));
+                }
+                app_set_removed(nm, false);
+                vTaskDelay(pdMS_TO_TICKS(500));
+            }
+            refresh_hidden();
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    refresh_hidden();
+    if (hidden[sel_home()]) set_sel_home(vis[0]);
+}
+
+// ---------------------------------------------------------------- recent apps (the ||| phone button)
+
+static void open_by_name(const char *name)
+{
+    int e = entry_find(name);
+    if (e >= 0) { set_sel_home(e); draw_home(); open_entry(e); return; }
+    const cat_t *c = cat_find(name);
+    if (!c) return;
+    // a game or Studio app: the Games program opens it straight away (mode 4 + its name)
+    const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, "games");
+    nvs_handle_t h;
+    if (!p || nvs_open("bootmenu", NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_str(h, "gopen", name);
+    nvs_set_i32(h, "mode", 4);
+    nvs_commit(h);
+    nvs_close(h);
+    trans_launch(name, c->color, NULL);
+    if (esp_ota_set_boot_partition(p) != ESP_OK) return;
+    bgm_before_switch();
+    vTaskDelay(pdMS_TO_TICKS(150));
+    esp_restart();
+}
+
+static void recents_screen(void)
+{
+    char names[8][28];
+    int n = app_recent_list(names, 8), cur = 0;
+    // forget apps that were removed
+    for (int i = 0; i < n; i++) if (app_removed(names[i]) && !(entry_find(names[i]) >= 0 && core_entry(entry_find(names[i])))) { app_recent_forget(names[i]); }
+    n = app_recent_list(names, 8);
+    lcd_set_rotation(0);
+    int tx, ty;
+    while (touch_tap(&tx, &ty)) {}
+    while (1)
+    {
+        gfx_clear(HEX(0x0A0E16));
+        draw_status_bar("Recent apps");
+        if (!n)
+        {
+            gfx_text_center(SCREEN_W / 2, 100, "No recent apps", F_BOLD, C_BRIGHT);
+            gfx_text_center(SCREEN_W / 2, 124, "The apps you open show up here", F_SMALL, C_DIM);
+        }
+        for (int d = -1; d <= 1; d++)
+        {
+            int i = cur + d;
+            if (i < 0 || i >= n) continue;
+            int w = d ? 90 : 130, h = d ? 120 : 160, cx = SCREEN_W / 2 + d * 125, y = d ? 60 : 32;
+            const cat_t *c = cat_find(names[i]);
+            int e = entry_find(names[i]);
+            unsigned col = e >= 0 ? entries[e].color : c ? c->color : 0x445566;
+            gfx_round_rect(cx - w / 2, y, w, h, 14, d ? HEX(0x1A2232) : HEX(0x243046));
+            gfx_round_rect(cx - w / 2, y, w, 26, 14, HEX(col));
+            gfx_rect(cx - w / 2, y + 14, w, 12, HEX(col));
+            gfx_text_center(cx, y + 6, names[i], F_BOLDS, HEX(0xFFFFFF));
+            any_icon(names[i], cx - 22, y + h / 2 - 12, 44);
+        }
+        if (n)
+        {
+            for (int i = 0; i < n; i++) gfx_circle(SCREEN_W / 2 - (n - 1) * 6 + i * 12, 202, 3, i == cur ? accent : C_DIM);
+        }
+        gfx_rect(0, 220, SCREEN_W, 20, C_BAR);
+        gfx_text_center(SCREEN_W / 2, 223, n ? "< > choose   click = open   up = close it   C = back" : "C = back", F_SMALL, C_TEXT);
+        lcd_flush();
+        input_event_t ev = input_poll();
+        if (ev == EV_STOP) return;
+        if (ev == EV_LEFT && cur > 0) cur--;
+        if (ev == EV_RIGHT && cur < n - 1) cur++;
+        if (ev == EV_UP && n)
+        {
+            // swipe it away
+            app_recent_forget(names[cur]);
+            n = app_recent_list(names, 8);
+            if (cur >= n) cur = n - 1;
+            if (cur < 0) cur = 0;
+        }
+        if (ev == EV_SELECT && n) { open_by_name(names[cur]); return; }
+        if (touch_tap(&tx, &ty))
+        {
+            if (ty < 20 && tx < 100) return;
+            if (tx < 95 && cur > 0) cur--;
+            else if (tx > SCREEN_W - 95 && cur < n - 1) cur++;
+            else if (n && ty > 30 && ty < 195) { open_by_name(names[cur]); return; }
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
+
 // ---------------------------------------------------------------- main
 
 static void open_entry(int i)
 {
     if (entries[i].kind != K_APP && entries[i].kind != K_RESTART) lcd_set_rotation(0);   // (Retro Games too)   // these screens are wide
+    if (entries[i].kind == K_APP || entries[i].kind == K_JOKES || entries[i].kind == K_RETRO) app_recent_add(entries[i].title);
     switch (entries[i].kind)
     {
+    case K_STORE: app_store(); break;
     case K_APP: start_entry(i); break;
     case K_SETTINGS: settings_screen(); break;
     case K_INFO: show_system_info(); break;
@@ -1160,6 +1568,13 @@ void app_main(void)
     {
         nvs_flash_erase();
         nvs_flash_init();
+    }
+    // one time (2026-12-09): everything back like new, as asked (keeps the touch calibration, WiFi file, SD card)
+    if (!nvs_get("boot", "fr1209", 0))
+    {
+        os_factory_reset();
+        nvs_put("boot", "fr1209", 1);
+        esp_restart();   // start again with the new (empty) settings
     }
     apply_theme();
     topbar_init();
@@ -1188,12 +1603,20 @@ void app_main(void)
         while (input_raw_ab() && esp_timer_get_time() < until) vTaskDelay(pdMS_TO_TICKS(20));
         if (input_raw_ab()) rescue("You held B + C while starting.");
     }
+    if (os_splash_wanted()) os_splash();   // the logo + loading dots (Settings > Start-up)
+    refresh_hidden();
     start_storage();
     touch_init();
     lock_at_start(accent);   // the password (only after a real power-on)
     bgm_resume();            // the song from the Media Player goes on
     sel = nvs_get("bootmenu", "last", 0);
-    if (sel < 0 || sel >= ENTRY_COUNT) sel = 0;
+    if (sel < 0 || sel >= ENTRY_COUNT || hidden[sel]) sel = 0;
+    if (nvs_get("bootmenu", "recents", 0))   // the ||| phone button in another app
+    {
+        nvs_put("bootmenu", "recents", 0);
+        recents_screen();
+        apply_look_rotation();
+    }
     bool go_retro = nvs_get("bootmenu", "goto_retro", 0);   // the Retro Games tile in the Games app
     if (go_retro) nvs_put("bootmenu", "goto_retro", 0);
 
@@ -1244,19 +1667,20 @@ void app_main(void)
         }
         else
         {
-            if (ev == EV_LEFT) sel = (sel + ENTRY_COUNT - 1) % ENTRY_COUNT;
-            else if (ev == EV_RIGHT) sel = (sel + 1) % ENTRY_COUNT;
+            int sp = pos_of(sel);
+            if (ev == EV_LEFT) sel = vis[(sp + vis_n - 1) % vis_n];
+            else if (ev == EV_RIGHT) sel = vis[(sp + 1) % vis_n];
             else if (ev == EV_UP)
             {
                 // one row up; from the top row to the last row (same column if there's an app there)
-                if (sel >= COLS) sel -= COLS;
+                if (sp >= COLS) sel = vis[sp - COLS];
                 else
                 {
-                    int last = ((ENTRY_COUNT - 1) / COLS) * COLS + sel;
-                    sel = last < ENTRY_COUNT ? last : ENTRY_COUNT - 1;
+                    int last = ((vis_n - 1) / COLS) * COLS + sp;
+                    sel = vis[last < vis_n ? last : vis_n - 1];
                 }
             }
-            else if (ev == EV_DOWN) sel = sel + COLS < ENTRY_COUNT ? sel + COLS : sel % COLS;
+            else if (ev == EV_DOWN) sel = vis[sp + COLS < vis_n ? sp + COLS : sp % COLS];
             else if (ev == EV_SELECT) open_entry(sel);
             else if (ev == EV_OPTION && bgm_active()) bgm_toggle();   // SELECT: pause / play the music
             else if (ev == EV_OPTION || (ev == EV_SELECT_LONG && look() != LOOK_PC)) { lcd_set_rotation(0); settings_screen(); apply_look_rotation(); }
@@ -1267,9 +1691,9 @@ void app_main(void)
             {
                 countdown = -1;
                 int c = tx / CELL_W, r = (ty - GRID_Y) / CELL_H + top_row;
-                if (ty >= GRID_Y && ty < 222 && c < COLS && r * COLS + c < ENTRY_COUNT)
+                if (ty >= GRID_Y && ty < 222 && c < COLS && r * COLS + c < vis_n)
                 {
-                    sel = r * COLS + c;
+                    sel = vis[r * COLS + c];
                     draw_home();
                     open_entry(sel);
                 }

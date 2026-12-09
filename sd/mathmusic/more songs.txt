@@ -1,0 +1,15 @@
+# More Math Music songs. Copy this folder (mathmusic) onto the SD card.
+# One song per line:   name = formula   (@ number = speed, 8000 when you leave it out)
+# t goes up 8000 times a second. Change a number and listen what happens!
+Staircase = t*((t>>9|t>>13)&25&t>>6)
+Chiptune = (t*(t>>8*(t>>15|t>>8)&(20|(t>>19)*5>>t|t>>3)))
+Drums and bass = ((t>>4)*(13&(0x8898a989>>(t>>11&30)))&255)+((t>>9|t>>13)&t>>4)
+Wobble = t*(t>>10&((t>>16)+1))
+Arpeggio = t*((t>>13&7)+1)&t>>4
+Laser = t*t>>(t>>13&7)
+Spooky = (t*(t>>3|t>>4))>>(t>>12&7)
+Heartbeat = (t&t>>12)*(t>>4|t>>8)
+Fast lane = t*(t>>9|t>>13) @11025
+Rain = random()*(t>>10&3)*40
+Up and down = sin(t/(20+(t>>11&15)))/2 @8000 float
+Two notes = (t*3&64)+(t*4&64)

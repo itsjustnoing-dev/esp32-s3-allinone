@@ -567,6 +567,9 @@ static void exit_to_bootmenu(void)
     esp_restart(); // restarting gives the next program clean memory
 }
 
+// the home button of the phone buttons at the bottom (Settings > Phone buttons)
+void topbar_go_home(void) { exit_to_bootmenu(); }
+
 // ------------------------------------------------------------------ HOME
 
 #define CARD_Y 34

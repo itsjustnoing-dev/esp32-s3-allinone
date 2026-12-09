@@ -19,6 +19,9 @@
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "esp_log.h"
+#include "esp_ota_ops.h"
+#include "esp_partition.h"
+#include "esp_system.h"
 
 
 extern const font_t font_VeraBold11, font_DejaVu12;
@@ -159,9 +162,13 @@ void topbar_init(void)
 
 bool topbar_alarm_on(void) { return alarm_on; }
 
+static volatile int nav_pending;   // a "back" from the phone buttons waits to come out of input_poll
+static int nav_back_ev = 7;
+
 int topbar_filter(int ev)
 {
     if (ev && alarm_on) { alarm_on = false; ESP_LOGI("topbar", "banner closed by button %d", ev); return 0; }
+    if (!ev && nav_pending == NAV_BACK) { nav_pending = 0; return nav_back_ev; }
     return ev;
 }
 
@@ -189,7 +196,7 @@ static void note_icon(int x, int y, uint16_t c)
     gfx_rect(x + 5, y + 1, 5, 2, c);
 }
 
-bool topbar_overlay_begin(void)
+static bool pill_begin(void)
 {
     uint16_t *fb = lcd_framebuffer();
     if (!fb || !saved) return false;
@@ -259,11 +266,163 @@ bool topbar_overlay_begin(void)
     return true;
 }
 
-void topbar_overlay_end(void)
+static void pill_end(void)
 {
     uint16_t *fb = lcd_framebuffer();
     if (!fb || !saved || !saved_rows) return;
     for (int y = 0; y < saved_rows; y++)
         memcpy(fb + y * SCREEN_W + saved_x0, saved + y * SCREEN_W + saved_x0, (saved_x1 - saved_x0) * 2);
     saved_rows = 0;
+}
+
+// ------------------------------------------------------------------ the phone buttons (back, home, recent apps)
+
+#define NAV_H 22          // the bar
+#define NAV_EDGE 12       // pop-up mode: tapping this bottom edge shows the bar
+#define NAV_SHOW_US 4000000
+
+static bool nav_touch, nav_redraw_ok;
+static int64_t nav_until;           // pop-up mode: shown until then
+static int nav_lit;                 // the button that was just tapped (lights up a moment)
+static int64_t nav_lit_until;
+static uint16_t *nav_saved;
+static int nav_saved_y, nav_saved_w;
+
+static int64_t now_us(void) { return (int64_t)topbar_now_us(); }
+static int nav_mode(void) { if (!nav_touch || !sys_on(SYS_TOUCH)) return 0; int m = sys_get(SYS_NAVBAR); return m == 1 || m == 2 ? m : 0; }
+static bool nav_shown(void) { int m = nav_mode(); return m == 1 || (m == 2 && now_us() < nav_until); }
+int topbar_nav_height(void) { return nav_shown() ? NAV_H : 0; }
+
+void topbar_nav_setup(int back_event, bool can_redraw)
+{
+    nav_touch = true;
+    nav_back_ev = back_event;
+    nav_redraw_ok = can_redraw;
+}
+
+bool topbar_nav_zone(int x, int y)
+{
+    int m = nav_mode();
+    if (!m) return false;
+    return y >= SCREEN_H - (nav_shown() ? NAV_H : NAV_EDGE);
+}
+
+__attribute__((weak)) bool topbar_nav_local(int button) { (void)button; return false; }
+
+__attribute__((weak)) void topbar_go_home(void)
+{
+    const esp_partition_t *bm = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, NULL);
+    if (bm) esp_ota_set_boot_partition(bm);
+    esp_restart();
+}
+
+void topbar_go_recents(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("bootmenu", NVS_READWRITE, &h) == ESP_OK) { nvs_set_i32(h, "recents", 1); nvs_commit(h); nvs_close(h); }
+    topbar_go_home();
+}
+
+// show the bar on the screen right now (only the bottom rows)
+static void nav_send(void)
+{
+    if (!nav_redraw_ok) return;
+    bool b = topbar_overlay_begin();
+    lcd_flush_rows(SCREEN_H - NAV_H, SCREEN_H);
+    if (b) topbar_overlay_end();
+}
+
+bool topbar_nav_tap(int x, int y)
+{
+    if (!topbar_nav_zone(x, y)) return false;
+    if (!nav_shown())   // pop-up mode: the first tap only shows the bar
+    {
+        nav_until = now_us() + NAV_SHOW_US;
+        nav_send();
+        return true;
+    }
+    int W = SCREEN_W;
+    int b = x < W / 2 - W / 6 ? NAV_BACK : x > W / 2 + W / 6 ? NAV_RECENT : NAV_HOME;
+    nav_lit = b;
+    nav_lit_until = now_us() + 250000;
+    if (nav_mode() == 2) nav_until = now_us() + NAV_SHOW_US;
+    nav_send();
+    ESP_LOGI("topbar", "phone button %d", b);
+    if (b == NAV_BACK) nav_pending = NAV_BACK;
+    else if (!topbar_nav_local(b))
+    {
+        if (b == NAV_RECENT) topbar_go_recents();
+        else topbar_go_home();
+    }
+    return true;
+}
+
+static bool nav_begin(void)
+{
+    uint16_t *fb = lcd_framebuffer();
+    int m = nav_mode();
+    if (!fb || !m) return false;
+    int W = SCREEN_W, H = SCREEN_H;
+    bool shown = nav_shown();
+    int rows = shown ? NAV_H : 6;
+    if (!nav_saved) nav_saved = heap_caps_malloc(320 * NAV_H * 2, MALLOC_CAP_SPIRAM);
+    if (!nav_saved) return false;
+    nav_saved_y = H - rows;
+    nav_saved_w = W;
+    memcpy(nav_saved, fb + nav_saved_y * W, rows * W * 2);
+    uint16_t bg = th.light ? HEX(0xF4F5F7) : HEX(0x000000), fg = th.light ? HEX(0x30343A) : HEX(0xE6E8EC);
+    if (!shown)
+    {
+        // pop-up mode: a little handle shows where to tap
+        gfx_round_rect(W / 2 - 22, H - 5, 44, 3, 1, th.light ? HEX(0x50545A) : HEX(0xB8BCC4));
+        return true;
+    }
+    int y = H - NAV_H, cy = y + NAV_H / 2;
+    gfx_rect(0, y, W, NAV_H, bg);
+    gfx_rect(0, y, W, 1, th.light ? HEX(0xD8DCE2) : HEX(0x202428));
+    int xs[3] = {W / 2 - W / 3, W / 2, W / 2 + W / 3};
+    bool lit = now_us() < nav_lit_until;
+    for (int i = 0; i < 3; i++)
+    {
+        int cx = xs[i];
+        if (lit && nav_lit == i + 1) gfx_circle(cx, cy, 10, th.light ? HEX(0xD4D8DE) : HEX(0x3A3F46));
+        uint16_t in = lit && nav_lit == i + 1 ? (th.light ? HEX(0xD4D8DE) : HEX(0x3A3F46)) : bg;
+        if (i == 0)   // back: a triangle pointing left (an outline)
+        {
+            gfx_triangle(cx - 6, cy, cx + 5, cy - 7, cx + 5, cy + 7, fg);
+            gfx_triangle(cx - 3, cy, cx + 3, cy - 4, cx + 3, cy + 4, in);
+        }
+        else if (i == 1)   // home: a ring
+        {
+            gfx_circle(cx, cy, 7, fg);
+            gfx_circle(cx, cy, 5, in);
+        }
+        else   // recent apps: three bars
+            for (int k = -1; k <= 1; k++) gfx_rect(cx + k * 5 - 1, cy - 6, 2, 13, fg);
+    }
+    return true;
+}
+
+static void nav_end(void)
+{
+    uint16_t *fb = lcd_framebuffer();
+    if (!fb || !nav_saved_w) return;
+    int rows = SCREEN_H - nav_saved_y;
+    if (nav_saved_w == SCREEN_W && rows > 0 && rows <= NAV_H) memcpy(fb + nav_saved_y * SCREEN_W, nav_saved, rows * SCREEN_W * 2);
+    nav_saved_w = 0;
+}
+
+static bool pill_drawn, nav_drawn;
+bool topbar_overlay_begin(void)
+{
+    nav_drawn = nav_begin();       // first the bottom (its pixels are saved before the pill's)
+    pill_drawn = pill_begin();
+    return pill_drawn || nav_drawn;
+}
+
+void topbar_overlay_end(void)
+{
+    if (pill_drawn) pill_end();
+    if (nav_drawn) nav_end();
+    pill_drawn = nav_drawn = false;
 }

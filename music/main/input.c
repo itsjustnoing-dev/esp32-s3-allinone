@@ -8,6 +8,7 @@
 #include "syscfg.h"
 #include "board.h"
 #include "touch.h"
+#include "touchcore.h"
 #include <stdlib.h>
 #include "esp_adc/adc_oneshot.h"
 #include "esp_timer.h"
@@ -174,13 +175,16 @@ input_event_t input_nav(input_event_t ev)
 static input_event_t poll_touch(void)
 {
     static int x0, y0, reads;
-    int x, y;
+    static tc_tap_t tp;   // where a tap really was: the middle of its readings (common/touchcore.h)
+    int x, y, mx, my;
     if (touch_read(&x, &y))
     {
         if (!finger) { finger = true; touch_used = false; x0 = x; y0 = y; reads = 0; }
         cur_x = x; cur_y = y; reads++;
+        tc_tap_feed(&tp, true, x, y, &mx, &my);
         return EV_NONE;
     }
+    bool have_mid = tc_tap_feed(&tp, false, 0, 0, &mx, &my);
     if (!finger) return EV_NONE;
     finger = false;
     if (touch_used) { touch_used = false; return EV_NONE; }   // it moved a slider: not a tap or swipe
@@ -188,7 +192,8 @@ static input_event_t poll_touch(void)
     int dx = cur_x - x0, dy = cur_y - y0;
     if (abs(dx) > 50 && abs(dx) > abs(dy)) return dx < 0 ? EV_SWIPE_LEFT : EV_SWIPE_RIGHT;
     if (abs(dy) > 50) return dy < 0 ? EV_SWIPE_UP : EV_SWIPE_DOWN;
-    tap_x = x0; tap_y = y0;
+    if (have_mid) { tap_x = mx; tap_y = my; }
+    else { tap_x = x0; tap_y = y0; }
     return EV_TAP;
 }
 

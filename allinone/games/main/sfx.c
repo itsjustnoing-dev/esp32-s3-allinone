@@ -84,7 +84,7 @@ void sfx_init(void)
     i2s_channel_enable(tx);
     sys_i2s_soft_pins(PIN_I2S_MCLK, PIN_I2S_BCLK, PIN_I2S_LRCK, PIN_I2S_DOUT);
     q = xQueueCreate(16, sizeof(tone_t));
-    xTaskCreatePinnedToCore(sfx_task, "sfx", 3072, NULL, 8, NULL, 1);
+    xTaskCreatePinnedToCore(sfx_task, "sfx", 10240, NULL, 8, NULL, 1);   // (big: Math Music works out deep formulas in here)
 }
 
 void sfx_tone(int freq_hz, int ms)

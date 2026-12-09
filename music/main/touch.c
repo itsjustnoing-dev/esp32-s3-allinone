@@ -1,6 +1,9 @@
 // XPT2046 touch screen (same driver as the Boot Manager; the setup is in Boot Manager > Settings).
 // Wiring: T_CS = GPIO16, T_CLK = GPIO12, T_DIN = GPIO11, T_DO = GPIO13.
 #include "touch.h"
+#include "touchcore.h"
+#include "input.h"
+#include "topbar.h"
 #include "lcd.h"
 #include "board.h"
 #include <string.h>
@@ -46,6 +49,7 @@ bool touch_init(void)
     ok = spi_bus_add_device(SPI2_HOST, &dc, &dev) == ESP_OK;
     nvs_flash_init();   // (the calibration is saved there; fine if it was started already)
     load();
+    if (ok && calibrated) topbar_nav_setup(EV_BACK, false);   // the phone buttons (Settings) work with touch
     return ok;
 }
 
@@ -53,31 +57,13 @@ static bool touch_enabled(void) { return ok && calibrated && !off; }
 bool touch_ready(void) { return touch_enabled(); }
 void touch_reload(void) { load(); }
 
-static int cmp_int(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
-
 static bool touch_raw(int *rx, int *ry)
 {
     if (!ok) return false;
-    // pressure: a real touch gives a middle value. A missing chip or a broken wire gives 0 or 4095.
-    int z1 = read12(0xB0);
-    int z2 = read12(0xC0);
-    if (z1 < 90 || z1 > 4000 || z2 < z1) { read12(0x90); return false; }
-    int xs[5], ys[5];
-    for (int i = 0; i < 5; i++) { xs[i] = read12(0xD0); ys[i] = read12(0x90); }
-    // check the pressure again (lifting the finger gives wild values)
-    z1 = read12(0xB0);
-    read12(0x90 + 0);   // ends with power-down so the pen interrupt stays on
-    if (z1 < 90 || z1 > 4000) return false;
-    qsort(xs, 5, sizeof(int), cmp_int);
-    qsort(ys, 5, sizeof(int), cmp_int);
-    if (xs[3] - xs[1] > 120 || ys[3] - ys[1] > 120) return false;   // noisy: ignore
-    if (xs[2] < 30 || xs[2] > 4070 || ys[2] < 30 || ys[2] > 4070) return false;
-    *rx = xs[2];
-    *ry = ys[2];
-    return true;
+    return tc_sample(read12, rx, ry);   // the careful reading (common/touchcore.h)
 }
 
-bool touch_read(int *x, int *y)
+static bool calc_point(int *x, int *y)
 {
     if (!touch_enabled()) return false;
     int rx, ry;
@@ -94,23 +80,31 @@ bool touch_read(int *x, int *y)
     return true;
 }
 
+// every reading of the screen goes through here: a tap on the phone buttons at the bottom (Settings) is
+// back / home / recent apps, whichever way the program reads the touch screen
+static bool read_point(int *x, int *y)
+{
+    static tc_tap_t nav;
+    int tx, ty;
+    bool down = calc_point(x, y);
+    bool zone = down && topbar_nav_zone(*x, *y);
+    if (tc_tap_feed(&nav, zone, *x, *y, &tx, &ty)) topbar_nav_tap(tx, ty);
+    return down;
+}
+
+bool touch_read(int *x, int *y)
+{
+    if (!read_point(x, y)) return false;
+    return !topbar_nav_zone(*x, *y);   // the phone buttons at the bottom (Settings) are not the app's
+}
+
 bool touch_tap(int *x, int *y)
 {
-    static bool down;
-    static int lx, ly, count;
-    int tx, ty;
-    if (touch_read(&tx, &ty))
-    {
-        if (!down) count = 0;
-        down = true;
-        lx = tx; ly = ty; count++;
-        return false;
-    }
-    if (down)
-    {
-        down = false;
-        if (count >= 2) { *x = lx; *y = ly; return true; }   // 2+ readings = a real tap
-    }
-    return false;
+    static tc_tap_t t;
+    int px, py;
+    bool down = read_point(&px, &py);
+    if (!tc_tap_feed(&t, down, px, py, x, y)) return false;   // a tap = the middle of its readings
+    if (topbar_nav_zone(*x, *y)) return false;                  // that was for the phone buttons
+    return true;
 }
 

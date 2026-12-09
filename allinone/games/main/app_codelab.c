@@ -5,6 +5,7 @@
 // B = delete the block, SELECT = change its number, START = run / stop. Touch: tap blocks and rows.
 #include "games.h"
 #include "touch.h"
+void app_pylab(void);
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
@@ -401,7 +402,7 @@ static void draw(int running_block, const char *msg, uint16_t msg_col)
 
 static int choose_mode(void)
 {
-    static const char *names[NLEVELS + 1];
+    static const char *names[NLEVELS + 2];
     static char lines[NLEVELS][40];
     int done = score_load("codelab", 0);
     names[0] = "Turtle: draw with code";
@@ -411,8 +412,9 @@ static int choose_mode(void)
                  i + 1, LEVELS[i].name);
         names[i + 1] = lines[i];
     }
+    names[NLEVELS + 1] = "Python: type real code!";
     int sel = done < NLEVELS ? done + 1 : 0;
-    return choose_level("CODE LAB", HEX(0x2E9E6B), names, NLEVELS + 1, sel);
+    return choose_level("CODE LAB", HEX(0x2E9E6B), names, NLEVELS + 2, sel);
 }
 
 void app_codelab(void)
@@ -420,6 +422,7 @@ void app_codelab(void)
 again:;
     int m = choose_mode();
     if (m < 0) return;
+    if (m == NLEVELS + 1) { app_pylab(); goto again; }
     turtle = m == 0;
     level = turtle ? 0 : m - 1;
     plen = 0; cur = 0; top = 0; pal_sel = 0;

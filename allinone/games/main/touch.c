@@ -2,6 +2,8 @@
 // Wiring: T_CS = GPIO16, T_CLK = GPIO12, T_DIN = GPIO11, T_DO = GPIO13 (same wires as the screen),
 // T_IRQ = GPIO17 (not needed: we measure the pressure instead).
 #include "touch.h"
+#include "touchcore.h"
+#include "topbar.h"
 #include "games.h"
 #include <string.h>
 #include <stdlib.h>
@@ -23,7 +25,7 @@ static int read12(uint8_t cmd)
 {
     uint8_t tx[3] = {cmd, 0, 0}, rx[3] = {0};
     spi_transaction_t t = {.length = 24, .tx_buffer = tx, .rx_buffer = rx};
-    if (spi_device_polling_transmit(dev, &t) != ESP_OK) return 0;
+    if (spi_device_transmit(dev, &t) != ESP_OK) return 0;
     return ((rx[1] << 8) | rx[2]) >> 3;
 }
 
@@ -56,6 +58,7 @@ bool touch_init(void)
     };
     ok = spi_bus_add_device(SPI2_HOST, &dc, &dev) == ESP_OK;
     load();
+    if (ok && calibrated) topbar_nav_setup(EV_STOP, true);   // the phone buttons (Settings) work with touch
     return ok;
 }
 
@@ -64,31 +67,13 @@ bool touch_is_off(void) { return off; }
 bool touch_enabled(void) { return ok && calibrated && !off; }
 void touch_set_off(bool o) { off = o; save(); }
 
-static int cmp_int(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
-
 bool touch_raw(int *rx, int *ry)
 {
     if (!ok) return false;
-    // pressure: a real touch gives a middle value. A missing chip or a broken wire gives 0 or 4095.
-    int z1 = read12(0xB0);
-    int z2 = read12(0xC0);
-    if (z1 < 90 || z1 > 4000 || z2 < z1) { read12(0x90); return false; }
-    int xs[5], ys[5];
-    for (int i = 0; i < 5; i++) { xs[i] = read12(0xD0); ys[i] = read12(0x90); }
-    // check the pressure again (lifting the finger gives wild values)
-    z1 = read12(0xB0);
-    read12(0x90 + 0);   // ends with power-down so the pen interrupt stays on
-    if (z1 < 90 || z1 > 4000) return false;
-    qsort(xs, 5, sizeof(int), cmp_int);
-    qsort(ys, 5, sizeof(int), cmp_int);
-    if (xs[3] - xs[1] > 120 || ys[3] - ys[1] > 120) return false;   // noisy: ignore
-    if (xs[2] < 30 || xs[2] > 4070 || ys[2] < 30 || ys[2] > 4070) return false;
-    *rx = xs[2];
-    *ry = ys[2];
-    return true;
+    return tc_sample(read12, rx, ry);   // the careful reading (common/touchcore.h)
 }
 
-bool touch_read(int *x, int *y)
+static bool calc_point(int *x, int *y)
 {
     if (!touch_enabled()) return false;
     int rx, ry;
@@ -100,24 +85,32 @@ bool touch_read(int *x, int *y)
     return true;
 }
 
+// every reading of the screen goes through here: a tap on the phone buttons at the bottom (Settings) is
+// back / home / recent apps, whichever way the program reads the touch screen
+static bool read_point(int *x, int *y)
+{
+    static tc_tap_t nav;
+    int tx, ty;
+    bool down = calc_point(x, y);
+    bool zone = down && topbar_nav_zone(*x, *y);
+    if (tc_tap_feed(&nav, zone, *x, *y, &tx, &ty)) topbar_nav_tap(tx, ty);
+    return down;
+}
+
+bool touch_read(int *x, int *y)
+{
+    if (!read_point(x, y)) return false;
+    return !topbar_nav_zone(*x, *y);   // the phone buttons at the bottom (Settings) are not the app's
+}
+
 bool touch_tap(int *x, int *y)
 {
-    static bool down;
-    static int lx, ly, count;
-    int tx, ty;
-    if (touch_read(&tx, &ty))
-    {
-        if (!down) count = 0;
-        down = true;
-        lx = tx; ly = ty; count++;
-        return false;
-    }
-    if (down)
-    {
-        down = false;
-        if (count >= 2) { *x = lx; *y = ly; return true; }   // 2+ readings = a real tap
-    }
-    return false;
+    static tc_tap_t t;
+    int px, py;
+    bool down = read_point(&px, &py);
+    if (!tc_tap_feed(&t, down, px, py, x, y)) return false;   // a tap = the middle of its readings
+    if (topbar_nav_zone(*x, *y)) return false;                  // that was for the phone buttons
+    return true;
 }
 
 // ------------------------------------------------------------------ setup screen
@@ -160,16 +153,16 @@ static bool wait_point(int *rx, int *ry)
     return true;
 }
 
-static void setup_screen(int step, const int *px, const int *py)
+static void setup_screen(int step, int total, const int *px, const int *py)
 {
     gfx_clear(C_BG);
-    gfx_text_center(SCREEN_W / 2, 92, "TOUCH SETUP", F_BOLD, C_ACCENT);
-    gfx_text_center(SCREEN_W / 2, 114, "Tap the middle of the cross", F_NORMAL, C_WHITE);
-    gfx_text_center(SCREEN_W / 2, 134, "and hold it a moment (a pen works best).", F_SMALL, C_MUTED);
-    gfx_text_center(SCREEN_W / 2, 152, "C: no touch screen / cancel", F_SMALL, C_DIM);
+    gfx_text_center(SCREEN_W / 2, 84, "TOUCH SETUP", F_BOLD, C_ACCENT);
+    gfx_text_center(SCREEN_W / 2, 106, "Tap the middle of the cross", F_NORMAL, C_WHITE);
+    gfx_text_center(SCREEN_W / 2, 126, "and hold it a moment (a pen works best).", F_SMALL, C_MUTED);
+    gfx_text_center(SCREEN_W / 2, 144, "C: no touch screen / cancel", F_SMALL, C_DIM);
     char s[8];
-    snprintf(s, sizeof(s), "%d / 3", step + 1);
-    gfx_text_center(SCREEN_W / 2, 172, s, F_BOLD_S, C_YELLOW);
+    snprintf(s, sizeof(s), "%d / %d", step + 1, total);
+    gfx_text_center(SCREEN_W / 2, 164, s, F_BOLD_S, C_YELLOW);
     for (int i = 0; i < step; i++) cross(px[i], py[i], C_DIM);
     cross(px[step], py[step], C_YELLOW);
     lcd_flush();
@@ -214,67 +207,55 @@ bool touch_setup(void)
     if (!ok) return false;
     while (1)
     {
-        // 3 crosses in random spots (different every time), still far apart: one near a corner,
-        // one on the other side and one at the far edge, so the setup stays accurate
-        int px[3], py[3];
-        bool right = rnd(2), bottom = rnd(2);
-        px[0] = right ? 300 - rnd(70) : 20 + rnd(70);          // a corner
-        py[0] = bottom ? 220 - rnd(40) : 20 + rnd(40);
-        px[1] = right ? 20 + rnd(25) : 300 - rnd(25);          // the other side, middle height (outside the text)
-        py[1] = 95 + rnd(50);
-        px[2] = 110 + rnd(100);                                // the far edge, around the middle
-        py[2] = bottom ? 20 + rnd(30) : 220 - rnd(30);
-        for (int i = 2; i > 0; i--)                            // and in a random order
+        // 5 crosses: one near every corner and one in the middle (each a bit random, so it's different every time),
+        // in a random order. More points = the small errors of every tap even out (a "best fit").
+        enum { N = 5 };
+        int px[N], py[N];
+        px[0] = 18 + rnd(40);   py[0] = 18 + rnd(30);     // top left
+        px[1] = 302 - rnd(40);  py[1] = 18 + rnd(30);     // top right
+        px[2] = 18 + rnd(40);   py[2] = 222 - rnd(30);    // bottom left
+        px[3] = 302 - rnd(40);  py[3] = 222 - rnd(30);    // bottom right
+        px[4] = 130 + rnd(60);  py[4] = 40 + rnd(20);     // the middle (above the text)
+        for (int i = N - 1; i > 0; i--)
         {
             int j = rnd(i + 1), t = px[i];
             px[i] = px[j]; px[j] = t;
             t = py[i]; py[i] = py[j]; py[j] = t;
         }
-        int rx[3], ry[3];
-        for (int i = 0; i < 3; i++)
+        int rx[N], ry[N];
+        for (int i = 0; i < N; i++)
         {
-            setup_screen(i, px, py);
+            setup_screen(i, N, px, py);
             if (!wait_point(&rx[i], &ry[i])) return false;
             SFX_SELECT();
         }
-        // solve the two 3x3 systems [rx ry 1] * (a b c) = px
-        float m[3][3], det;
-        for (int i = 0; i < 3; i++) { m[i][0] = rx[i]; m[i][1] = ry[i]; m[i][2] = 1; }
-        det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
-              m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
-        if (det > -1000 && det < 1000)   // the points were (almost) the same: the wiring isn't right
+        cal_t c;
+        bool good = tc_fit(rx, ry, px, N, &c.a, &c.b, &c.c) && tc_fit(rx, ry, py, N, &c.d, &c.e, &c.f);
+        // how far off is the fit at the crosses? (a wrong tap or bad wires = far off)
+        int worst = 0;
+        for (int i = 0; good && i < N; i++)
+        {
+            int ex = (int)(c.a * rx[i] + c.b * ry[i] + c.c) - px[i], ey = (int)(c.d * rx[i] + c.e * ry[i] + c.f) - py[i];
+            int e = abs(ex) > abs(ey) ? abs(ex) : abs(ey);
+            if (e > worst) worst = e;
+        }
+        if (!good || worst > 25)
         {
             gfx_clear(C_BG);
-            gfx_text_center(SCREEN_W / 2, 100, "Hmm, that didn't work.", F_BOLD, C_RED);
-            gfx_text_center(SCREEN_W / 2, 124, "Check the touch wires (T_CLK, T_DO, T_DIN, T_CS).", F_SMALL, C_MUTED);
+            gfx_text_center(SCREEN_W / 2, 92, good ? "One tap was off. Let's try again!" : "Hmm, that didn't work.", F_BOLD, C_RED);
+            gfx_text_center(SCREEN_W / 2, 118, good ? "Tap right in the middle of each cross." : "Check the touch wires (T_CLK, T_DO, T_DIN, T_CS).", F_SMALL, C_MUTED);
             lcd_flush();
             SFX_HIT();
             vTaskDelay(pdMS_TO_TICKS(2500));
-            return false;
+            if (!good) return false;
+            continue;
         }
-        float inv[3][3];
-        inv[0][0] = (m[1][1] * m[2][2] - m[1][2] * m[2][1]) / det;
-        inv[0][1] = (m[0][2] * m[2][1] - m[0][1] * m[2][2]) / det;
-        inv[0][2] = (m[0][1] * m[1][2] - m[0][2] * m[1][1]) / det;
-        inv[1][0] = (m[1][2] * m[2][0] - m[1][0] * m[2][2]) / det;
-        inv[1][1] = (m[0][0] * m[2][2] - m[0][2] * m[2][0]) / det;
-        inv[1][2] = (m[0][2] * m[1][0] - m[0][0] * m[1][2]) / det;
-        inv[2][0] = (m[1][0] * m[2][1] - m[1][1] * m[2][0]) / det;
-        inv[2][1] = (m[0][1] * m[2][0] - m[0][0] * m[2][1]) / det;
-        inv[2][2] = (m[0][0] * m[1][1] - m[0][1] * m[1][0]) / det;
-        cal_t c;
-        c.a = inv[0][0] * px[0] + inv[0][1] * px[1] + inv[0][2] * px[2];
-        c.b = inv[1][0] * px[0] + inv[1][1] * px[1] + inv[1][2] * px[2];
-        c.c = inv[2][0] * px[0] + inv[2][1] * px[1] + inv[2][2] * px[2];
-        c.d = inv[0][0] * py[0] + inv[0][1] * py[1] + inv[0][2] * py[2];
-        c.e = inv[1][0] * py[0] + inv[1][1] * py[1] + inv[1][2] * py[2];
-        c.f = inv[2][0] * py[0] + inv[2][1] * py[1] + inv[2][2] * py[2];
         cal_t old = cal;
         bool was = calibrated, was_off = off;
         cal = c;
         calibrated = true;
         off = false;
-        if (test_screen()) { save(); return true; }
+        if (test_screen()) { save(); topbar_nav_setup(EV_STOP, true); return true; }
         cal = old; calibrated = was; off = was_off;
     }
 }

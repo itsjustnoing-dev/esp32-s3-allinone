@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "touch.h"
+#include "syscfg.h"
 #include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -71,7 +72,18 @@ int ui_hit(const ui_t *u, int x, int y)
         const ui_btn_t *c = &u->b[i];
         if (x >= c->x && x < c->x + c->w && y >= c->y && y < c->y + c->h) return c->id;
     }
-    return -1;
+    // Settings > "Touch helps you": a tap just next to a button still hits the nearest one (up to 12 pixels away)
+    if (!sys_on(SYS_BIGTOUCH)) return -1;
+    int best = -1, bestd = 13;
+    for (int i = 0; i < u->n; i++)
+    {
+        const ui_btn_t *c = &u->b[i];
+        int dx = x < c->x ? c->x - x : x >= c->x + c->w ? x - (c->x + c->w - 1) : 0;
+        int dy = y < c->y ? c->y - y : y >= c->y + c->h ? y - (c->y + c->h - 1) : 0;
+        int d = dx > dy ? dx : dy;
+        if (d < bestd) { bestd = d; best = c->id; }
+    }
+    return best;
 }
 
 void ui_focus_frame(const ui_t *u, uint16_t color)
@@ -148,6 +160,17 @@ static const char *const KB_ROWS[3][3][10] = {
      {"🍕", "🍔", "🍟", "🌭", "🍝", "🍣", "🌮", "🍦", "🍩", "🍎"},
      {"⚽", "🎮", "🎵", "📚", "🎬", "🏊", "🚲", "🐶", "⭐", "🎉"}},
 };
+// math keys (ui_type_math): they take the place of the emoji page
+static const char *const KB_MATH[3][10] = {
+    {"t", "x", "y", "(", ")", "*", "/", "+", "-", "%"},
+    {"&", "|", "^", ">>", "<<", "~", "<", ">", "?", ":"},
+    {"sin(", "cos(", "0x", "&&", "||", "==", "!=", ".", ",", "!"},
+};
+bool ui_type_math;
+static const char *kb_key(int page, int id)
+{
+    return ui_type_math && page == 2 ? KB_MATH[id / 10][id % 10] : KB_ROWS[page][id / 10][id % 10];
+}
 enum { KB_SHIFT = 30, KB_PAGE, KB_EMO, KB_SPACE, KB_DEL, KB_OK };
 static const int KB_W[6] = {40, 42, 36, 108, 44, 48};
 
@@ -161,7 +184,7 @@ bool ui_type(const char *title, char *buf, int max)
     for (int i = 0, x = 0; i < 6; i++) { ui_add(&u, x, KY + 3 * KP, KB_W[i], KH, KB_SHIFT + i); x += KB_W[i] + 1; }
     u.focus = 0;
     int page = 0, len = strlen(buf);
-    bool shift = len == 0;   // the first letter is a capital
+    bool shift = len == 0 && !ui_type_math;   // the first letter is a capital (not in formulas)
     bool focus = !touch_enabled();
     int tx, ty;
     int64_t blink = 0;
@@ -191,7 +214,7 @@ bool ui_type(const char *title, char *buf, int max)
             uint16_t bg = th.card2, fg = th.bright;
             if (b->id < 30)
             {
-                strcpy(lab, KB_ROWS[page][b->id / 10][b->id % 10]);
+                strcpy(lab, kb_key(page, b->id));
                 if (shift && page == 0 && lab[0] >= 'a' && lab[0] <= 'z') lab[0] -= 32;
             }
             else
@@ -199,6 +222,7 @@ bool ui_type(const char *title, char *buf, int max)
                 static const char *const names[6] = {"Shift", "?123", "😀", "space", "Del", "OK"};
                 strcpy(lab, names[b->id - KB_SHIFT]);
                 if (b->id == KB_PAGE && page == 1) strcpy(lab, "ABC");
+                if (b->id == KB_EMO && ui_type_math) strcpy(lab, "f(t)");
                 if (b->id == KB_EMO && page == 2) strcpy(lab, "ABC");
                 bg = th.card;
                 if (b->id == KB_SHIFT && shift) { bg = th.bright; fg = th.bg; }
@@ -206,7 +230,7 @@ bool ui_type(const char *title, char *buf, int max)
                 if (b->id == KB_DEL) bg = HEX(0x8A3434), fg = HEX(0xFFFFFF);
             }
             gfx_round_rect(b->x, b->y, b->w, b->h, 5, bg);
-            gfx_text_center(b->x + b->w / 2, b->y + (b->h - 15) / 2, lab, b->id < 30 ? F_NORMAL : F_SMALL, fg);
+            gfx_text_center(b->x + b->w / 2, b->y + (b->h - 15) / 2, lab, b->id < 30 && !(ui_type_math && page == 2 && strlen(lab) > 2) ? F_NORMAL : F_SMALL, fg);
         }
         if (focus) ui_focus_frame(&u, th.accent);
         lcd_flush();
@@ -230,7 +254,7 @@ bool ui_type(const char *title, char *buf, int max)
         if (act < 30)
         {
             char lab[12];
-            strcpy(lab, KB_ROWS[page][act / 10][act % 10]);
+            strcpy(lab, kb_key(page, act));
             if (shift && page == 0 && lab[0] >= 'a' && lab[0] <= 'z') lab[0] -= 32;
             int n = strlen(lab);
             if (len + n < max) { memcpy(buf + len, lab, n + 1); len += n; }
@@ -245,7 +269,7 @@ bool ui_type(const char *title, char *buf, int max)
         case KB_SPACE: if (len + 1 < max && len) { buf[len++] = ' '; buf[len] = 0; } break;
         case KB_DEL:
             if (len) { len--; while (len > 0 && (buf[len] & 0xC0) == 0x80) len--; buf[len] = 0; }
-            if (!len) shift = true;
+            if (!len && !ui_type_math) shift = true;
             break;
         case KB_OK:
             while (len && buf[len - 1] == ' ') buf[--len] = 0;

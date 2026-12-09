@@ -31,6 +31,10 @@ typedef enum {
     SYS_TOPBAR,        // the top bar (timer / clock / music): 0 only when something runs, 1 always, 2 off
     SYS_LOOK,          // how the device looks: 0 classic, 1 phone (tall), 2 phone turned the other way, 3 PC
     SYS_MODE,          // 0 = Dark mode, 1 = Light mode (see theme.h)
+    SYS_SPLASH,        // 1 = the start-up screen (logo + loading) after power-on, 0 = straight to the home screen
+    SYS_BOOTSOUND,     // 1 = a little tune with the start-up screen
+    SYS_NAVBAR,        // the phone buttons at the bottom (back, home, recent apps): 0 off, 1 always, 2 pop up (tap the bottom edge)
+    SYS_BIGTOUCH,      // 1 = touch helps you: a tap next to a button still hits it
     SYS_COUNT
 } sys_id_t;
 

@@ -30,3 +30,15 @@ uint64_t topbar_now_us(void);                            // the clock that survi
 
 // every program can make a beep for the banner (weak: silent if a program has no speaker code)
 void topbar_beep(void);
+
+// ---- the phone buttons at the bottom: back, home and recent apps (Settings > Phone buttons: off / always / pop up)
+// Only programs with a touch screen show them (they call topbar_nav_setup). Their touch.c asks topbar_nav_zone and
+// topbar_nav_tap; a "back" comes out of input_poll as the program's own back event (through topbar_filter).
+enum { NAV_NONE = 0, NAV_BACK, NAV_HOME, NAV_RECENT };
+void topbar_nav_setup(int back_event, bool can_redraw);   // can_redraw: may send the bar to the screen right after a tap
+bool topbar_nav_zone(int x, int y);                       // this screen point belongs to the phone buttons now
+bool topbar_nav_tap(int x, int y);                        // a tap: true = it was for the phone buttons
+int topbar_nav_height(void);                              // how much of the bottom the bar covers now (0 = none)
+void topbar_go_home(void);                                // weak: every program can do its own (a nicer goodbye)
+void topbar_go_recents(void);                             // the Boot Manager opens "recent apps"
+bool topbar_nav_local(int button);                        // weak: true = this program handles home / recent itself

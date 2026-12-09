@@ -14,6 +14,7 @@
 #include "topbar.h"
 #include "help.h"
 #include "theme.h"
+#include "appcat.h"
 
 typedef struct {
     const char *name;
@@ -28,53 +29,12 @@ typedef struct {
     const char *label;      // shorter name under the tile (NULL = name)
 } game_t;
 
-// Games tabs
-#define T_ACT 1
-#define T_PUZ 2
-#define T_BRD 4
-#define T_2P 8
-#define T_TILT 16
-#define T_FUN 32
 static const char *const GAME_TABS[] = {"All", "Action", "Puzzle", "Board", "2 Players", "Tilt", "Fun"};   // (must fit in 320 px)
-// Studio tabs
-#define T_MAKE 1
-#define T_MUS 2
-#define T_CAM 4
-#define T_TOOL 8
 static const char *const STUDIO_TABS[] = {"All", "Make", "Music", "Camera", "Tools"};
 
-static const game_t games[] = {
-    {"Fizz Tap", "Pour drinks to the line: go for PERFECT!", "fizz", "Best: %d", game_fizz, 50, 0xE0458A, T_ACT | T_FUN, true, NULL},
-    {"Spin It!", "Yes or no? What to eat? The wheel decides", NULL, NULL, game_spin, 49, 0x7A3FD0, T_FUN, true, "Spin It"},
-    {"Runner", "Jump, duck and run as far as you can", "runner", "Best: %d m", game_runner, 40, 0xFF8A3D, T_ACT, true, NULL},
-    {"Tilt Racer", "3D racing: tilt to steer, beat the clock", "racer", "Best: %d m", game_racer, 41, 0xE0344A, T_ACT | T_TILT, true, NULL},
-    {"Pet", "Your own little pet to take care of", NULL, NULL, game_pet, 45, 0xFF7EB6, T_FUN, true, NULL},
-    {"Air Hockey", "Score in the other goal: CPU or 2 players", "hockey", "Wins vs CPU: %d", game_hockey, 42, 0x2B8CD9, T_ACT | T_2P, true, NULL},
-    {"Quick Draw", "Wait for DRAW!, then be the fastest", "quickms", "Fastest: %d ms", game_quickdraw, 44, 0xB8863B, T_2P | T_ACT, true, NULL},
-    {"DOOM", "DOOM / DOOM II / Freedoom from the SD card", NULL, NULL, NULL, 0, 0x5A1414, T_ACT, false, NULL},
-    {"Wolfenstein 3D", "The classic 3D maze shooter (game files on the SD card)", NULL, NULL, NULL, 52, 0x3E4A34, T_ACT, true, "Wolf 3D"},
-    {"Retro Games", "NES, Game Boy, Sega, SNES... from the SD card", NULL, NULL, NULL, 51, 0x5A2FA8, T_ACT | T_FUN, true, "Retro"},
-    {"Blocks", "Stack falling blocks, clear full rows", "blocks", "Best: %d", game_blocks, 1, 0x5B3FA8, T_PUZ | T_ACT, false, NULL},
-    {"Snake", "Eat, grow longer, don't bite yourself", "snake", "Best: %d", game_snake, 2, 0x1F7A4A, T_ACT, false, NULL},
-    {"Mines", "Find every safe square", "mines", "Best time: %d s", game_mines, 3, 0x4A5568, T_PUZ, false, NULL},
-    {"Maze", "Find the exit, levels get bigger", "maze", "Best level: %d", game_maze, 4, 0x14555A, T_PUZ, false, NULL},
-    {"Chess", "CPU easy / medium / hard, or 2 players", "chess", "Wins vs hard CPU: %d", game_chess, 34, 0x6B5236, T_BRD | T_2P, false, NULL},
-    {"Reversi", "Trap and flip discs: CPU or 2 players", "reversi", "Wins vs hard CPU: %d", game_reversi, 35, 0x1E6B3A, T_BRD | T_2P, false, NULL},
-    {"Whack-a-Mole", "Bonk the moles, not the bombs!", "whack", "Best: %d", game_whack, 36, 0x4E8A2A, T_ACT, false, "Whack!"},
-    {"Sudoku", "Number puzzle: easy, medium, hard", NULL, NULL, game_sudoku, 37, 0x2F4D7A, T_PUZ, false, NULL},
-    {"Tic Tac Toe", "CPU easy / medium / hard, or 2 players", NULL, NULL, game_tictactoe, 5, 0x3A3F8F, T_BRD | T_2P, false, "Tic Tac"},
-    {"Bricks", "Bounce the ball, break every brick", "bricks", "Best: %d", game_bricks, 6, 0x9A3B2A, T_ACT | T_TILT, false, NULL},
-    {"Flashcards", "Study decks from the SD card (/flashcards)", NULL, NULL, game_flashcards, 7, 0x2B5F9E, T_PUZ, false, "Cards"},
-    {"Star Shooter", "Stop the alien waves, grab the power-ups", "shooter", "Best: %d", game_shooter, 10, 0x2B2466, T_ACT | T_TILT, false, "Shooter"},
-    {"Tiles", "Slide and merge the numbers up to 2048", "tiles", "Best: %d", game_tiles, 11, 0xB07A2A, T_PUZ, false, NULL},
-    {"Memory", "Repeat the pattern of lights and sounds", "memory", "Best round: %d", game_memory, 12, 0x3D3D5C, T_PUZ, false, NULL},
-    {"Four in a Row", "Line up four discs before the CPU does", "fourrow", "Wins vs hard CPU: %d", game_fourrow, 13, 0x1F4FA8, T_BRD | T_2P, false, "4 in a Row"},
-    {"Marble Maze", "Tilt the device to roll the marble home", "marble", "Best level: %d", game_marble, 14, 0x7A5432, T_TILT | T_PUZ, false, "Marble"},
-    {"Sorcery Clash", "3D arena fighter: 3 fighters vs the dummy", NULL, NULL, game_sorcery, 26, 0x4B2A7A, T_ACT, false, "Sorcery"},
-    {"Block World", "Dig, build and craft in a world of blocks", NULL, NULL, game_world, 27, 0x3F7A2E, T_FUN, false, "Blocks 2D"},
-    {"Gem Match", "Swap gems, make lines of 3, combos!", "gems", "Best level: %d", game_gems, 28, 0x7A2A6B, T_PUZ, false, "Gems"},
-    {"Ragdoll Lab", "Physics sandbox: ragdolls, melons, bombs", NULL, NULL, game_ragdoll, 29, 0x8A4A2A, T_FUN | T_TILT, false, "Ragdoll"},
-};
+// the lists are in common/appcat.h (the App Store in the Boot Manager uses them too)
+#define ROW(name, label, about, best_key, best_fmt, run, icon, color, cat, fresh) {name, about, best_key, best_fmt, run, icon, color, cat, fresh, label},
+static const game_t games[] = { GAME_LIST(ROW) };
 #define GAME_COUNT_INIT (int)(sizeof(games) / sizeof(games[0]))
 
 static void run_beatlab(void) { app_drums(0); }
@@ -83,24 +43,7 @@ static void run_voice(void) { app_drums(2); }
 static void run_chip(void) { app_drums(3); }
 
 // Studio: the "make things" apps (opened from the Boot Manager)
-static const game_t studio[] = {
-    {"Pixel Art", "Draw pixel pictures, make your Runner hero", NULL, NULL, app_pixel, 46, 0xE0457B, T_MAKE, true, NULL},
-    {"Code Lab", "Program a robot with blocks, draw with code", "codelab", "Levels done: %d", app_codelab, 48, 0x2E9E6B, T_MAKE, true, NULL},
-    {"Photo Booth", "4 photos, cool filters, a photo strip", NULL, NULL, app_booth, 47, 0xD94A8C, T_CAM, true, "Booth"},
-    {"Camera", "Photos, video, slow-mo, time-lapse (camera board)", NULL, NULL, app_camera, 33, 0x2C3440, T_CAM, false, NULL},
-    {"AI Vision", "Tiny AI: faces + mood, hand gestures (camera board)", NULL, NULL, app_aivision, 39, 0x1F4E5A, T_CAM, false, NULL},
-    {"Paint", "Draw and save PNG pictures on the SD card", NULL, NULL, app_paint, 17, 0xB0763A, T_MAKE, false, NULL},
-    {"Notepad", "Type texts, saved in /texts on the SD card", NULL, NULL, app_notes, 19, 0x3A5A8A, T_MAKE, false, NULL},
-    {"Beat Lab", "Electronic drum machine: beats and songs", NULL, NULL, run_beatlab, 18, 0x2A2A3A, T_MUS, false, NULL},
-    {"Band Machine", "Drums, bass, guitar, piano, organ, strings", NULL, NULL, run_band, 20, 0x8A3A2A, T_MUS, false, "Band"},
-    {"Voice Box", "Beatbox and choir: every sound is a voice", NULL, NULL, run_voice, 21, 0x6A2A7A, T_MUS, false, NULL},
-    {"Chip Tune", "8-bit music like old game consoles", NULL, NULL, run_chip, 22, 0x2A6A3A, T_MUS, false, NULL},
-    {"Melody Maker", "Piano roll like FL Studio: 4 instruments", NULL, NULL, app_melody, 23, 0x2A4A8A, T_MUS, false, "Melody"},
-    {"Piano", "Play 16 instruments, or learn a song", NULL, NULL, app_piano, 24, 0x2A2A2A, T_MUS, false, NULL},
-    {"Calculator", "Plus, minus, times, divided by", NULL, NULL, app_calc, 25, 0x4A4A5A, T_TOOL, false, "Calc"},
-    {"Dice & Coin", "Roll dice, flip a coin, spin a wheel", NULL, NULL, app_dice, 38, 0x8A2A3A, T_TOOL, false, "Dice"},
-    {"Text Reader", "Read the .txt files in /texts", NULL, NULL, app_reader, 31, 0x5A4A3A, T_TOOL, false, "Reader"},
-};
+static const game_t studio[] = { STUDIO_LIST(ROW) };
 #define STUDIO_COUNT (int)(sizeof(studio) / sizeof(studio[0]))
 
 // the menu on screen: the games or the studio
@@ -112,314 +55,6 @@ static const char *const *tabs = GAME_TABS;
 static int tab_n = 7;
 
 // ------------------------------------------------------------------ tile icons
-
-static void icon(int i, int cx, int cy, uint16_t fg, uint16_t bg)
-{
-    switch (i)
-    {
-    case 0: // DOOM: a little skull-ish face
-        gfx_round_rect(cx - 10, cy - 10, 20, 18, 6, HEX(0xC8452F));
-        gfx_rect(cx - 6, cy - 5, 5, 5, bg);
-        gfx_rect(cx + 2, cy - 5, 5, 5, bg);
-        gfx_rect(cx - 6, cy + 5, 13, 5, HEX(0xC8452F));
-        gfx_rect(cx - 4, cy + 5, 2, 3, bg);
-        gfx_rect(cx + 1, cy + 5, 2, 3, bg);
-        break;
-    case 1: // Blocks
-        gfx_rect(cx - 12, cy + 2, 7, 7, C_PURPLE); gfx_rect(cx - 4, cy + 2, 7, 7, C_PURPLE);
-        gfx_rect(cx + 4, cy + 2, 7, 7, C_PURPLE); gfx_rect(cx - 4, cy - 6, 7, 7, C_PURPLE);
-        gfx_rect(cx + 4, cy - 14, 7, 7, C_ORANGE); gfx_rect(cx + 4, cy - 6, 7, 7, C_ORANGE);
-        break;
-    case 2: // Snake
-        gfx_rect(cx - 12, cy + 4, 18, 5, C_GREEN); gfx_rect(cx + 1, cy - 6, 5, 15, C_GREEN);
-        gfx_rect(cx + 1, cy - 6, 12, 5, C_GREEN); gfx_circle(cx - 12, cy - 6, 3, C_RED);
-        break;
-    case 3: // Mines
-        gfx_circle(cx, cy, 8, fg);
-        gfx_rect(cx - 12, cy - 1, 24, 2, fg); gfx_rect(cx - 1, cy - 12, 2, 24, fg);
-        gfx_rect(cx - 4, cy - 4, 3, 3, bg);
-        break;
-    case 4: // Maze
-        gfx_frame(cx - 12, cy - 12, 24, 24, 2, C_ACCENT);
-        gfx_rect(cx - 6, cy - 12, 2, 14, C_ACCENT); gfx_rect(cx + 2, cy - 4, 2, 16, C_ACCENT);
-        gfx_rect(cx - 12, cy - 1, 4, 2, bg); gfx_circle(cx + 8, cy + 7, 2, C_YELLOW);
-        break;
-    case 5: // Tic Tac Toe
-        gfx_rect(cx - 4, cy - 12, 2, 24, fg); gfx_rect(cx + 3, cy - 12, 2, 24, fg);
-        gfx_rect(cx - 12, cy - 4, 24, 2, fg); gfx_rect(cx - 12, cy + 3, 24, 2, fg);
-        gfx_circle(cx + 8, cy - 8, 3, C_BLUE); gfx_circle(cx + 8, cy - 8, 1, bg);
-        gfx_rect(cx - 10, cy + 6, 4, 4, C_PINK);
-        break;
-    case 6: // Bricks
-        for (int r = 0; r < 2; r++)
-            for (int c = 0; c < 3; c++)
-                gfx_rect(cx - 13 + c * 9, cy - 12 + r * 6, 8, 5, r ? C_ORANGE : C_RED);
-        gfx_circle(cx + 2, cy + 3, 2, fg);
-        gfx_rect(cx - 8, cy + 9, 16, 3, C_ACCENT);
-        break;
-    case 7: // Flashcards: two stacked cards
-        gfx_round_rect(cx - 9, cy - 13, 22, 16, 3, C_BLUE);
-        gfx_round_rect(cx - 13, cy - 7, 22, 16, 3, bg == C_WHITE ? C_SEL_TEXT : C_WHITE);
-        gfx_round_rect(cx - 11, cy - 5, 18, 12, 2, C_YELLOW);
-        gfx_text(cx - 7, cy - 6, "A", F_BOLD_S, C_SEL_TEXT, 0);
-        break;
-    case 10: // Star Shooter
-        gfx_round_rect(cx - 9, cy - 13, 18, 9, 4, C_PURPLE);
-        gfx_rect(cx - 5, cy - 11, 3, 3, bg); gfx_rect(cx + 2, cy - 11, 3, 3, bg);
-        gfx_rect(cx - 1, cy - 2, 2, 5, C_YELLOW);
-        gfx_triangle(cx, cy + 3, cx - 9, cy + 14, cx + 9, cy + 14, C_ACCENT);
-        break;
-    case 11: // Tiles
-        gfx_round_rect(cx - 13, cy - 13, 12, 12, 3, HEX(0xFFB454));
-        gfx_round_rect(cx + 1, cy - 13, 12, 12, 3, HEX(0x33618A));
-        gfx_round_rect(cx - 13, cy + 1, 12, 12, 3, HEX(0x2B4A6B));
-        gfx_round_rect(cx + 1, cy + 1, 12, 12, 3, HEX(0xFF5050));
-        break;
-    case 12: // Memory
-        gfx_circle(cx, cy - 8, 5, C_GREEN); gfx_circle(cx + 8, cy, 5, C_RED);
-        gfx_circle(cx, cy + 8, 5, C_BLUE); gfx_circle(cx - 8, cy, 5, C_YELLOW);
-        break;
-    case 13: // Four in a Row
-        gfx_round_rect(cx - 14, cy - 11, 28, 22, 3, HEX(0x2457B8));
-        for (int r = 0; r < 3; r++)
-            for (int c = 0; c < 4; c++)
-                gfx_circle(cx - 10 + c * 7, cy - 6 + r * 6, 2, r == 2 && c < 3 ? C_YELLOW : r == 1 && c == 1 ? C_RED : C_BG);
-        break;
-    case 14: // Marble Maze: a wooden board with a marble and a hole
-        gfx_round_rect(cx - 14, cy - 12, 28, 24, 3, HEX(0x6B4A2E));
-        gfx_rect(cx - 11, cy - 9, 22, 18, HEX(0xD9B98C));
-        gfx_rect(cx - 2, cy - 9, 3, 11, HEX(0x6B4A2E));
-        gfx_circle(cx + 6, cy + 4, 3, HEX(0x0E0A08));
-        gfx_circle(cx - 6, cy - 3, 3, HEX(0xA8B4C4));
-        break;
-    case 17: // Paint: a palette with color blobs and a brush
-        gfx_circle(cx - 2, cy + 1, 12, HEX(0xD2A86E));
-        gfx_circle(cx + 4, cy + 6, 3, bg);
-        gfx_circle(cx - 8, cy - 3, 3, C_RED); gfx_circle(cx - 2, cy - 7, 3, C_YELLOW);
-        gfx_circle(cx + 5, cy - 4, 3, C_BLUE); gfx_circle(cx - 7, cy + 5, 3, C_GREEN);
-        for (int i = 0; i < 6; i++) gfx_rect(cx + 6 + i * 2, cy + 2 - i * 2, 3, 3, C_ORANGE);
-        break;
-    case 19: // Notepad: a page with lines and a pencil
-        gfx_rect(cx - 11, cy - 13, 20, 26, C_WHITE);
-        for (int i = 0; i < 4; i++) gfx_rect(cx - 8, cy - 8 + i * 5, 14, 1, C_DIM);
-        for (int i = 0; i < 6; i++) gfx_rect(cx + 4 + i, cy + 6 - i * 2, 3, 3, C_YELLOW);
-        break;
-    case 20: // Band: a guitar
-        gfx_circle(cx - 5, cy + 5, 8, HEX(0xC8743A)); gfx_circle(cx - 5, cy + 5, 2, HEX(0x3A2010));
-        for (int i = 0; i < 9; i++) gfx_rect(cx + i * 2 - 2, cy - 1 - i * 2, 3, 3, HEX(0x6B4A2E));
-        gfx_rect(cx + 14, cy - 18, 4, 5, HEX(0x3A2010));
-        break;
-    case 21: // Voice Box: a microphone
-        gfx_round_rect(cx - 6, cy - 14, 12, 17, 6, HEX(0xA8B4C4));
-        gfx_rect(cx - 1, cy + 3, 2, 7, C_DIM); gfx_rect(cx - 7, cy + 10, 14, 2, C_DIM);
-        gfx_circle(cx + 12, cy - 8, 2, C_PINK); gfx_circle(cx - 12, cy - 6, 2, C_PINK);
-        break;
-    case 22: // Chip Tune: a game pad
-        gfx_round_rect(cx - 15, cy - 7, 30, 15, 6, C_PURPLE);
-        gfx_rect(cx - 10, cy - 1, 7, 2, C_SEL_TEXT); gfx_rect(cx - 8, cy - 3, 2, 7, C_SEL_TEXT);
-        gfx_circle(cx + 6, cy, 2, C_RED); gfx_circle(cx + 10, cy - 3, 2, C_YELLOW);
-        break;
-    case 23: // Melody Maker: piano roll bars
-        gfx_rect(cx - 14, cy - 12, 28, 24, HEX(0x22324A));
-        gfx_rect(cx - 12, cy + 4, 8, 4, C_BLUE); gfx_rect(cx - 4, cy - 2, 6, 4, C_PINK);
-        gfx_rect(cx + 2, cy - 8, 10, 4, C_GREEN); gfx_rect(cx - 12, cy - 9, 5, 4, C_ORANGE);
-        break;
-    case 24: // Piano: keys
-        gfx_rect(cx - 14, cy - 10, 28, 20, C_WHITE);
-        for (int i = 1; i < 5; i++) gfx_rect(cx - 14 + i * 6, cy - 10, 1, 20, C_DIM);
-        for (int i = 0; i < 4; i++) if (i != 2) gfx_rect(cx - 11 + i * 6 + (i > 2 ? 0 : 0), cy - 10, 4, 11, HEX(0x15151A));
-        break;
-    case 25: // Calculator
-        gfx_round_rect(cx - 11, cy - 14, 22, 28, 4, C_DIM);
-        gfx_rect(cx - 8, cy - 11, 16, 6, HEX(0x9FE8DE));
-        for (int r = 0; r < 3; r++) for (int c = 0; c < 3; c++) gfx_rect(cx - 8 + c * 6, cy - 2 + r * 5, 4, 3, c == 2 ? C_ORANGE : C_WHITE);
-        break;
-    case 26: // Sorcery Clash: a purple orb between a blue and a red one
-        gfx_circle(cx - 12, cy + 6, 6, C_BLUE);
-        gfx_circle(cx + 12, cy + 6, 6, C_RED);
-        gfx_circle(cx, cy - 3, 11, HEX(0x7020E0));
-        gfx_circle(cx, cy - 3, 7, C_PURPLE);
-        gfx_circle(cx, cy - 3, 3, C_WHITE);
-        break;
-    case 27: // Block World: a grass block
-        gfx_rect(cx - 13, cy - 13, 26, 26, HEX(0x86603C));
-        gfx_rect(cx - 13, cy - 13, 26, 8, HEX(0x46AA3C));
-        for (int i = 0; i < 5; i++) gfx_rect(cx - 13 + i * 6, cy - 5, 3, 2 + (i % 2) * 2, HEX(0x46AA3C));
-        gfx_rect(cx - 6, cy + 3, 3, 3, HEX(0x5A3E26)); gfx_rect(cx + 5, cy + 7, 3, 3, HEX(0x5A3E26));
-        break;
-    case 28: // Gem Match: three gems
-        gfx_circle(cx - 10, cy + 6, 7, HEX(0xFF4A5A));
-        gfx_triangle(cx, cy - 15, cx - 8, cy - 4, cx + 8, cy - 4, HEX(0x4AA0FF)); gfx_triangle(cx - 8, cy - 4, cx + 8, cy - 4, cx, cy + 4, HEX(0x4AA0FF));
-        gfx_round_rect(cx + 4, cy, 13, 13, 3, HEX(0x50D870));
-        gfx_circle(cx - 12, cy + 4, 2, C_WHITE);
-        break;
-    case 29: // Ragdoll Lab: a stick figure flying
-        gfx_circle(cx - 6, cy - 9, 5, HEX(0xF0C8A0));
-        for (int i = 0; i < 8; i++) gfx_rect(cx - 4 + i, cy - 4 + i, 3, 3, HEX(0x4AA0FF));
-        for (int i = 0; i < 7; i++) { gfx_rect(cx + 4 + i, cy + 4 - i / 2, 2, 2, HEX(0x3050A0)); gfx_rect(cx + 3 + i / 2, cy + 4 + i, 2, 2, HEX(0x3050A0)); }
-        for (int i = 0; i < 8; i++) gfx_rect(cx - 2 - i, cy - 1 + i / 2, 2, 2, HEX(0xF0C8A0));
-        break;
-    case 31: // Text Reader: an open book
-        gfx_triangle(cx - 15, cy - 10, cx, cy - 7, cx, cy + 12, HEX(0xF6F1E4)); gfx_triangle(cx - 15, cy - 10, cx - 15, cy + 9, cx, cy + 12, HEX(0xF6F1E4));
-        gfx_triangle(cx + 15, cy - 10, cx, cy - 7, cx, cy + 12, HEX(0xE8E0CC)); gfx_triangle(cx + 15, cy - 10, cx + 15, cy + 9, cx, cy + 12, HEX(0xE8E0CC));
-        for (int i = 0; i < 4; i++) { gfx_rect(cx - 12, cy - 5 + i * 4, 9, 1, C_DIM); gfx_rect(cx + 3, cy - 5 + i * 4, 9, 1, C_DIM); }
-        break;
-    case 33: // Camera: a camera body with a big lens
-        gfx_round_rect(cx - 16, cy - 9, 32, 22, 5, HEX(0x2A2F38));
-        gfx_round_rect(cx - 7, cy - 14, 14, 7, 2, HEX(0x2A2F38));
-        gfx_circle(cx, cy + 2, 9, HEX(0xC8D0DA));
-        gfx_circle(cx, cy + 2, 6, HEX(0x1A2A4A));
-        gfx_circle(cx - 2, cy, 2, HEX(0x8AB8FF));
-        gfx_circle(cx + 11, cy - 5, 2, C_RED);
-        break;
-    case 34: // Chess: a king and a pawn on a checkered square
-        for (int r = 0; r < 4; r++)
-            for (int c = 0; c < 4; c++)
-                gfx_rect(cx - 14 + c * 7, cy - 14 + r * 7, 7, 7, (r + c) % 2 ? HEX(0xB2865B) : HEX(0xEED6AE));
-        gfx_round_rect(cx - 6, cy - 3, 12, 12, 3, HEX(0x26262E));
-        gfx_rect(cx - 1, cy - 13, 3, 11, HEX(0x26262E));
-        gfx_rect(cx - 4, cy - 10, 9, 3, HEX(0x26262E));
-        gfx_round_rect(cx - 8, cy + 8, 16, 4, 2, HEX(0x26262E));
-        break;
-    case 35: // Reversi: four discs
-        gfx_circle(cx - 7, cy - 7, 7, HEX(0x22252C)); gfx_circle(cx + 7, cy - 7, 7, HEX(0xF4F1EA));
-        gfx_circle(cx - 7, cy + 7, 7, HEX(0xF4F1EA)); gfx_circle(cx + 7, cy + 7, 7, HEX(0x22252C));
-        break;
-    case 36: // Whack-a-Mole: a mole in a hole
-        gfx_circle(cx, cy + 8, 13, HEX(0x1A0F08));
-        gfx_circle(cx, cy - 2, 10, HEX(0x8A5A34)); gfx_rect(cx - 10, cy - 2, 21, 9, HEX(0x8A5A34));
-        gfx_circle(cx - 4, cy - 5, 2, C_BG); gfx_circle(cx + 4, cy - 5, 2, C_BG); gfx_circle(cx, cy + 1, 3, HEX(0xFF8AA0));
-        gfx_rect(cx - 15, cy + 9, 31, 6, HEX(0x358A42));
-        break;
-    case 37: // Sudoku: a little grid with numbers
-        gfx_rect(cx - 14, cy - 14, 28, 28, C_WHITE);
-        for (int k = 1; k < 3; k++) { gfx_rect(cx - 14 + k * 9, cy - 14, 1, 28, HEX(0x1A2433)); gfx_rect(cx - 14, cy - 14 + k * 9, 28, 1, HEX(0x1A2433)); }
-        gfx_text(cx - 11, cy - 15, "5", F_BOLD_S, HEX(0x1A2433), 0); gfx_text(cx + 7, cy - 6, "3", F_BOLD_S, HEX(0x2563C9), 0);
-        gfx_text(cx - 2, cy + 3, "9", F_BOLD_S, HEX(0x1A2433), 0);
-        break;
-    case 38: // Dice & Coin: two dice
-        gfx_round_rect(cx - 15, cy - 9, 18, 18, 4, C_WHITE); gfx_circle(cx - 10, cy - 4, 2, C_RED); gfx_circle(cx - 3, cy + 3, 2, C_RED);
-        gfx_round_rect(cx + 1, cy - 13, 15, 15, 3, C_YELLOW); gfx_circle(cx + 8, cy - 6, 2, C_SEL_TEXT);
-        break;
-    case 39: // AI Vision: a face in scanner brackets
-        gfx_circle(cx, cy, 9, HEX(0xF2C9A0));
-        gfx_circle(cx - 3, cy - 2, 1, C_SEL_TEXT); gfx_circle(cx + 3, cy - 2, 1, C_SEL_TEXT);
-        gfx_circle(cx, cy + 3, 3, C_SEL_TEXT); gfx_rect(cx - 3, cy, 7, 3, HEX(0xF2C9A0));
-        gfx_rect(cx - 15, cy - 14, 7, 2, C_ACCENT); gfx_rect(cx - 15, cy - 14, 2, 7, C_ACCENT);
-        gfx_rect(cx + 8, cy - 14, 7, 2, C_ACCENT); gfx_rect(cx + 13, cy - 14, 2, 7, C_ACCENT);
-        gfx_rect(cx - 15, cy + 12, 7, 2, C_ACCENT); gfx_rect(cx - 15, cy + 7, 2, 7, C_ACCENT);
-        gfx_rect(cx + 8, cy + 12, 7, 2, C_ACCENT); gfx_rect(cx + 13, cy + 7, 2, 7, C_ACCENT);
-        break;
-    case 18: // Drum Machine: a grid of pads
-        for (int r = 0; r < 3; r++)
-            for (int c = 0; c < 4; c++)
-            {
-                bool on = (r == 0 && (c == 0 || c == 2)) || (r == 1 && c == 1) || (r == 2 && c != 1);
-                gfx_rect(cx - 15 + c * 8, cy - 11 + r * 8, 6, 6, on ? (r == 0 ? C_RED : r == 1 ? C_YELLOW : C_GREEN) : C_DIM);
-            }
-        break;
-    case 40: // Runner: a little runner jumping over a crate, speed lines
-        gfx_rect(cx + 3, cy + 5, 11, 10, HEX(0xA8743A)); gfx_rect(cx + 3, cy + 9, 11, 1, HEX(0x6B4A22)); gfx_rect(cx + 8, cy + 5, 1, 10, HEX(0x6B4A22));
-        gfx_circle(cx - 5, cy - 9, 4, fg);
-        gfx_round_rect(cx - 8, cy - 5, 7, 9, 3, fg);
-        gfx_triangle(cx - 8, cy + 3, cx - 3, cy + 3, cx - 12, cy + 9, fg);
-        gfx_triangle(cx - 4, cy + 3, cx, cy + 3, cx + 2, cy + 8, fg);
-        gfx_rect(cx - 16, cy - 6, 5, 2, fg); gfx_rect(cx - 15, cy - 1, 4, 2, fg);
-        break;
-    case 41: // Tilt Racer: a road and the back of a red car
-        gfx_triangle(cx - 4, cy - 14, cx + 4, cy - 14, cx + 15, cy + 14, HEX(0x50565E));
-        gfx_triangle(cx - 4, cy - 14, cx - 15, cy + 14, cx + 15, cy + 14, HEX(0x50565E));
-        gfx_rect(cx - 1, cy - 12, 2, 4, fg); gfx_rect(cx - 1, cy - 4, 2, 5, fg);
-        gfx_round_rect(cx - 9, cy + 3, 18, 10, 3, HEX(0xFF3040)); gfx_rect(cx - 6, cy + 1, 12, 4, HEX(0xFF3040));
-        gfx_rect(cx - 5, cy + 2, 10, 2, HEX(0x8FD0FF)); gfx_rect(cx - 8, cy + 7, 3, 2, C_YELLOW); gfx_rect(cx + 5, cy + 7, 3, 2, C_YELLOW);
-        gfx_rect(cx - 9, cy + 12, 4, 3, HEX(0x101010)); gfx_rect(cx + 5, cy + 12, 4, 3, HEX(0x101010));
-        break;
-    case 42: // Air Hockey: two mallets and a puck
-        gfx_rect(cx - 1, cy - 14, 2, 28, HEX(0xBFE4FF));
-        gfx_circle(cx - 10, cy + 4, 6, HEX(0xFF4A4A)); gfx_circle(cx - 10, cy + 4, 3, HEX(0xFF9090));
-        gfx_circle(cx + 10, cy - 5, 6, HEX(0x4AA8FF)); gfx_circle(cx + 10, cy - 5, 3, HEX(0x9AD0FF));
-        gfx_circle(cx + 1, cy + 9, 4, HEX(0x101010));
-        break;
-    case 44: // Quick Draw: a burst with "!"
-        for (int k = 0; k < 8; k++) { int dx = (k % 4 == 0) ? 0 : (k < 4 ? 1 : -1), dy = (k % 4 == 2) ? 0 : (k > 2 && k < 6 ? 1 : -1); gfx_triangle(cx, cy, cx + dx * 15 - dy * 3, cy + dy * 15 + dx * 3, cx + dx * 15 + dy * 3, cy + dy * 15 - dx * 3, C_YELLOW); }
-        gfx_circle(cx, cy, 9, HEX(0xFF6A2A));
-        gfx_rect(cx - 1, cy - 6, 3, 8, fg); gfx_rect(cx - 1, cy + 4, 3, 3, fg);
-        break;
-    case 45: // Pet: a round little creature
-        gfx_circle(cx, cy + 2, 13, HEX(0xFFC4DE));
-        gfx_circle(cx - 9, cy - 9, 4, HEX(0xFFC4DE)); gfx_circle(cx + 9, cy - 9, 4, HEX(0xFFC4DE));
-        gfx_circle(cx - 5, cy, 2, HEX(0x202030)); gfx_circle(cx + 5, cy, 2, HEX(0x202030));
-        gfx_circle(cx - 9, cy + 5, 2, HEX(0xFF7EA6)); gfx_circle(cx + 9, cy + 5, 2, HEX(0xFF7EA6));
-        gfx_rect(cx - 2, cy + 6, 5, 2, HEX(0x202030));
-        break;
-    case 46: // Pixel Art: a pixel heart
-    {
-        static const char *heart[] = {".XX.XX.", "XXXXXXX", "XXXXXXX", ".XXXXX.", "..XXX..", "...X..."};
-        for (int r = 0; r < 6; r++)
-            for (int c = 0; c < 7; c++)
-                if (heart[r][c] == 'X') gfx_rect(cx - 14 + c * 4, cy - 12 + r * 4, 4, 4, (r + c) % 3 ? HEX(0xFF4A6A) : HEX(0xFF90A8));
-        gfx_rect(cx - 14, cy + 13, 28, 1, fg);
-        break;
-    }
-    case 47: // Photo Booth: a photo strip
-        gfx_rect(cx - 8, cy - 15, 16, 30, fg);
-        for (int k = 0; k < 3; k++)
-        {
-            gfx_rect(cx - 6, cy - 13 + k * 9, 12, 7, k == 1 ? HEX(0xFFB454) : HEX(0x5AA9FF));
-            gfx_circle(cx, cy - 10 + k * 9, 2, HEX(0xFFE0C0));
-        }
-        gfx_circle(cx + 12, cy - 10, 3, C_YELLOW);
-        break;
-    case 48: // Code Lab: puzzle blocks
-        gfx_round_rect(cx - 13, cy - 13, 22, 7, 2, HEX(0xFFB454)); gfx_rect(cx - 8, cy - 7, 5, 2, HEX(0xFFB454));
-        gfx_round_rect(cx - 9, cy - 4, 22, 7, 2, HEX(0x5AA9FF)); gfx_rect(cx - 4, cy + 2, 5, 2, HEX(0x5AA9FF));
-        gfx_round_rect(cx - 9, cy + 5, 22, 7, 2, HEX(0xB98CFF));
-        gfx_rect(cx - 13, cy - 6, 3, 18, HEX(0xFFB454)); gfx_round_rect(cx - 13, cy + 11, 12, 4, 2, HEX(0xFFB454));
-        break;
-    case 49: // Spin It!: a lucky wheel with a pointer
-    {
-        static const unsigned SC[6] = {0xFF5A5F, 0xFFB400, 0x3DC46B, 0x2E9BFF, 0xA66BFF, 0xFF7EB6};
-        gfx_circle(cx, cy + 2, 15, HEX(0xE8B030));
-        for (int k = 0; k < 6; k++)
-        {
-            float a0 = k * 1.0472f, a1 = a0 + 1.0472f;
-            for (int q = 0; q < 3; q++)
-            {
-                float b0 = a0 + (a1 - a0) * q / 3, b1 = a0 + (a1 - a0) * (q + 1) / 3;
-                gfx_triangle(cx, cy + 2, cx + (int)(cosf(b0) * 13), cy + 2 + (int)(sinf(b0) * 13), cx + (int)(cosf(b1) * 13), cy + 2 + (int)(sinf(b1) * 13),
-                             HEX(SC[k]));
-            }
-        }
-        gfx_circle(cx, cy + 2, 3, HEX(0xFFF3C4));
-        gfx_triangle(cx - 5, cy - 16, cx + 5, cy - 16, cx, cy - 8, HEX(0xFF3048));
-        break;
-    }
-    case 51: // Retro Games: an old game controller with a cable
-        gfx_rect(cx - 1, cy - 16, 2, 8, HEX(0x303030));
-        gfx_round_rect(cx - 16, cy - 8, 32, 17, 4, HEX(0xD8D8DC));
-        gfx_rect(cx - 16, cy - 8, 32, 4, HEX(0x9A9AA4));
-        gfx_rect(cx - 12, cy, 8, 2, HEX(0x101010)); gfx_rect(cx - 9, cy - 3, 2, 8, HEX(0x101010));
-        gfx_circle(cx + 6, cy + 2, 3, HEX(0xE02030)); gfx_circle(cx + 12, cy + 1, 3, HEX(0xE02030));
-        gfx_rect(cx - 3, cy + 3, 5, 2, HEX(0x505050));
-        break;
-    case 52: // Wolfenstein 3D: a stone wall with a blue door
-        gfx_rect(cx - 16, cy - 12, 32, 24, HEX(0x6E6E78));
-        for (int r = 0; r < 4; r++)
-            for (int k = 0; k < 4; k++)
-                gfx_rect(cx - 16 + k * 8 + (r & 1) * 4, cy - 12 + r * 6, 7, 5, HEX(((r * 3 + k) & 1) ? 0x8A8A96 : 0x7A7A86));
-        gfx_rect(cx - 6, cy - 8, 12, 20, HEX(0x2A8A9A)); gfx_rect(cx - 1, cy - 8, 2, 20, HEX(0x1A6070));
-        break;
-    case 50: // Fizz Tap: a fizzy glass with foam and a straw
-        gfx_rect(cx + 3, cy - 17, 2, 12, HEX(0xFF5A8A));
-        gfx_triangle(cx - 10, cy - 8, cx + 10, cy - 8, cx + 7, cy + 14, HEX(0x6A2C10));
-        gfx_triangle(cx - 10, cy - 8, cx + 7, cy + 14, cx - 7, cy + 14, HEX(0x6A2C10));
-        gfx_round_rect(cx - 11, cy - 12, 22, 7, 3, HEX(0xF4E6CC));
-        gfx_circle(cx - 6, cy - 12, 3, HEX(0xF4E6CC)); gfx_circle(cx + 1, cy - 13, 4, HEX(0xF4E6CC)); gfx_circle(cx + 7, cy - 12, 3, HEX(0xF4E6CC));
-        gfx_circle(cx - 3, cy + 2, 1, HEX(0xC08A60)); gfx_circle(cx + 2, cy + 7, 1, HEX(0xC08A60)); gfx_circle(cx + 1, cy - 2, 1, HEX(0xC08A60));
-        gfx_rect(cx - 7, cy - 4, 2, 14, HEX(0x9A5A30));
-        break;
-    }
-}
 
 // ------------------------------------------------------------------ the menu
 // A header, a row of tabs (All, Action, Puzzle...), a grid of colored tiles (4 across, it scrolls)
@@ -446,7 +81,7 @@ static void filter(void)
     vis_n = 0;
     int bit = tab == 0 ? 0xFF : 1 << (tab - 1);
     for (int i = 0; i < list_n; i++)
-        if (list[i].cat & bit) vis[vis_n++] = i;
+        if ((list[i].cat & bit) && !app_removed(list[i].name)) vis[vis_n++] = i;   // (removed in the App Store: hidden)
 }
 
 static uint16_t mix(unsigned rgb, int f)   // f 0..256: 0 = black, 256 = the color, more = lighter
@@ -468,7 +103,7 @@ static void draw_tile(int i, int x, int y, bool s)
     gfx_rect(x + 3, y + TILE / 2 - 6, TILE - 6, 6, mix(g->color, 300));
     gfx_rect(x + 2, y + TILE / 2, TILE - 4, TILE / 2 - 4, bg);
     gfx_round_rect(x + 2, y + TILE / 2, TILE - 4, TILE / 2 - 2, 9, bg);
-    icon(g->icon, x + TILE / 2, y + TILE / 2, HEX(0xFFFFFF), bg);
+    game_icon(g->icon, x + TILE / 2, y + TILE / 2, HEX(0xFFFFFF), bg);
     if (g->fresh)
     {
         gfx_round_rect(x + TILE - 22, y - 5, 26, 11, 5, HEX(0xFF3B5C));
@@ -557,6 +192,7 @@ static void draw_menu(void)
 static void run_game(const game_t *g)
 {
     score_save(last_key, (int)(g - list));
+    app_recent_add(g->name);   // for "recent apps" (the phone buttons / the Boot Manager)
     if (!g->run)   // these are other programs on the flash
     {
         if (!strcmp(g->name, "Wolfenstein 3D")) launch_partition("wolf3d", "Wolfenstein 3D");
@@ -648,6 +284,34 @@ void app_main(void)
     // straight into one app (from the Boot Manager home screen): 2 = Camera, 3 = touch screen setup
     if (mode == 2) { sd_mount(); app_camera(); exit_to_bootmenu(); }
     if (mode == 3) { touch_setup(); exit_to_bootmenu(); }
+    if (mode == 4)
+    {
+        // straight into one game or Studio app (recent apps in the Boot Manager): its name is in "gopen"
+        char want[32] = "";
+        size_t len = sizeof(want);
+        if (nvs_open("bootmenu", NVS_READWRITE, &h) == ESP_OK)
+        {
+            if (nvs_get_str(h, "gopen", want, &len) != ESP_OK) want[0] = 0;
+            nvs_erase_key(h, "gopen");
+            nvs_commit(h);
+            nvs_close(h);
+        }
+        for (int k = 0; k < 2; k++)
+        {
+            const game_t *l = k ? studio : games;
+            int n = k ? STUDIO_COUNT : GAME_COUNT_INIT;
+            for (int i = 0; i < n; i++)
+                if (!strcmp(l[i].name, want))
+                {
+                    list = l;
+                    list_n = n;
+                    if (k) last_key = "last_s";
+                    sd_mount();
+                    run_game(&l[i]);
+                    exit_to_bootmenu();   // back where you came from
+                }
+        }
+    }
     if (mode == 1) { list = studio; list_n = STUDIO_COUNT; list_title = "STUDIO"; last_key = "last_s"; tabs = STUDIO_TABS; tab_n = 5; }
 
     int last = score_load(last_key, 0);

@@ -13,6 +13,9 @@
 
 static const struct { const char *name, *text; } HELP[] = {
     // ---- games
+    {"Life", "Cells live and die by 3 rules: 2 or 3 neighbors = it stays, 3 around an empty square = a new cell, else it dies. Draw some and press Play!|Stick + click=draw (when stopped)|Finger=draw cells|MENU=play / stop|Up / down=speed (while playing)|MODE=mix in random cells|C=back"},
+    {"Fractals", "Math pictures you can zoom into forever: every point is worked out with z = z x z + c.|Tap / click=zoom in there|A / C=zoom out|Stick=move|MODE=other colors|MENU=Julia or Mandelbrot"},
+    {"Chill", "Calm scenes to watch: aquarium, fireworks, lava lamp, rain and stars.|Left / right=other scene|Tap / click=a little magic|C=back"},
     {"Wolfenstein 3D", "Escape the castle! The game files go on the SD card (wolf3d folder).|A=fire|B=open doors|C=next weapon|Hold click=run|Hold MODE=sidestep|MENU=menu"},
     {"Retro Games", "Old console games from the SD card (roms/nes, roms/gb...). It opens the picker in the Boot Manager.|A=A|B or C=B|Click=START|MODE=SELECT|MENU=save, load, quit"},
     {"DOOM", "The famous 3D shooter. The WAD files are on the SD card (roms/doom).|A=fire|B=use, open doors|C=next weapon|Hold click=run|MENU=menu|MODE=map"},
@@ -44,12 +47,18 @@ static const struct { const char *name, *text; } HELP[] = {
     {"Gem Match", "Swap two gems to make lines of 3. Four = striped gem, five = rainbow gem!|Click=pick a gem|Stick=swap that way|Touch=tap two gems"},
     {"Ragdoll Lab", "A physics box: drop things, grab them, throw them, blow them up!|Stick=move the hand|B / click (hold)=use|Shake / tilt=throw everything around"},
     // ---- studio
+    {"Math Music", "Songs made from ONE line of math. t counts up 8000 times a second; the formula turns t into sound. Add your own in the SD card file /mathmusic/my songs.txt (name = formula).|Left / right + click=the buttons|Up=edit the formula|Down=mix: a new song|MODE=wave or picture|MENU=speed, start again...|x, y in a formula=the joystick plays it|C=back"},
+    {"To-Do", "Write what you have to do, tick it off when it's done.|Up / down=choose|Click=done / not done|MENU=add|MODE=delete|C=back"},
+    {"Converter", "Type a number: see it in every other unit (cm, inch, kg, pound, C, F...).|Stick + click=the keys|MODE=other unit|MENU=other kind|Tap a result=use that one|C=back"},
+    {"Flashlight", "The screen becomes a lamp: white, warm, red for the night, rainbow, disco, strobe and SOS.|Left / right / tap=other light|Up / down=brighter / softer|C=back"},
+    {"Metronome", "Tick-tock to play music in time. The first beat is higher.|Up / down=faster / slower|Left / right=beats in a bar|Click=start / stop|MODE=tap the tempo|C=back"},
+    {"Morse Code", "Letters made of short and long beeps. Send a message, key one in yourself or look at the table.|Up / down + click=choose|Click / B / finger=key (short = dot, long = dash)|C=back"},
     {"Camera", "Photos, video, slow-mo and time-lapse with the camera board.|Left / right=mode|Click=photo / record|MENU=settings|C=back"},
     {"Photo Booth", "4 photos with a countdown and a cool filter. They are saved as a photo strip in /pictures/booth.|Left / right=filter|Click=start (3, 2, 1...)|C=back"},
     {"AI Vision", "A tiny AI looks through the camera: faces (and moods) or hands (and gestures).|Left / right=faces or hands|Click=learn my normal face|C=back"},
     {"Paint", "Draw and save real pictures (PNG) on the SD card.|Stick=move|Hold click / B=draw|MENU=tools and colors|C=undo|MODE=eraser|Touch=draw with a finger"},
     {"Pixel Art", "Draw small pixel pictures (16 x 16). Save one as the hero of Runner!|Stick=move|Click / B=paint|C=pick the color under the cursor|MENU=menu (tools, save, hero, PNG)|Hold C=back (it saves)|Touch=draw"},
-    {"Code Lab", "Program the robot with blocks! Reach the star. Or draw with the turtle.|Up / down=place in the program|Left / right=choose a block|Click=add it|C=delete|MODE=change the number|MENU=run"},
+    {"Code Lab", "Program the robot with blocks! Reach the star. Or draw with the turtle, or type real Python (last in the list).|Up / down=place in the program|Left / right=choose a block|Click=add it|C=delete|MODE=change the number|MENU=run"},
     {"Notepad", "Type texts, saved on the SD card in /texts.|Stick=choose a key|Click=type it|C=delete|MODE=shift|MENU=menu"},
     {"Beat Lab", "Make beats! Every row is a sound, every square a step in time.|Stick=choose a square|Click=on / off|MENU=play / stop|MODE=other note|C=menu (save, patterns, speed)|Touch=tap the squares"},
     {"Band Machine", "Drums, bass, guitar, piano... make a whole band play.|Stick=choose a square|Click=on / off|MENU=play / stop|MODE=other note|C=menu|Touch=tap the squares"},
