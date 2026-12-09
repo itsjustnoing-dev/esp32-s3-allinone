@@ -7,6 +7,7 @@
 #include "syscfg.h"
 #include "theme.h"
 #include "bgmusic.h"
+#include "input.h"
 #include <math.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
@@ -121,6 +122,7 @@ void os_splash(void)
         float t = (esp_timer_get_time() - start) / 1e6f;
         if (t > 2.6f && tune_done) break;
         if (t > 5) break;
+        if (t > 0.5f && input_poll() != EV_NONE) break;   // any button skips it (the tune finishes by itself)
         gfx_clear(HEX(0x000000));
         float k = t < 0.5f ? t / 0.5f : 1;                       // the logo fades in
         os_logo(W / 2, H / 2 - 30, 64, k);

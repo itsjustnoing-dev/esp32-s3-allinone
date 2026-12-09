@@ -130,7 +130,7 @@ static void show(bool waiting)
         if (drew) gfx_round_rect(4, y0 - 2, CW - 8, h, 8, HEX(0x0A1424));
         for (int i = 0; i < out_n; i++) gfx_text(10, y0 + i * 15, out[i], F_NORMAL, C_WHITE, CW - 20);
     }
-    if (waiting) { gfx_round_rect(CW / 2 - 90, 4, 180, 18, 9, C_ACCENT); gfx_text_center(CW / 2, 5, "Done!  click = back to the code", F_SMALL, C_SEL_TEXT); }
+    if (waiting) { gfx_round_rect(CW / 2 - 120, 4, 240, 18, 9, HEX(0x39D6C2)); gfx_text_center(CW / 2, 5, "Done!   click = back to the code", F_SMALL, HEX(0x06231F)); }
     lcd_flush();
 }
 
@@ -582,7 +582,7 @@ static void run_program(void)
 
 static bool is_kw(const char *w)
 {
-    static const char *const K[] = {"if", "elif", "else", "while", "for", "in", "range", "break", "continue", "and", "or", "not", "True", "False", "pass"};
+    static const char *const K[] = {"if", "elif", "else", "while", "for", "in", "range", "break", "continue", "and", "or", "not", "True", "False", "pass"};   // (purple)
     for (unsigned i = 0; i < sizeof(K) / sizeof(K[0]); i++) if (!strcmp(w, K[i])) return true;
     return false;
 }
@@ -595,22 +595,22 @@ static void draw_code(int x, int y, const char *s, int maxw)
     {
         char tok[LW];
         int n = 0;
-        uint16_t c = C_WHITE;
+        uint16_t c = HEX(0xE8EEF6);
         if (*s == '"' || *s == '\'')
         {
             char q = *s;
             tok[n++] = *s++;
             while (*s && *s != q && n < LW - 2) tok[n++] = *s++;
             if (*s) tok[n++] = *s++;
-            c = C_GREEN;
+            c = HEX(0x7BE08A);
         }
-        else if (*s == '#') { while (*s && n < LW - 1) tok[n++] = *s++; c = C_DIM; }
-        else if (isdigit((unsigned char)*s)) { while ((isdigit((unsigned char)*s) || *s == '.') && n < LW - 1) tok[n++] = *s++; c = C_ORANGE; }
+        else if (*s == '#') { while (*s && n < LW - 1) tok[n++] = *s++; c = HEX(0x6A7A8E); }
+        else if (isdigit((unsigned char)*s)) { while ((isdigit((unsigned char)*s) || *s == '.') && n < LW - 1) tok[n++] = *s++; c = HEX(0xFFB454); }
         else if (isalpha((unsigned char)*s) || *s == '_')
         {
             while ((isalnum((unsigned char)*s) || *s == '_') && n < LW - 1) tok[n++] = *s++;
             tok[n] = 0;
-            c = is_kw(tok) ? C_PURPLE : (*s == '(' ? C_BLUE : C_WHITE);
+            c = is_kw(tok) ? HEX(0xC792EA) : (*s == '(' ? HEX(0x6AB8FF) : HEX(0xE8EEF6));
         }
         else tok[n++] = *s++;
         tok[n] = 0;

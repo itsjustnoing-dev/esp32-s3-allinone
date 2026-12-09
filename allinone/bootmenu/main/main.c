@@ -854,7 +854,7 @@ static const row_t rows[] = {
     {R_CHOICE, "Clock", SYS_CLOCK24},
     {R_CHOICE, "Status bar", SYS_STATUSBAR},
     {R_CHOICE, "Top bar in every app", SYS_TOPBAR},
-    {R_HEAD, "Touch & buttons", 0x2E9BE8},
+    {R_HEAD, "Touch & keys", 0x2E9BE8},
     {R_TOGGLE, "Touch screen", SYS_TOUCH},
     {R_TOGGLE, "Touch helper (easier taps)", SYS_BIGTOUCH},
     {R_CHOICE, "Phone buttons  < O |||", SYS_NAVBAR},
@@ -863,7 +863,7 @@ static const row_t rows[] = {
     {R_TOGGLE, "Buttons B, C, MENU, MODE", SYS_BTNS},
     {R_TOGGLE, "A button (GPIO3)", SYS_STOP},
     {R_TOGGLE, "IR remote", SYS_IR},
-    {R_HEAD, "Start-up & lock", 0xF08A24},
+    {R_HEAD, "Start & lock", 0xF08A24},
     {R_TOGGLE, "Start-up screen (logo)", SYS_SPLASH},
     {R_TOGGLE, "Start-up sound", SYS_BOOTSOUND},
     {R_ACTION, "Password lock (code / pattern)", A_LOCK},
@@ -875,14 +875,14 @@ static const row_t rows[] = {
     {R_HEAD, "Apps", 0x1E88E5},
     {R_ACTION, "App Store (add / remove apps)", A_STORE},
     {R_ACTION, "Recent apps", A_RECENTS},
-    {R_HEAD, "Sensors & camera", 0x24B38A},
+    {R_HEAD, "Sensors", 0x24B38A},
     {R_TOGGLE, "Motion sensor (tilt, shake)", SYS_MPU},
     {R_TOGGLE, "Temperature sensor", SYS_DHT},
     {R_TOGGLE, "Camera board", SYS_CAM},
     {R_CHOICE, "Camera board wire speed", SYS_LINK_SPEED},
     {R_ACTION, "Test the wires", A_WIRE_TEST},
     {R_TOGGLE, "WiFi", SYS_WIFI},
-    {R_HEAD, "System & reset", 0x5A6478},
+    {R_HEAD, "System", 0x5A6478},
     {R_ACTION, "Test the hardware (screen, buttons...)", A_TESTS},
     {R_ACTION, "Reset the settings only", A_RESET},
     {R_ACTION, "Erase saves + high scores", A_ERASE},
@@ -1125,8 +1125,8 @@ static void cat_glyph(int g, int cx, int cy)
 
 static const char *cat_sub(int g)
 {
-    static const char *const S[7] = {"Theme, wallpaper, look", "Touch, phone buttons, joystick", "Logo, sound, password",
-                                     "Speaker, volume", "App Store, recent apps", "Motion, camera, WiFi", "Tests, reset, factory reset"};
+    static const char *const S[7] = {"Theme, wallpaper", "Phone buttons...", "Logo, password", "Speaker, volume",
+                                     "App Store, recents", "Camera, WiFi...", "Tests, reset"};
     return g >= 0 && g < 7 ? S[g] : "";
 }
 
@@ -1195,7 +1195,6 @@ static void settings_list(int first, int last, const char *title)
 
         gfx_clear(C_BG);
         draw_status_bar(NULL);
-        gfx_text(8 + gfx_text_width("00:00 PM", F_BOLDS), 3, "<", F_BOLDS, accent, 0);
         gfx_text_center(SCREEN_W / 2, 3, title, F_BOLDS, C_BRIGHT);
         for (int k = 0; k < LIST_ROWS && top + k < last; k++)
         {
@@ -1378,7 +1377,7 @@ static void app_store(void)
             x += w + 6;
         }
         char t[40];
-        snprintf(t, sizeof(t), "%d of %d installed", installed, n);
+        snprintf(t, sizeof(t), "%d/%d", installed, n);
         gfx_text(SCREEN_W - 8 - gfx_text_width(t, F_SMALL), 27, t, F_SMALL, C_DIM, 0);
         for (int k = 0; k < 5 && top + k < n; k++)
         {
