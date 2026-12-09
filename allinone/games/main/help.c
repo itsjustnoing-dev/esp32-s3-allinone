@@ -58,6 +58,7 @@ static const struct { const char *name, *text; } HELP[] = {
     {"AI Vision", "A tiny AI looks through the camera: faces (and moods) or hands (and gestures).|Left / right=faces or hands|Click=learn my normal face|C=back"},
     {"Paint", "Draw and save real pictures (PNG) on the SD card.|Stick=move|Hold click / B=draw|MENU=tools and colors|C=undo|MODE=eraser|Touch=draw with a finger"},
     {"Pixel Art", "Draw small pixel pictures (16 x 16). Save one as the hero of Runner!|Stick=move|Click / B=paint|C=pick the color under the cursor|MENU=menu (tools, save, hero, PNG)|Hold C=back (it saves)|Touch=draw"},
+    {"Data Music", "Every file is just numbers: here you HEAR them and SEE them as colors. Try a picture, a song file, the flash or the RAM!|B / click=play / pause|Left / right=jump|Up / down=faster / slower|MODE=sound: raw, smooth, notes, chords|MENU=listen to something else|C=back"},
     {"Code Lab", "Program the robot with blocks! Reach the star. Or draw with the turtle, or type real Python (last in the list).|Up / down=place in the program|Left / right=choose a block|Click=add it|C=delete|MODE=change the number|MENU=run"},
     {"Notepad", "Type texts, saved on the SD card in /texts.|Stick=choose a key|Click=type it|C=delete|MODE=shift|MENU=menu"},
     {"Beat Lab", "Make beats! Every row is a sound, every square a step in time.|Stick=choose a square|Click=on / off|MENU=play / stop|MODE=other note|C=menu (save, patterns, speed)|Touch=tap the squares"},

@@ -327,7 +327,7 @@ int choose_level(const char *title, uint16_t color, const char *const *names, in
         gfx_rect(0, 0, SCREEN_W, 26, th.bar);
         gfx_rect(0, 26, SCREEN_W, 2, color);
         gfx_text(10, 5, title, F_BOLD, color, 0);
-        gfx_text_center(SCREEN_W / 2, 40, "Choose a level", F_NORMAL, th.bright);
+        gfx_text_center(SCREEN_W / 2, 40, "Choose one", F_NORMAL, th.bright);
         for (int i = 0; i < n; i++)
         {
             int y = 70 + i * 40;

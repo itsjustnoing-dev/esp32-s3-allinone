@@ -56,6 +56,7 @@
     X("Ragdoll Lab", "Ragdoll", "Physics sandbox: ragdolls, melons, bombs", NULL, NULL, game_ragdoll, 29, 0x8A4A2A, T_FUN | T_TILT, false)
 
 #define STUDIO_LIST(X) \
+    X("Data Music", NULL, "Hear any file, the flash or the RAM: sound + colors", NULL, NULL, app_datamusic, 62, 0x0E7A9A, T_MUS | T_MAKE, true) \
     X("Math Music", NULL, "Songs made from one line of math (bytebeat)", NULL, NULL, app_mathmusic, 53, 0x7A2AD0, T_MUS | T_MAKE, true) \
     X("To-Do", NULL, "Your list of things to do, tick them off", NULL, NULL, app_todo, 55, 0x2A8A5A, T_TOOL, true) \
     X("Converter", NULL, "Length, weight, temperature, speed, time...", NULL, NULL, app_convert, 56, 0x3A6AB0, T_TOOL, true) \

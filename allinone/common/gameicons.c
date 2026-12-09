@@ -383,6 +383,13 @@ void game_icon(int i, int cx, int cy, uint16_t fg, uint16_t bg)
         for (int k = 0; k < 8; k++) gfx_circle(cx + 3 + (int)(11 * cosf(k * 0.785f)), cy + (int)(11 * sinf(k * 0.785f)), 2, k % 2 ? C_ORANGE : C_YELLOW);
         gfx_circle(cx - 9, cy - 5, 1, C_PINK); gfx_circle(cx - 9, cy + 5, 1, C_PINK);
         break;
+    case 62: // Data Music: colored squares of data turning into a sound wave
+        for (int r = 0; r < 3; r++)
+            for (int c = 0; c < 4; c++)
+                gfx_rect(cx - 15 + c * 6, cy - 12 + r * 6, 5, 5, (r * 4 + c) % 3 == 0 ? HEX(0xFF5A8A) : (r * 4 + c) % 3 == 1 ? HEX(0xFFD23A) : HEX(0x5AE0FF));
+        for (int k = 0; k < 8; k++) gfx_rect(cx + 6 + k * 1, cy - 2 - (int)(6 * sinf(k * 0.9f)), 2, 2, C_WHITE);
+        for (int k = 0; k < 16; k++) gfx_rect(cx - 15 + k * 2, cy + 8 - (int)(4 * sinf(k * 0.8f)), 2, 2, C_WHITE);
+        break;
     case 61: // Chill: a fish with bubbles
         gfx_circle(cx - 2, cy + 2, 9, HEX(0xFF9A3A));
         gfx_triangle(cx + 6, cy + 2, cx + 15, cy - 6, cx + 15, cy + 10, HEX(0xFF9A3A));

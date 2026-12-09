@@ -96,6 +96,7 @@ void app_calc(void);
 void app_notes(void);
 // new apps (2026-12-09)
 void app_mathmusic(void);
+void app_datamusic(void);
 void app_todo(void);
 void app_convert(void);
 void app_light(void);
