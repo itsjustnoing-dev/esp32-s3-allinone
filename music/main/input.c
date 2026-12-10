@@ -13,8 +13,10 @@
 #include "esp_adc/adc_oneshot.h"
 #include "esp_timer.h"
 #include <stdbool.h>
+#include "esp_log.h"
 
 static adc_oneshot_unit_handle_t adc;
+static int joy_cx = 2048, joy_cy = 2048;   // where this stick rests (measured at the start)
 
 // Same directions as the fixed DOOM build: Y low = up, X high = left.
 #define LOW_T   1000
@@ -54,6 +56,20 @@ void input_init(void)
     adc_oneshot_chan_cfg_t ccfg = {.atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_12};
     adc_oneshot_config_channel(adc, JOY_ADC_X, &ccfg);
     adc_oneshot_config_channel(adc, JOY_ADC_Y, &ccfg);
+    // the middle of this stick: not every stick rests at exactly 2048 (a stick that rests a bit to one side
+    // came close to the "pushed" line, then noise made it move by itself)
+    if (sys_on(SYS_JOY))
+    {
+        int sx = 0, sy = 0, v;
+        for (int i = 0; i < 16; i++)
+        {
+            v = 2048; adc_oneshot_read(adc, JOY_ADC_X, &v); sx += v;
+            v = 2048; adc_oneshot_read(adc, JOY_ADC_Y, &v); sy += v;
+        }
+        sx /= 16; sy /= 16;
+        if (sx > 1500 && sx < 2600 && sy > 1500 && sy < 2600) { joy_cx = sx; joy_cy = sy; }   // (not held at the start)
+        ESP_LOGI("input", "joystick rests at x %d, y %d (using %d, %d)", sx, sy, joy_cx, joy_cy);
+    }
 
     gpio_config_t io = {
         .pin_bit_mask = (1ULL << PIN_JOY_SW) | (1ULL << PIN_BTN_STOP) | (1ULL << PIN_BTN_A) |
@@ -65,18 +81,40 @@ void input_init(void)
     touch_init();   // the touch screen (after lcd_init: it shares the screen wires)
 }
 
+// The stick: pushed = more than ON away from its middle, let go = back within OFF (the gap stops flickering), and
+// a new direction must show up twice in a row (one noisy reading, e.g. when the speaker is loud, does nothing).
+#define JOY_ON  1050
+#define JOY_OFF 750
 static input_event_t read_direction(void)
 {
-    int x = 2048, y = 2048;
+    static input_event_t now_dir = EV_NONE, cand = EV_NONE;
+    int x = 2048, y = 2048, x2 = 2048, y2 = 2048;
     joy_read(adc, JOY_ADC_X, &x);
     joy_read(adc, JOY_ADC_Y, &y);
-    int dx = (x > HIGH_T) ? -1 : (x < LOW_T) ? 1 : 0;   // -1 = left
-    int dy = (y < LOW_T) ? -1 : (y > HIGH_T) ? 1 : 0;   // -1 = up
-    int ax = (x > 2048) ? x - 2048 : 2048 - x;
-    int ay = (y > 2048) ? y - 2048 : 2048 - y;
-    if (dy && (ay >= ax || !dx)) return dy < 0 ? EV_UP : EV_DOWN;
-    if (dx) return dx < 0 ? EV_LEFT : EV_RIGHT;
-    return EV_NONE;
+    joy_read(adc, JOY_ADC_X, &x2);
+    joy_read(adc, JOY_ADC_Y, &y2);
+    x = (x + x2) / 2;
+    y = (y + y2) / 2;
+    int dx = x - joy_cx, dy = y - joy_cy;   // X high = left, Y low = up
+    int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+    input_event_t d = EV_NONE;
+    if (ay >= ax)
+    {
+        input_event_t w = dy < 0 ? EV_UP : EV_DOWN;
+        if (ay > (now_dir == w ? JOY_OFF : JOY_ON)) d = w;
+    }
+    else
+    {
+        input_event_t w = dx > 0 ? EV_LEFT : EV_RIGHT;
+        if (ax > (now_dir == w ? JOY_OFF : JOY_ON)) d = w;
+    }
+    if (d == now_dir) { cand = EV_NONE; return d; }
+    if (d != cand) { cand = d; return now_dir == EV_NONE ? EV_NONE : now_dir; }   // seen once: wait for a second look
+    cand = EV_NONE;
+    now_dir = d;
+    if (d != EV_NONE && !test_keys)
+        ESP_LOGI("input", "stick %s (x %d, y %d)", d == EV_UP ? "up" : d == EV_DOWN ? "down" : d == EV_LEFT ? "left" : "right", x, y);
+    return d;
 }
 
 // A pushbutton with debouncing (contacts bounce for a few ms when pressed).
@@ -177,6 +215,12 @@ static input_event_t poll_touch(void)
     static int x0, y0, reads;
     static tc_tap_t tp;   // where a tap really was: the middle of its readings (common/touchcore.h)
     int x, y, mx, my;
+    // at most 100 readings a second: the touch chip shares its wires with the screen, and every reading waits
+    // for the picture going to the screen (reading on every loop slowed the video down while a finger was on it)
+    static int64_t next_read;
+    int64_t t_now = esp_timer_get_time();
+    if (t_now < next_read) return EV_NONE;
+    next_read = t_now + 10000;
     if (touch_read(&x, &y))
     {
         if (!finger) { finger = true; touch_used = false; x0 = x; y0 = y; reads = 0; }

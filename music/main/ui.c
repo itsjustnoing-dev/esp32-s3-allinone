@@ -134,6 +134,7 @@ static void draw_seek_extras(int x, int y, int w, int pill_y, float frac)
     speed_text(sp, sizeof(sp));
     int pw = gfx_text_width(sp, F_BOLD_S) + 14, cx = x + w / 2;
     bool on = audio_get_speed() != 1.0f;
+    if (!on && player_btn != 6) return;   // normal speed: no pill (it touched the Play button)
     gfx_round_rect(cx - pw / 2, pill_y, pw, 15, 7, on ? C_ACCENT : C_CARD2);
     gfx_text_center(cx, pill_y + 1, sp, F_BOLD_S, on ? C_SEL_TEXT : C_MUTED);
     if (player_btn == 6) gfx_text_center(cx, pill_y + 16, "< > jump  click: speed  up: visualizer", F_SMALL, C_DIM);
@@ -148,6 +149,9 @@ static char toast[48];
 #define LIST_ROWS (lcd_height() > 240 ? 10 : 7)   // more rows when the screen stands tall
 #define LIST_ROW_H 26
 #define LIST_Y 34
+#define VID_ROWS 4          // the video list: rows with a picture of the video
+#define VID_ROW_H 52
+#define VID_Y 32
 
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 
@@ -158,7 +162,12 @@ static void show_toast(const char *msg)
     dirty = true;
 }
 
-static void save_settings(void) { storage_settings_save(&cfg); }
+// Settings are written to the flash 3 s after the last change, not at every press: writing the flash stops both
+// processors for a moment (holding volume + used to write ~7 times a second = the sound and the video stuttered).
+static int64_t save_due;
+static void save_settings(void) { save_due = now_ms() + 3000; }
+static void save_now(void) { if (save_due) { save_due = 0; storage_settings_save(&cfg); } }
+static int64_t vol_until;   // the volume flyout shows until then
 
 static void fmt_time(char *out, uint32_t seconds)
 {
@@ -328,6 +337,34 @@ static void icon_picture(int cx, int cy, uint16_t c, uint16_t bg)
     gfx_triangle(cx, cy + 7, cx + 5, cy + 1, cx + 10, cy + 7, c);
 }
 
+// the song's color (the same as its "album art")
+static uint16_t art_color(const char *name)
+{
+    uint32_t h = name_hash(name);
+    return RGB(60 + (h & 0x7F), 40 + ((h >> 8) & 0x7F), 90 + ((h >> 16) & 0x7F));
+}
+
+// a soft glow in the song's color that fades into the background (like the big players on a PC)
+static void draw_glow(int y0, int h, const char *name)
+{
+    uint16_t c = art_color(name);
+    for (int i = 0; i < h; i += 2)
+        gfx_rect(0, y0 + i, lcd_width(), 2, gfx_mix(C_BG, c, th.light ? 70 - 70 * i / h : 96 - 96 * i / h));
+}
+
+// the big round Play button; selected = a ring around it (it used to turn white, with a white icon on it)
+static void draw_play_button(int cx, int cy, int r, bool sel, bool playing)
+{
+    if (sel)
+    {
+        gfx_circle(cx, cy, r + 4, C_WHITE);
+        gfx_circle(cx, cy, r + 2, C_BG);
+    }
+    gfx_circle(cx, cy, r, C_ACCENT);
+    if (playing) icon_pause(cx, cy, r * 3 / 4, C_SEL_TEXT);
+    else icon_play(cx, cy, r * 4 / 5, C_SEL_TEXT);
+}
+
 // "album art": a color picture made from the song name, with a note on it
 static void draw_art(int x, int y, int s, const char *name, bool playing)
 {
@@ -339,8 +376,6 @@ static void draw_art(int x, int y, int s, const char *name, bool playing)
         int t = i * 256 / s;
         gfx_rect(x, y + i, s, 2, RGB(r1 + (r2 - r1) * t / 256, g1 + (g2 - g1) * t / 256, b1 + (b2 - b1) * t / 256));
     }
-    // round the corners
-    gfx_rect(x, y, 2, 2, C_BG); gfx_rect(x + s - 2, y, 2, 2, C_BG); gfx_rect(x, y + s - 2, 2, 2, C_BG); gfx_rect(x + s - 2, y + s - 2, 2, 2, C_BG);
     int cx = x + s / 2, cy = y + s / 2;
     int k = s / 6;
     if (playing)
@@ -455,25 +490,59 @@ static void draw_hand_badge(void)
     gfx_rect(x + 3, y + 8, 3, 2, c);                        // thumb
 }
 
+static void icon_speaker(int x, int cy, uint16_t c);
+static void draw_progress(int x, int y, int w, int h, float frac, uint16_t fg);
+
 static void draw_toast(void)
 {
     draw_hand_badge();
+    int W = lcd_width(), Y = lcd_height() - 50;
+    if (now_ms() < vol_until)
+    {
+        // like the volume flyout on a PC: speaker, bar, number
+        int w = 200, h = 32, x = (W - w) / 2;
+        gfx_round_rect(x - 1, Y - 1, w + 2, h + 2, 17, C_LINE);
+        gfx_round_rect(x, Y, w, h, 16, C_CARD2);
+        icon_speaker(x + 14, Y + h / 2, C_WHITE);
+        if (cfg.volume == 0) { gfx_rect(x + 26, Y + h / 2 - 1, 7, 2, C_RED); }
+        else for (int k = 0; k < (cfg.volume > 66 ? 3 : cfg.volume > 33 ? 2 : 1); k++)
+            gfx_rect(x + 27 + k * 3, Y + h / 2 - 2 - k * 2, 2, 5 + k * 4, C_WHITE);
+        draw_progress(x + 44, Y + h / 2 - 2, w - 86, 5, cfg.volume / 100.0f, C_ACCENT);
+        gfx_circle(x + 44 + (w - 86) * cfg.volume / 100, Y + h / 2, 6, C_WHITE);
+        gfx_circle(x + 44 + (w - 86) * cfg.volume / 100, Y + h / 2, 3, C_ACCENT);
+        char v[8];
+        snprintf(v, sizeof(v), "%d", cfg.volume);
+        gfx_text(x + w - 12 - gfx_text_width(v, F_BOLD_S), Y + 10, v, F_BOLD_S, C_WHITE, 0);
+        return;
+    }
     if (now_ms() > toast_until)
         return;
-    int w = gfx_text_width(toast, F_BOLD_S) + 28;
-    gfx_round_rect((SCREEN_W - w) / 2, 192, w, 26, 13, C_WHITE);
-    gfx_text_center(SCREEN_W / 2, 198, toast, F_BOLD_S, C_SEL_TEXT);
+    int w = gfx_text_width(toast, F_BOLD_S) + 32;
+    gfx_round_rect((W - w) / 2 - 1, Y + 2, w + 2, 28, 14, C_LINE);
+    gfx_round_rect((W - w) / 2, Y + 3, w, 26, 13, C_CARD2);
+    gfx_text_center(W / 2, Y + 9, toast, F_BOLD_S, C_WHITE);
 }
 
-static void draw_scrollbar(int top, int n)
+static void draw_scrollbar_n(int top, int n, int rows, int y0, int row_h)
 {
-    if (n <= LIST_ROWS) return;
-    int track_h = LIST_ROWS * LIST_ROW_H - 2;
-    int bar_h = track_h * LIST_ROWS / n;
+    if (n <= rows) return;
+    int track_h = rows * row_h - 2;
+    int bar_h = track_h * rows / n;
     if (bar_h < 14) bar_h = 14;
-    int bar_y = LIST_Y + (track_h - bar_h) * top / (n - LIST_ROWS);
-    gfx_round_rect(lcd_width() - 7, LIST_Y, 4, track_h, 2, C_LINE);
-    gfx_round_rect(lcd_width() - 7, bar_y, 4, bar_h, 2, C_ACCENT);
+    int bar_y = y0 + (track_h - bar_h) * top / (n - rows);
+    gfx_round_rect(lcd_width() - 6, y0, 3, track_h, 1, C_LINE);
+    gfx_round_rect(lcd_width() - 6, bar_y, 3, bar_h, 1, C_ACCENT);
+}
+static void draw_scrollbar(int top, int n) { draw_scrollbar_n(top, n, LIST_ROWS, LIST_Y, LIST_ROW_H); }
+
+static void keep_visible_n(int *sel, int *top, int n, int rows)
+{
+    if (*sel < 0) *sel = 0;
+    if (*sel > n - 1) *sel = n > 0 ? n - 1 : 0;
+    if (*sel < *top) *top = *sel;
+    if (*sel >= *top + rows) *top = *sel - rows + 1;
+    if (*top > n - rows) *top = n - rows;
+    if (*top < 0) *top = 0;
 }
 
 static void keep_visible(int *sel, int *top, int n)
@@ -556,6 +625,7 @@ static void bgm_resume(void)
 
 static void exit_to_bootmenu(void)
 {
+    save_now();
     bgm_save();
     audio_stop();
     trans_home();   // the player darkens, the "Home" card zooms in
@@ -725,24 +795,46 @@ static void draw_videos(void)
         gfx_text_center(SCREEN_W / 2, 104, "run convert_videos.ps1 (in the music folder)", F_SMALL, C_MUTED);
         gfx_text_center(SCREEN_W / 2, 120, "and copy the results to the \"videos\" folder.", F_SMALL, C_MUTED);
     }
-    for (int r = 0; r < LIST_ROWS; r++)
+    // the helper makes the pictures of these (and the next few, for scrolling)
+    video_thumbs_want(vid_top, vid_top + VID_ROWS + 3);
+    for (int r = 0; r < VID_ROWS; r++)
     {
         int i = vid_top + r;
         const char *name = video_name(i);
         if (!name) break;
-        int y = LIST_Y + r * LIST_ROW_H;
+        int y = VID_Y + r * VID_ROW_H;
         bool sel = (i == vid_sel);
-        if (sel) gfx_round_rect(4, y, 306, LIST_ROW_H - 2, 8, C_CARD2);
+        uint16_t rowbg = sel ? C_CARD2 : C_BG;
+        if (sel) gfx_round_rect(4, y + 1, 306, VID_ROW_H - 2, 10, C_CARD2);
+        // the picture
+        uint32_t kb = 0;
+        const uint16_t *px = video_thumb(i, &kb);
+        int tx = 10, ty = y + 2;
+        if (px) gfx_blit(tx, ty, VIDEO_THUMB_W, VIDEO_THUMB_H, px, 6, rowbg);
+        else
+        {
+            gfx_round_rect(tx, ty, VIDEO_THUMB_W, VIDEO_THUMB_H, 6, C_CARD);
+            if (video_thumb_state(i) == 2) icon_film(tx + 24, ty + 17, C_DIM, C_CARD);
+            else for (int k = 0; k < 3; k++)   // loading: 3 dots that take turns
+                gfx_circle(tx + 22 + k * 10, ty + 24, 2, (now_ms() / 250) % 3 == k ? C_WHITE : C_DIM);
+        }
+        if (sel && px)
+        {
+            gfx_circle(tx + 32, ty + 24, 12, HEX(0x0E1218));
+            icon_play(tx + 32, ty + 24, 11, HEX(0xFFFFFF));
+        }
+        // name + what it is
         bool cam = !strncmp(name, "VID_", 4) || !strncmp(name, "SLOWMO_", 7) || !strncmp(name, "TIMELAPSE_", 10);
-        gfx_round_rect(10, y + 3, 22, 18, 4, cam ? HEX(0x2C3440) : HEX(0xE0503A));
-        icon_film(13, y + 5, HEX(0xFFFFFF), cam ? HEX(0x2C3440) : HEX(0xE0503A));
-        gfx_text(40, y + 4, name, F_NORMAL, C_WHITE, 220);
-        if (cam) gfx_text(304 - gfx_text_width("camera", F_SMALL), y + 6, "camera", F_SMALL, C_MUTED, 0);
-        if (sel) gfx_rect(4, y + 5, 3, LIST_ROW_H - 12, C_ACCENT);
+        gfx_text(84, y + 9, name, F_BOLD_S, C_WHITE, 214);
+        char info[40];
+        const char *what = !strncmp(name, "SLOWMO_", 7) ? "Slow motion" : !strncmp(name, "TIMELAPSE_", 10) ? "Time-lapse" : cam ? "Camera" : "Video";
+        if (kb >= 1024) snprintf(info, sizeof(info), "%s  -  %.1f MB", what, kb / 1024.0f);
+        else if (kb) snprintf(info, sizeof(info), "%s  -  %lu KB", what, (unsigned long)kb);
+        else snprintf(info, sizeof(info), "%s", what);
+        gfx_text(84, y + 28, info, F_SMALL, cam ? C_ACCENT : C_MUTED, 214);
+        if (sel) gfx_rect(4, y + 12, 3, VID_ROW_H - 24, C_ACCENT);
     }
-    draw_scrollbar(vid_top, n);
-    gfx_rect(0, 216, SCREEN_W, 24, C_HEADER);
-    gfx_text(10, 221, "Tap = watch   In a video: tap = pause, swipe down = back", F_SMALL, C_DIM, 300);
+    draw_scrollbar_n(vid_top, n, VID_ROWS, VID_Y, VID_ROW_H);
     draw_toast();
 }
 
@@ -757,6 +849,7 @@ static void draw_player(void)
     audio_get_status(&a);
     const song_t *s = library_get(a.song_index);
     gfx_clear(C_BG);
+    if (s) draw_glow(28, 130, s->name);
     char right[32] = "";
     if (s) snprintf(right, sizeof(right), "%d / %d", a.song_index + 1, library_count());
     draw_header("Now Playing", right, true);
@@ -797,7 +890,7 @@ static void draw_player(void)
         int h = 2 + (int)(bars[i] * 40);
         if (h > 40) h = 40;
         int x = 106 + i * 9, base = 152;
-        gfx_rect(x, base - h, 6, h, h > 28 ? C_WHITE : C_ACCENT);
+        gfx_round_rect(x, base - h, 6, h, 2, h > 28 ? C_WHITE : C_ACCENT);
         int ch = (int)(caps[i] * 40);
         if (ch > 40) ch = 40;
         gfx_rect(x, base - ch - 3, 6, 2, C_ACCENT2);
@@ -822,13 +915,7 @@ static void draw_player(void)
     {
         int cx = pb_x[b], cy = PB_Y + 14;
         bool sel = player_btn == b;
-        if (b == 2)
-        {
-            gfx_circle(cx, cy, 21, sel ? C_WHITE : C_ACCENT);
-            if (playing) icon_pause(cx, cy, 15, C_SEL_TEXT);
-            else icon_play(cx, cy, 17, C_SEL_TEXT);
-            continue;
-        }
+        if (b == 2) { draw_play_button(cx, cy, 21, sel, playing); continue; }
         if (sel) gfx_circle(cx, cy, 16, C_CARD2);
         uint16_t fg = (b == 0 && cfg.shuffle) || (b == 4 && cfg.loop) ? C_ACCENT : C_WHITE;
         if (b == 0) icon_shuffle(cx, cy, fg);
@@ -911,6 +998,9 @@ static void change_volume(int delta)
     if (cfg.volume > 100) cfg.volume = 100;
     audio_set_volume(cfg.volume);
     save_settings();
+    vol_until = now_ms() + 1500;   // the volume flyout
+    toast_until = 0;
+    dirty = true;
 }
 
 static void video_volume_cb(int v)
@@ -1163,7 +1253,7 @@ static void watch_video(int i)
     {
         i = (i + 1) % video_count();
         vid_sel = i;
-        keep_visible(&vid_sel, &vid_top, video_count());
+        keep_visible_n(&vid_sel, &vid_top, video_count(), VID_ROWS);
     }
     if (r == VIDEO_EXIT_REQUESTED)
         exit_to_bootmenu();
@@ -1181,7 +1271,7 @@ static void open_home_item(int i)
 {
     if (i < 0) { screen = SCR_PLAYER; player_btn = 2; }
     else if (i == 0) { screen = SCR_LIBRARY; keep_visible(&lib_sel, &lib_top, library_count()); }
-    else if (i == 1) { screen = SCR_VIDEOS; keep_visible(&vid_sel, &vid_top, video_count()); }
+    else if (i == 1) { screen = SCR_VIDEOS; keep_visible_n(&vid_sel, &vid_top, video_count(), VID_ROWS); }
     else if (i == 2) open_pictures();
     else { screen = SCR_SETTINGS; set_sel = 0; }
 }
@@ -1432,13 +1522,7 @@ static void draw_player_phone(void)
     {
         int cx = pb_x_tall[b], cy = PH_PB_Y;
         bool sel = player_btn == b;
-        if (b == 2)
-        {
-            gfx_circle(cx, cy, 20, sel ? C_WHITE : C_ACCENT);
-            if (playing) icon_pause(cx, cy, 14, C_SEL_TEXT);
-            else icon_play(cx, cy, 16, C_SEL_TEXT);
-            continue;
-        }
+        if (b == 2) { draw_play_button(cx, cy, 20, sel, playing); continue; }
         if (sel) gfx_circle(cx, cy, 16, C_CARD2);
         uint16_t fg = (b == 0 && cfg.shuffle) || (b == 4 && cfg.loop) ? C_ACCENT : C_WHITE;
         if (b == 0) icon_shuffle(cx, cy, fg);
@@ -1534,9 +1618,9 @@ static void handle_tap(int x, int y)
         }
         break;
     case SCR_VIDEOS:
-        if (y >= LIST_Y && y < LIST_Y + LIST_ROWS * LIST_ROW_H)
+        if (y >= VID_Y && y < VID_Y + VID_ROWS * VID_ROW_H)
         {
-            int i = vid_top + (y - LIST_Y) / LIST_ROW_H;
+            int i = vid_top + (y - VID_Y) / VID_ROW_H;
             if (i < video_count()) { vid_sel = i; watch_video(i); }
         }
         break;
@@ -1584,7 +1668,7 @@ void ui_handle(input_event_t ev)
     {
         int d = ev == EV_SWIPE_UP ? LIST_ROWS - 1 : -(LIST_ROWS - 1);
         if (screen == SCR_LIBRARY) { lib_top += d; lib_sel += d; keep_visible(&lib_sel, &lib_top, library_count()); }
-        else if (screen == SCR_VIDEOS) { vid_top += d; vid_sel += d; keep_visible(&vid_sel, &vid_top, video_count()); }
+        else if (screen == SCR_VIDEOS) { d = d > 0 ? VID_ROWS - 1 : 1 - VID_ROWS; vid_top += d; vid_sel += d; keep_visible_n(&vid_sel, &vid_top, video_count(), VID_ROWS); }
         else if (screen == SCR_PLAYER) { change_volume(ev == EV_SWIPE_UP ? 10 : -10); }
         return;
     }
@@ -1608,10 +1692,7 @@ void ui_handle(input_event_t ev)
     if (ev == EV_NEXT) { cmd_next(); show_toast("Next song"); return; }
     if (ev == EV_VOL_UP || ev == EV_VOL_DOWN)
     {
-        change_volume(ev == EV_VOL_UP ? 5 : -5);
-        char msg[24];
-        snprintf(msg, sizeof(msg), "Volume %d%%", cfg.volume);
-        show_toast(msg);
+        change_volume(ev == EV_VOL_UP ? 5 : -5);   // (shows the volume flyout)
         return;
     }
     if (ev == EV_BACK) { go_back(); return; }
@@ -1645,7 +1726,7 @@ void ui_handle(input_event_t ev)
         else if (ev == EV_DOWN) { if (vid_sel < video_count() - 1) vid_sel++; else vid_sel = 0; }
         else if (ev == EV_LEFT) { screen = SCR_HOME; home_sel = 1; }
         else if (ev == EV_SELECT && video_count() > 0) watch_video(vid_sel);
-        keep_visible(&vid_sel, &vid_top, video_count());
+        keep_visible_n(&vid_sel, &vid_top, video_count(), VID_ROWS);
         break;
 
     case SCR_PLAYER:
@@ -1716,6 +1797,9 @@ void ui_tick(void)
     ui_background();
     hands_tick();
     int64_t now = now_ms();
+    if (save_due && now > save_due) save_now();
+    if (screen == SCR_VIDEOS) { if (video_thumbs_changed()) dirty = true; }
+    else video_thumbs_want(0, -1);   // the picture helper rests
     int period = screen == SCR_PLAYER ? 50 : screen == SCR_LIBRARY ? 150 : screen == SCR_HOME ? 120 : 500;
     if (toast_until && now < toast_until + 100) period = period > 100 ? 100 : period;
     if (!dirty && now - last_draw < period)
@@ -1753,7 +1837,7 @@ void ui_tick(void)
         input_touch_used();
         int v = tall_now() ? (x - 30) * 100 / (lcd_width() - 70) : (x - 30) * 100 / 248;
         v = v < 0 ? 0 : v > 100 ? 100 : v;
-        if (v != cfg.volume) { cfg.volume = v; audio_set_volume(v); dirty = true; }
+        if (v != cfg.volume) { cfg.volume = v; audio_set_volume(v); save_settings(); dirty = true; }
     }
 }
 

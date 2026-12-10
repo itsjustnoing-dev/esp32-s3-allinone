@@ -16,3 +16,9 @@ int gfx_text(int x, int y, const char *text, const font_t *font, uint16_t color,
 int gfx_text_width(const char *text, const font_t *font);
 void gfx_text_center(int cx, int y, const char *text, const font_t *font, uint16_t color);
 void gfx_text_big(int x, int y, const char *text, const font_t *font, uint16_t color, int scale);
+
+// the modern look
+uint16_t gfx_mix(uint16_t a, uint16_t b, int t);                          // t = 0 (a) .. 256 (b)
+void gfx_shade(int x, int y, int w, int h, int keep);                     // darken what is there (keep 0..256)
+void gfx_shade_fade(int x, int y, int w, int h, int keep_top, int keep_bottom);
+void gfx_blit(int x, int y, int w, int h, const uint16_t *src, int corner, uint16_t bg);   // a picture, rounded corners

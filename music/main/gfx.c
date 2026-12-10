@@ -214,3 +214,66 @@ void gfx_text_big(int x, int y, const char *text, const font_t *font, uint16_t c
     while (*text)
         x += draw_glyph(x, y, font, emo_next(&text), color, scale);
 }
+
+// ---- see-through and pictures (the modern look: dark glass over a video, picture previews)
+
+// screen pixels are RGB565 with the 2 bytes swapped (see lcd.h)
+static inline uint16_t unswap(uint16_t c) { return (uint16_t)((c >> 8) | (c << 8)); }
+
+uint16_t gfx_mix(uint16_t a, uint16_t b, int t)
+{
+    if (t <= 0) return a;
+    if (t >= 256) return b;
+    uint16_t x = unswap(a), y = unswap(b);
+    int r = ((x >> 11) * (256 - t) + (y >> 11) * t) >> 8;
+    int g = (((x >> 5) & 63) * (256 - t) + ((y >> 5) & 63) * t) >> 8;
+    int bl = ((x & 31) * (256 - t) + (y & 31) * t) >> 8;
+    return unswap((uint16_t)((r << 11) | (g << 5) | bl));
+}
+
+void gfx_shade(int x, int y, int w, int h, int keep)
+{
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > lcd_w) w = lcd_w - x;
+    if (y + h > lcd_h) h = lcd_h - y;
+    if (w <= 0 || h <= 0) return;
+    for (int yy = y; yy < y + h; yy++)
+    {
+        uint16_t *p = FB + yy * lcd_w + x;
+        for (int i = 0; i < w; i++)
+        {
+            uint16_t c = unswap(p[i]);
+            int r = ((c >> 11) * keep) >> 8, g = (((c >> 5) & 63) * keep) >> 8, b = ((c & 31) * keep) >> 8;
+            p[i] = unswap((uint16_t)((r << 11) | (g << 5) | b));
+        }
+    }
+}
+
+void gfx_shade_fade(int x, int y, int w, int h, int keep_top, int keep_bottom)
+{
+    for (int i = 0; i < h; i++)
+        gfx_shade(x, y + i, w, 1, keep_top + (keep_bottom - keep_top) * i / (h > 1 ? h - 1 : 1));
+}
+
+void gfx_blit(int x, int y, int w, int h, const uint16_t *src, int corner, uint16_t bg)
+{
+    for (int yy = 0; yy < h; yy++)
+    {
+        int sy = y + yy;
+        if ((unsigned)sy >= (unsigned)lcd_h) continue;
+        // rounded corners: leave the background there
+        int inset = 0;
+        if (corner)
+        {
+            int dy = yy < corner ? corner - yy : yy >= h - corner ? yy - (h - corner - 1) : 0;
+            while (dy && inset < corner && (corner - inset) * (corner - inset) + dy * dy > corner * corner + corner) inset++;
+        }
+        for (int xx = 0; xx < w; xx++)
+        {
+            int sx = x + xx;
+            if ((unsigned)sx >= (unsigned)lcd_w) continue;
+            FB[sy * lcd_w + sx] = (xx < inset || xx >= w - inset) ? bg : src[yy * w + xx];
+        }
+    }
+}

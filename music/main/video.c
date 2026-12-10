@@ -1,4 +1,4 @@
-﻿// MJPEG video player: decodes JPEG frames on core 0 while the previous frame is sent
+// MJPEG video player: decodes JPEG frames on core 0 while the previous frame is sent
 // to the screen by a helper task, and keeps the picture in sync with the soundtrack.
 #include "video.h"
 #include "board.h"
@@ -20,6 +20,8 @@
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_jpeg_dec.h"
+#include "theme.h"
+#include "devtest.h"
 
 static const char *TAG = "video";
 #define VIDEOS_DIR "/sd/videos"
@@ -29,8 +31,13 @@ static int count;
 
 static int cmp(const void *a, const void *b) { return strcasecmp(*(char *const *)a, *(char *const *)b); }
 
+static void thumbs_reset(int n);
+static SemaphoreHandle_t th_lock;
+
 int video_scan(void)
 {
+    if (!th_lock) th_lock = xSemaphoreCreateMutex();
+    xSemaphoreTake(th_lock, portMAX_DELAY);
     for (int i = 0; i < count; i++) free(names[i]);
     free(names);
     names = NULL;
@@ -48,6 +55,8 @@ int video_scan(void)
     }
     closedir(d);
     qsort(names, count, sizeof(char *), cmp);
+    thumbs_reset(count);
+    xSemaphoreGive(th_lock);
     ESP_LOGI(TAG, "Found %d videos", count);
     for (int i = 0; i < count; i++) ESP_LOGD(TAG, "  %d: %s", i, names[i]);
     return count;
@@ -55,6 +64,143 @@ int video_scan(void)
 
 int video_count(void) { return count; }
 const char *video_name(int i) { return (i >= 0 && i < count) ? names[i] : NULL; }
+
+// ------------------------------------------------------------------ picture previews (the video list)
+// A helper on the side makes a small picture of every video that is on the screen: it reads one picture a bit
+// into the video (the first one is often black), decodes it and shrinks it to 64x48. Kept in PSRAM until the
+// list is read again. It rests while a video plays.
+
+typedef struct { uint16_t *px; uint32_t kb; uint8_t state; } vthumb_t;   // state: 0 not yet, 1 ready, 2 failed
+static vthumb_t *thumbs;
+static int thumbs_n, th_gen;
+static volatile int th_first = 0, th_last = -1;
+static volatile bool th_changed, th_pause, th_busy;
+static TaskHandle_t th_task;
+
+static void thumbs_reset(int n)
+{
+    for (int i = 0; i < thumbs_n; i++) free(thumbs[i].px);
+    free(thumbs);
+    thumbs = n ? heap_caps_calloc(n, sizeof(vthumb_t), MALLOC_CAP_SPIRAM) : NULL;
+    thumbs_n = thumbs ? n : 0;
+    th_gen++;
+}
+
+#define TH_READ (112 * 1024)
+
+// one picture of the file at about `at` -> 64x48 (false = none found there)
+static bool thumb_from(FILE *f, long at, uint8_t *buf, uint16_t *full, uint16_t *out)
+{
+    if (fseek(f, at, SEEK_SET)) return false;
+    int n = fread(buf, 1, TH_READ, f);
+    long soi = -1, eoi = -1;
+    for (int i = 0; i + 2 < n; i++)
+        if (buf[i] == 0xFF && buf[i + 1] == 0xD8 && buf[i + 2] == 0xFF) { soi = i; break; }
+    if (soi < 0) return false;
+    for (int i = soi + 2; i + 1 < n; i++)
+        if (buf[i] == 0xFF && buf[i + 1] == 0xD9) { eoi = i + 2; break; }
+    if (eoi < 0) return false;
+    jpeg_dec_config_t cfg = DEFAULT_JPEG_DEC_CONFIG();
+    cfg.output_type = JPEG_PIXEL_FORMAT_RGB565_BE;
+    jpeg_dec_handle_t dec = NULL;
+    if (jpeg_dec_open(&cfg, &dec) != JPEG_ERR_OK) return false;
+    jpeg_dec_io_t io = {.inbuf = buf + soi, .inbuf_len = eoi - soi, .outbuf = (uint8_t *)full};
+    jpeg_dec_header_info_t hi;
+    bool ok = jpeg_dec_parse_header(dec, &io, &hi) == JPEG_ERR_OK && hi.width >= VIDEO_THUMB_W && hi.height >= VIDEO_THUMB_H &&
+              hi.width <= SCREEN_W && hi.height <= SCREEN_H && jpeg_dec_process(dec, &io) == JPEG_ERR_OK;
+    jpeg_dec_close(dec);
+    if (!ok) return false;
+    // shrink: the average of every little block (the pixels have their 2 bytes swapped)
+    int w = hi.width, h = hi.height;
+    for (int ty = 0; ty < VIDEO_THUMB_H; ty++)
+        for (int tx = 0; tx < VIDEO_THUMB_W; tx++)
+        {
+            int x0 = tx * w / VIDEO_THUMB_W, x1 = (tx + 1) * w / VIDEO_THUMB_W;
+            int y0 = ty * h / VIDEO_THUMB_H, y1 = (ty + 1) * h / VIDEO_THUMB_H;
+            int r = 0, g = 0, b = 0, k = 0;
+            for (int y = y0; y < y1; y++)
+                for (int x = x0; x < x1; x++)
+                {
+                    uint16_t c = full[y * w + x];
+                    c = (uint16_t)((c >> 8) | (c << 8));
+                    r += c >> 11; g += (c >> 5) & 63; b += c & 31; k++;
+                }
+            uint16_t c = k ? (uint16_t)(((r / k) << 11) | ((g / k) << 5) | (b / k)) : 0;
+            out[ty * VIDEO_THUMB_W + tx] = (uint16_t)((c >> 8) | (c << 8));
+        }
+    return true;
+}
+
+static void thumb_task(void *arg)
+{
+    uint8_t *buf = heap_caps_malloc(TH_READ, MALLOC_CAP_SPIRAM);
+    uint16_t *full = jpeg_calloc_align(SCREEN_W * SCREEN_H * 2, 16);
+    char path[300];
+    while (1)
+    {
+        vTaskDelay(pdMS_TO_TICKS(20));
+        if (th_pause || !buf || !full) continue;
+        int pick = -1, gen;
+        xSemaphoreTake(th_lock, portMAX_DELAY);
+        for (int i = th_first; i <= th_last; i++)
+            if (i >= 0 && i < thumbs_n && thumbs[i].state == 0) { pick = i; break; }
+        if (pick >= 0) snprintf(path, sizeof(path), VIDEOS_DIR "/%s.mjpeg", names[pick]);
+        gen = th_gen;
+        xSemaphoreGive(th_lock);
+        if (pick < 0) { vTaskDelay(pdMS_TO_TICKS(100)); continue; }
+
+        th_busy = true;
+        uint16_t *px = heap_caps_malloc(VIDEO_THUMB_W * VIDEO_THUMB_H * 2, MALLOC_CAP_SPIRAM);
+        bool ok = false;
+        long size = 0;
+        FILE *f = fopen(path, "rb");
+        if (f && px)
+        {
+            fseek(f, 0, SEEK_END);
+            size = ftell(f);
+            // about a tenth into the video (often the first picture is black), else the start
+            ok = (size > 4 * TH_READ && thumb_from(f, size / 10, buf, full, px)) || thumb_from(f, 0, buf, full, px);
+        }
+        if (f) fclose(f);
+        th_busy = false;
+        if (!ok) { free(px); px = NULL; }
+        xSemaphoreTake(th_lock, portMAX_DELAY);
+        if (gen == th_gen && pick < thumbs_n)
+        {
+            thumbs[pick].px = px;
+            thumbs[pick].kb = (uint32_t)(size / 1024);
+            thumbs[pick].state = ok ? 1 : 2;
+            px = NULL;
+        }
+        xSemaphoreGive(th_lock);
+        free(px);
+        th_changed = true;
+    }
+}
+
+void video_thumbs_want(int first, int last)
+{
+    th_first = first;
+    th_last = last;
+    if (!th_task && last >= first && th_lock)
+        xTaskCreatePinnedToCore(thumb_task, "vthumb", 6144, NULL, 1, &th_task, 0);
+}
+
+bool video_thumbs_changed(void)
+{
+    bool c = th_changed;
+    th_changed = false;
+    return c;
+}
+
+const uint16_t *video_thumb(int i, uint32_t *kb)
+{
+    if (i < 0 || i >= thumbs_n || !thumbs) return NULL;
+    if (kb) *kb = thumbs[i].kb;
+    return thumbs[i].state == 1 ? thumbs[i].px : NULL;
+}
+
+int video_thumb_state(int i) { return (i >= 0 && i < thumbs_n && thumbs) ? thumbs[i].state : 0; }
 
 // ------------------------------------------------------------------ frame reader
 
@@ -233,35 +379,85 @@ static void display_task(void *arg)
 
 static void fmt_time(char *out, uint32_t s) { sprintf(out, "%02lu:%02lu", (unsigned long)(s / 60), (unsigned long)(s % 60)); }
 
+// Like a PC video player: dark glass over the picture, the name at the top, the time bar and the buttons at the bottom.
+#define OV_BAR_X 12
+#define OV_BAR_W 296
+#define OV_BAR_Y 206
+#define OV_PLAY_X 160
+#define OV_ROW_Y 226
+
+static void ov_play_icon(int cx, int cy, int s, uint16_t c)
+{
+    gfx_triangle(cx - s / 2 + 2, cy - s / 2, cx - s / 2 + 2, cy + s / 2, cx + s / 2 + 2, cy, c);
+}
+static void ov_pause_icon(int cx, int cy, int s, uint16_t c)
+{
+    gfx_rect(cx - s / 2, cy - s / 2, s / 3, s + 1, c);
+    gfx_rect(cx + s / 2 - s / 3 + 1, cy - s / 2, s / 3, s + 1, c);
+}
+
 static void draw_overlay(const char *name, bool paused, int volume)
 {
+    const uint16_t WHITE = HEX(0xFFFFFF), SOFT = HEX(0xC9D3E0);
     audio_status_t a;
     audio_get_status(&a);
     uint32_t pos = a.sample_rate ? a.pos_frames / a.sample_rate : 0;
     uint32_t tot = a.sample_rate ? a.total_frames / a.sample_rate : 0;
-    gfx_rect(0, 196, SCREEN_W, 44, HEX(0x091321));
-    gfx_text(8, 198, name, &font_VeraBold11, HEX(0xFFFFFF), 230);
-    char v[12];
-    snprintf(v, sizeof(v), "Vol %d%%", volume);
-    gfx_text(312 - gfx_text_width(v, &font_DejaVu12), 198, v, &font_DejaVu12, HEX(0x91A9C2), 0);
-    gfx_round_rect(8, 218, 220, 5, 2, HEX(0x26364B));
-    if (tot)
-        gfx_round_rect(8, 218, 220 * (pos > tot ? tot : pos) / tot + 1, 5, 2, HEX(0x39D6C2));
-    if (ov_preview >= 0) gfx_circle(8 + (int)(220 * ov_preview), 220, 6, HEX(0xFFFFFF));
-    char t1[16], t2[16], t[40];
-    fmt_time(t1, pos);
+
+    // top: the name
+    gfx_shade_fade(0, 0, SCREEN_W, 28, 70, 230);
+    gfx_text(10, 6, name, &font_VeraBold11, WHITE, 300);
+
+    // bottom: times, the time bar, the buttons
+    gfx_shade_fade(0, 176, SCREEN_W, 64, 210, 60);
+    char t1[16], t2[16];
+    fmt_time(t1, ov_preview >= 0 && tot ? (uint32_t)(ov_preview * tot) : pos);
     fmt_time(t2, tot);
-    snprintf(t, sizeof(t), "%s / %s", t1, t2);
-    gfx_text(236, 213, t, &font_DejaVu12, HEX(0xFFFFFF), 0);
-    gfx_text(8, 225, paused ? "PAUSED - click to play" : "< > jump  hold click: speed  click: pause", &font_DejaVu12,
-             paused ? HEX(0xFFB454) : HEX(0x91A9C2), 0);
-    float sp = audio_get_speed();
-    if (sp != 1.0f)
+    gfx_text(OV_BAR_X, 186, t1, &font_DejaVu12, WHITE, 0);
+    gfx_text(OV_BAR_X + OV_BAR_W - gfx_text_width(t2, &font_DejaVu12), 186, t2, &font_DejaVu12, SOFT, 0);
+    float f = ov_preview >= 0 ? ov_preview : tot ? (float)(pos > tot ? tot : pos) / tot : 0;
+    int fx = (int)(OV_BAR_W * f);
+    gfx_round_rect(OV_BAR_X, OV_BAR_Y, OV_BAR_W, 4, 2, HEX(0x4A5466));
+    if (fx > 0) gfx_round_rect(OV_BAR_X, OV_BAR_Y, fx < 4 ? 4 : fx, 4, 2, th.accent);
+    gfx_circle(OV_BAR_X + fx, OV_BAR_Y + 1, ov_preview >= 0 ? 7 : 5, WHITE);
+
+    // play / pause in the middle, with jump back / forward next to it
+    gfx_circle(OV_PLAY_X, OV_ROW_Y, 12, WHITE);
+    if (paused) ov_play_icon(OV_PLAY_X - 1, OV_ROW_Y, 12, HEX(0x101418));
+    else ov_pause_icon(OV_PLAY_X, OV_ROW_Y, 10, HEX(0x101418));
+    for (int k = 0; k < 2; k++)
     {
-        char s[12];
-        snprintf(s, sizeof(s), "%gx", sp);
-        gfx_round_rect(270, 224, 42, 14, 7, HEX(0x39D6C2));
-        gfx_text_center(291, 224, s, &font_VeraBold11, HEX(0x091321));
+        int x = OV_PLAY_X - 40;   // <<
+        gfx_triangle(x + 2 - k * 8, OV_ROW_Y - 5, x + 2 - k * 8, OV_ROW_Y + 5, x - 5 - k * 8, OV_ROW_Y, SOFT);
+        x = OV_PLAY_X + 40;       // >>
+        gfx_triangle(x - 2 + k * 8, OV_ROW_Y - 5, x - 2 + k * 8, OV_ROW_Y + 5, x + 5 + k * 8, OV_ROW_Y, SOFT);
+    }
+
+    // volume on the left: speaker + a small bar + the number
+    int vx = OV_BAR_X;
+    gfx_rect(vx, OV_ROW_Y - 3, 4, 7, WHITE);
+    gfx_triangle(vx + 3, OV_ROW_Y, vx + 9, OV_ROW_Y - 6, vx + 9, OV_ROW_Y + 6, WHITE);
+    gfx_round_rect(vx + 15, OV_ROW_Y - 1, 52, 3, 1, HEX(0x4A5466));
+    if (volume > 0) gfx_round_rect(vx + 15, OV_ROW_Y - 1, 52 * volume / 100 < 3 ? 3 : 52 * volume / 100, 3, 1, WHITE);
+    char v[8];
+    snprintf(v, sizeof(v), "%d", volume);
+    gfx_text(vx + 72, OV_ROW_Y - 7, v, &font_DejaVu12, SOFT, 0);
+
+    // speed on the right (hold the click to change it)
+    float sp = audio_get_speed();
+    char s[12];
+    snprintf(s, sizeof(s), "%gx", sp);
+    int pw = gfx_text_width(s, &font_VeraBold11) + 14;
+    bool fast = sp != 1.0f;
+    gfx_round_rect(OV_BAR_X + OV_BAR_W - pw, OV_ROW_Y - 8, pw, 16, 8, fast ? th.accent : HEX(0x2A3340));
+    gfx_text_center(OV_BAR_X + OV_BAR_W - pw / 2, OV_ROW_Y - 7, s, &font_VeraBold11, fast ? th.on_accent : SOFT);
+
+    // paused: a big play button in the middle of the picture
+    if (paused)
+    {
+        gfx_circle(SCREEN_W / 2, 100, 27, HEX(0x0E1218));
+        gfx_circle(SCREEN_W / 2, 100, 25, HEX(0x1C232E));
+        ov_play_icon(SCREEN_W / 2 - 1, 100, 22, WHITE);
     }
 }
 
@@ -338,6 +534,8 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
     const char *name = video_name(index);
     if (!name) return VIDEO_DONE;
     ESP_LOGI(TAG, "play %d: %s", index, name);
+    th_pause = true;   // the preview helper rests (the card + the processor are for the video now)
+    for (int i = 0; i < 40 && th_busy; i++) vTaskDelay(pdMS_TO_TICKS(10));
     video_result_t result = VIDEO_DONE;
     char path[300];
 
@@ -370,6 +568,10 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
         jpeg_calloc_align(SCREEN_W * SCREEN_H * 2, 16),
         jpeg_calloc_align(SCREEN_W * SCREEN_H * 2, 16),
     };
+    // the last picture without the controls on it: paused, the dark glass is drawn again on a clean picture
+    // (else it gets darker every time)
+    uint16_t *clean = heap_caps_malloc(SCREEN_W * SCREEN_H * 2, MALLOC_CAP_SPIRAM);
+    bool clean_ok = false;
 
     frame_q = NULL;
     if (rb)
@@ -426,7 +628,12 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
         input_event_t ev = input_poll();
         // touch: tap = pause, swipe down = back, swipe left = next video, swipe up / right = louder / quieter
         int tx, ty;
-        if (ev == EV_TAP) { input_tap_pos(&tx, &ty); ev = ty >= 206 ? EV_NONE : EV_SELECT; }   // (a tap on the time bar jumps, below)
+        if (ev == EV_TAP)
+        {
+            // the play button pauses, the time bar jumps (below), anywhere on the picture pauses too
+            input_tap_pos(&tx, &ty);
+            ev = (ty >= OV_ROW_Y - 12 && abs(tx - OV_PLAY_X) < 26) || ty < OV_BAR_Y - 14 ? EV_SELECT : EV_NONE;
+        }
         else if (ev == EV_SWIPE_DOWN) ev = EV_BACK;
         else if (ev == EV_SWIPE_LEFT) ev = EV_NEXT;
         else if (ev == EV_SWIPE_UP) ev = EV_UP;
@@ -447,10 +654,10 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
         bool jump_abs = false;
         if (ev == EV_LEFT) jump_ms = -5000;
         if (ev == EV_RIGHT) jump_ms = 5000;
-        if (input_touching(&tx, &ty) && ty >= 206)
+        if (input_touching(&tx, &ty) && ty >= OV_BAR_Y - 14 && ty < OV_ROW_Y - 12)
         {
             input_touch_used();   // letting go jumps; it's no swipe (next video / quieter)
-            ov_preview = (tx - 8) / 220.0f;
+            ov_preview = (tx - OV_BAR_X) / (float)OV_BAR_W;
             if (ov_preview < 0) ov_preview = 0;
             if (ov_preview > 1) ov_preview = 1;
             overlay_until = esp_timer_get_time() + 2500000;
@@ -515,6 +722,8 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
                 xSemaphoreTake(free_bufs, portMAX_DELAY);
                 xSemaphoreTake(free_bufs, portMAX_DELAY); // both buffers idle
                 uint16_t *b = frames[last_shown];
+                if (clean && clean_ok) memcpy(b, clean, SCREEN_W * SCREEN_H * 2);
+                else if (clean) { memcpy(clean, b, SCREEN_W * SCREEN_H * 2); clean_ok = true; }
                 lcd_set_target(b);
                 draw_overlay(name, true, *volume);
                 lcd_set_target(NULL);
@@ -558,13 +767,16 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
         if (hdr && hi.width == SCREEN_W && hi.height == SCREEN_H && jpeg_dec_process(dec, &io) == JPEG_ERR_OK)
         {
             stage = 5;
+            clean_ok = false;
             if (overlay)
             {
+                if (clean) { memcpy(clean, frames[cur], SCREEN_W * SCREEN_H * 2); clean_ok = true; }
                 lcd_set_target(frames[cur]);
                 draw_overlay(name, false, *volume);
                 lcd_set_target(NULL);
             }
             xQueueSend(show_q, &frames[cur], portMAX_DELAY);
+            if (devtest_active()) devtest_set_screen(frames[cur], SCREEN_W, SCREEN_H, true);   // test screenshots show the video
             last_shown = cur;
             cur ^= 1;
             shown++;
@@ -613,6 +825,9 @@ done:
     if (dec) jpeg_dec_close(dec);
     jpeg_free_align(frames[0]);
     jpeg_free_align(frames[1]);
+    free(clean);
+    th_pause = false;
+    devtest_set_screen(lcd_framebuffer(), lcd_width(), lcd_height(), true);
     free(rb);
     fclose(vf);
     vf = NULL;
