@@ -20,6 +20,17 @@
 #define T_CAM 4
 #define T_TOOL 8
 
+// the big games that are programs of their own: not on the ESP32-P4 board yet
+#include "sdkconfig.h"
+#if CONFIG_IDF_TARGET_ESP32P4
+#define PORT_LIST(X)
+#else
+#define PORT_LIST(X) \
+    X("DOOM", NULL, "DOOM / DOOM II / Freedoom from the SD card", NULL, NULL, NULL, 0, 0x5A1414, T_ACT, false) \
+    X("Wolfenstein 3D", "Wolf 3D", "The classic 3D maze shooter (game files on the SD card)", NULL, NULL, NULL, 52, 0x3E4A34, T_ACT, false) \
+    X("Retro Games", "Retro", "NES, Game Boy, Sega, SNES... from the SD card", NULL, NULL, NULL, 51, 0x5A2FA8, T_ACT | T_FUN, false)
+#endif
+
 #define GAME_LIST(X) \
     X("Life", NULL, "Draw cells and watch them live, grow and die", NULL, NULL, game_life, 59, 0x1F8A70, T_FUN | T_PUZ, true) \
     X("Fractals", NULL, "Zoom forever into math pictures", NULL, NULL, app_fractal, 60, 0x2A2A8A, T_FUN, true) \
@@ -31,9 +42,7 @@
     X("Pet", NULL, "Your own little pet to take care of", NULL, NULL, game_pet, 45, 0xFF7EB6, T_FUN, false) \
     X("Air Hockey", NULL, "Score in the other goal: CPU or 2 players", "hockey", "Wins vs CPU: %d", game_hockey, 42, 0x2B8CD9, T_ACT | T_2P, false) \
     X("Quick Draw", NULL, "Wait for DRAW!, then be the fastest", "quickms", "Fastest: %d ms", game_quickdraw, 44, 0xB8863B, T_2P | T_ACT, false) \
-    X("DOOM", NULL, "DOOM / DOOM II / Freedoom from the SD card", NULL, NULL, NULL, 0, 0x5A1414, T_ACT, false) \
-    X("Wolfenstein 3D", "Wolf 3D", "The classic 3D maze shooter (game files on the SD card)", NULL, NULL, NULL, 52, 0x3E4A34, T_ACT, false) \
-    X("Retro Games", "Retro", "NES, Game Boy, Sega, SNES... from the SD card", NULL, NULL, NULL, 51, 0x5A2FA8, T_ACT | T_FUN, false) \
+    PORT_LIST(X) \
     X("Blocks", NULL, "Stack falling blocks, clear full rows", "blocks", "Best: %d", game_blocks, 1, 0x5B3FA8, T_PUZ | T_ACT, false) \
     X("Snake", NULL, "Eat, grow longer, don't bite yourself", "snake", "Best: %d", game_snake, 2, 0x1F7A4A, T_ACT, false) \
     X("Mines", NULL, "Find every safe square", "mines", "Best time: %d s", game_mines, 3, 0x4A5568, T_PUZ, false) \
@@ -55,7 +64,18 @@
     X("Gem Match", "Gems", "Swap gems, make lines of 3, combos!", "gems", "Best level: %d", game_gems, 28, 0x7A2A6B, T_PUZ, false) \
     X("Ragdoll Lab", "Ragdoll", "Physics sandbox: ragdolls, melons, bombs", NULL, NULL, game_ragdoll, 29, 0x8A4A2A, T_FUN | T_TILT, false)
 
+// apps that need the microphone: only on the ESP32-P4 board
+#if CONFIG_IDF_TARGET_ESP32P4
+#define MIC_LIST(X) \
+    X("Voice Recorder", "Recorder", "Record your voice, play it as a robot or chipmunk", NULL, NULL, app_recorder, 63, 0xB02A3A, T_MUS | T_TOOL, true) \
+    X("Sound Show", NULL, "Music becomes light: 6 looks, with the microphone", NULL, NULL, app_soundshow, 64, 0x3A1A7A, T_MUS, true) \
+    X("Tuner", NULL, "Tune a guitar, ukulele, bass or violin", NULL, NULL, app_tuner, 65, 0x1F5A9E, T_MUS | T_TOOL, true)
+#else
+#define MIC_LIST(X)
+#endif
+
 #define STUDIO_LIST(X) \
+    MIC_LIST(X) \
     X("Data Music", NULL, "Hear any file, the flash or the RAM: sound + colors", NULL, NULL, app_datamusic, 62, 0x0E7A9A, T_MUS | T_MAKE, true) \
     X("Math Music", NULL, "Songs made from one line of math (bytebeat)", NULL, NULL, app_mathmusic, 53, 0x7A2AD0, T_MUS | T_MAKE, true) \
     X("To-Do", NULL, "Your list of things to do, tick them off", NULL, NULL, app_todo, 55, 0x2A8A5A, T_TOOL, true) \

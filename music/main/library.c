@@ -1,6 +1,7 @@
-// Finds MP3, WAV and MIDI files in /sd/songs and sorts them by name.
+// Finds MP3, WAV, FLAC, M4A and MIDI files in /sd/songs and sorts them by name.
 #include "library.h"
 #include "board.h"
+#include "mp4.h"
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -48,6 +49,10 @@ int library_scan(void)
         else if (ends_with(n, ".wav")) { kind = KIND_WAV; ext_len = 4; }
         else if (ends_with(n, ".mid")) { kind = KIND_MIDI; ext_len = 4; }
         else if (ends_with(n, ".midi")) { kind = KIND_MIDI; ext_len = 5; }
+        else if (ends_with(n, ".flac")) { kind = KIND_FLAC; ext_len = 5; }
+#ifdef HAVE_MP4
+        else if (ends_with(n, ".m4a")) { kind = KIND_M4A; ext_len = 4; }
+#endif
         else continue;
 
         if (count == cap)
@@ -80,7 +85,7 @@ const song_t *library_get(int index)
 
 const char *library_kind_name(song_kind_t kind)
 {
-    return kind == KIND_MP3 ? "MP3" : kind == KIND_WAV ? "WAV" : "MIDI";
+    return kind == KIND_MP3 ? "MP3" : kind == KIND_WAV ? "WAV" : kind == KIND_FLAC ? "FLAC" : kind == KIND_M4A ? "M4A" : "MIDI";
 }
 
 int library_count_kind(song_kind_t kind)

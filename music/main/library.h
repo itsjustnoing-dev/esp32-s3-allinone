@@ -1,6 +1,6 @@
 #pragma once
 
-typedef enum { KIND_MP3, KIND_WAV, KIND_MIDI } song_kind_t;
+typedef enum { KIND_MP3, KIND_WAV, KIND_MIDI, KIND_FLAC, KIND_M4A } song_kind_t;
 
 typedef struct {
     char *name;      // file name without extension (for display)

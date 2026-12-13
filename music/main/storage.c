@@ -14,6 +14,9 @@ static const char *TAG = "storage";
 bool storage_mount_sd(void)
 {
     // the SD card sits in the camera board now (talked to over the link wires)
+#if CONFIG_IDF_TARGET_ESP32P4
+    return link_sd(SD_MOUNT, 1200);
+#else
     if (link_sd(SD_MOUNT, 1200)) { ESP_LOGI(TAG, "SD card: on the camera board"); return true; }
     spi_bus_config_t bus = {
         .mosi_io_num = PIN_SD_MOSI,
@@ -55,6 +58,7 @@ bool storage_mount_sd(void)
     ESP_LOGI(TAG, "SD card mounted: %s, %llu MB", card->cid.name,
              ((unsigned long long)card->csd.capacity) * card->csd.sector_size / (1024 * 1024));
     return true;
+#endif
 }
 
 void storage_settings_load(settings_t *s)

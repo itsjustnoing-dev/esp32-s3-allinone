@@ -3,6 +3,9 @@
 #include "mpu.h"
 #include "syscfg.h"
 #include "board.h"
+#if CONFIG_IDF_TARGET_ESP32P4
+#include "p4.h"
+#endif
 #include <math.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
@@ -135,11 +138,15 @@ static void save_cal(void)
 
 static bool open_bus(void)
 {
+#if CONFIG_IDF_TARGET_ESP32P4
+    if (!(bus = p4_i2c())) return false;   // the sound chip is on the same two wires
+#else
     i2c_master_bus_config_t bc = {
         .i2c_port = I2C_NUM_0, .sda_io_num = PIN_MPU_SDA, .scl_io_num = PIN_MPU_SCL,
         .clk_source = I2C_CLK_SRC_DEFAULT, .glitch_ignore_cnt = 7, .flags.enable_internal_pullup = true,
     };
     if (i2c_new_master_bus(&bc, &bus) != ESP_OK) { bus = NULL; return false; }
+#endif
     if (!addr)
     {
         if (i2c_master_probe(bus, 0x68, 50) == ESP_OK) addr = 0x68;
@@ -163,7 +170,9 @@ static bool open_bus(void)
 static void close_bus(void)
 {
     if (dev) { wr(0x6B, 0x40); i2c_master_bus_rm_device(dev); }   // the sensor goes to sleep
+#if !CONFIG_IDF_TARGET_ESP32P4
     if (bus) i2c_del_master_bus(bus);
+#endif
     dev = NULL;
     bus = NULL;
     sys_board_led_off();

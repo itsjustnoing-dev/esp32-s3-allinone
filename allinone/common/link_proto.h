@@ -7,6 +7,13 @@
 //   GPIO 18  "I'm talking" (CS) ------>  GPIO 1
 //   GND  ------------------------------  GND
 //
+// The newer main board (ESP32-P4-NANO, 2026-12) uses only 2 wires (a serial line at 3 Mbaud) and has its own SD slot:
+//   P4 GPIO 2  ------------------------>  GPIO 21
+//   P4 GPIO 3  <------------------------  GPIO 47
+//   GND and 5V
+// The camera board listens on both kinds of wires: which one it is gets found out by itself.
+// Same messages; the answer is sent right away, no "poll" needed.
+//
 // Every message is a 16-byte header + up to 4096 bytes of data.
 // The boss sends a request, then keeps asking ("poll") until the helper's answer with the same
 // number (seq) comes back. A checksum (CRC32) throws away anything that got scrambled on the wires.
@@ -61,6 +68,7 @@ enum {
     LK_REC_STATUS,        // -> lk_rec_t
     LK_AI_SET,            // arg = LKA_... (what the AI looks for)
     LK_AI_RESULT,         // -> lk_ai_t (what it found in the newest picture)
+    LK_PHOTO_RAM,         // arg = lk_photo_size: take a photo, keep it in memory -> lk_frame_t (then LK_CAM_CHUNK)
 };
 
 // camera settings (LK_CAM_SET)

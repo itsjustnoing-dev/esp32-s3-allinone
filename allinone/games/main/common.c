@@ -187,6 +187,9 @@ bool sd_mount(void)
     if (link_sd(SD_MOUNT, 1200)) { mounted = true; return true; }
     // the camera board answered but its SD card doesn't work: keep the link wires for the camera.
     // (An SD module "on the same pins" would talk over the link wires and the camera would be lost.)
+#if CONFIG_IDF_TARGET_ESP32P4
+    return false;   // (the P4 has its own SD slot, nothing else to try)
+#else
     if (link_alive()) return false;
     spi_bus_config_t bus = {
         .mosi_io_num = PIN_SD_MOSI, .miso_io_num = PIN_SD_MISO, .sclk_io_num = PIN_SD_SCK,
@@ -204,6 +207,7 @@ bool sd_mount(void)
     sdmmc_card_t *card;
     mounted = esp_vfs_fat_sdspi_mount(SD_MOUNT, &host, &slot, &mount, &card) == ESP_OK;
     return mounted;
+#endif
 }
 
 // ------------------------------------------------------------------ who do you play against?

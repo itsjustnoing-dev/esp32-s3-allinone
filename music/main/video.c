@@ -1,4 +1,4 @@
-// MJPEG video player: decodes JPEG frames on core 0 while the previous frame is sent
+// Video player for .mjpeg and (on the ESP32-P4) .mp4: decodes the pictures on core 0 while the previous frame is sent
 // to the screen by a helper task, and keeps the picture in sync with the soundtrack.
 #include "video.h"
 #include "board.h"
@@ -22,14 +22,36 @@
 #include "esp_jpeg_dec.h"
 #include "theme.h"
 #include "devtest.h"
+#include "mp4.h"
 
 static const char *TAG = "video";
 #define VIDEOS_DIR "/sd/videos"
 
-static char **names;
+typedef struct { char *name; bool mp4; } vfile_t;   // the name without .mjpeg / .mp4
+static vfile_t *files;
 static int count;
 
-static int cmp(const void *a, const void *b) { return strcasecmp(*(char *const *)a, *(char *const *)b); }
+static int cmp(const void *a, const void *b) { return strcasecmp(((const vfile_t *)a)->name, ((const vfile_t *)b)->name); }
+
+static void add_file(const char *name, size_t len, bool mp4)
+{
+    static int cap;
+    if (!files) cap = 0;
+    if (count == cap)
+    {
+        vfile_t *n = realloc(files, (cap ? cap * 2 : 16) * sizeof(vfile_t));
+        if (!n) return;
+        files = n;
+        cap = cap ? cap * 2 : 16;
+    }
+    files[count].name = strndup(name, len);
+    files[count].mp4 = mp4;
+    if (files[count].name) count++;
+}
+static void file_path(char *out, size_t n, const vfile_t *v)
+{
+    snprintf(out, n, VIDEOS_DIR "/%s.%s", v->name, v->mp4 ? "mp4" : "mjpeg");
+}
 
 static void thumbs_reset(int n);
 static SemaphoreHandle_t th_lock;
@@ -38,32 +60,36 @@ int video_scan(void)
 {
     if (!th_lock) th_lock = xSemaphoreCreateMutex();
     xSemaphoreTake(th_lock, portMAX_DELAY);
-    for (int i = 0; i < count; i++) free(names[i]);
-    free(names);
-    names = NULL;
+    for (int i = 0; i < count; i++) free(files[i].name);
+    free(files);
+    files = NULL;
     count = 0;
     DIR *d = opendir(VIDEOS_DIR);
-    if (!d) return 0;
-    int cap = 0;
     struct dirent *e;
-    while ((e = readdir(d)))
+    while (d && (e = readdir(d)))
     {
         size_t len = strlen(e->d_name);
-        if (e->d_name[0] == '.' || len < 7 || strcasecmp(e->d_name + len - 6, ".mjpeg")) continue;
-        if (count == cap) { cap = cap ? cap * 2 : 16; names = realloc(names, cap * sizeof(char *)); }
-        names[count++] = strndup(e->d_name, len - 6);
+        if (e->d_name[0] == '.') continue;
+        if (len >= 7 && !strcasecmp(e->d_name + len - 6, ".mjpeg")) add_file(e->d_name, len - 6, false);
+#ifdef HAVE_MP4
+        else if (len >= 5 && !strcasecmp(e->d_name + len - 4, ".mp4")) add_file(e->d_name, len - 4, true);
+#endif
     }
-    closedir(d);
-    qsort(names, count, sizeof(char *), cmp);
+    if (d) closedir(d);
+    if (count) qsort(files, count, sizeof(vfile_t), cmp);
     thumbs_reset(count);
     xSemaphoreGive(th_lock);
     ESP_LOGI(TAG, "Found %d videos", count);
-    for (int i = 0; i < count; i++) ESP_LOGD(TAG, "  %d: %s", i, names[i]);
+    for (int i = 0; i < count; i++) ESP_LOGD(TAG, "  %d: %s", i, files[i].name);
     return count;
 }
 
 int video_count(void) { return count; }
-const char *video_name(int i) { return (i >= 0 && i < count) ? names[i] : NULL; }
+const char *video_name(int i) { return (i >= 0 && i < count) ? files[i].name : NULL; }
+bool video_is_mp4(int i) { return i >= 0 && i < count && files[i].mp4; }
+
+static const char *play_error;
+const char *video_error(void) { return play_error; }
 
 // ------------------------------------------------------------------ picture previews (the video list)
 // A helper on the side makes a small picture of every video that is on the screen: it reads one picture a bit
@@ -87,6 +113,53 @@ static void thumbs_reset(int n)
 }
 
 #define TH_READ (112 * 1024)
+#ifdef HAVE_MP4
+#define TH_STACK (24 * 1024)   // (the H.264 decoder needs more)
+#else
+#define TH_STACK 6144
+#endif
+
+// shrink: the average of every little block (the pixels have their 2 bytes swapped)
+static void shrink(const uint16_t *full, int w, int h, uint16_t *out)
+{
+    for (int ty = 0; ty < VIDEO_THUMB_H; ty++)
+        for (int tx = 0; tx < VIDEO_THUMB_W; tx++)
+        {
+            int x0 = tx * w / VIDEO_THUMB_W, x1 = (tx + 1) * w / VIDEO_THUMB_W;
+            int y0 = ty * h / VIDEO_THUMB_H, y1 = (ty + 1) * h / VIDEO_THUMB_H;
+            int r = 0, g = 0, b = 0, k = 0;
+            for (int y = y0; y < y1; y++)
+                for (int x = x0; x < x1; x++)
+                {
+                    uint16_t c = full[y * w + x];
+                    c = (uint16_t)((c >> 8) | (c << 8));
+                    r += c >> 11; g += (c >> 5) & 63; b += c & 31; k++;
+                }
+            uint16_t c = k ? (uint16_t)(((r / k) << 11) | ((g / k) << 5) | (b / k)) : 0;
+            out[ty * VIDEO_THUMB_W + tx] = (uint16_t)((c >> 8) | (c << 8));
+        }
+}
+
+#ifdef HAVE_MP4
+// the same for an .mp4: the complete picture closest to a tenth into the video
+static bool thumb_mp4(const char *path, uint16_t *full, uint16_t *out, long *bytes)
+{
+    mp4_t *m = mp4_open(path, true, false, NULL, 0);
+    if (!m) return false;
+    fseek(m->f, 0, SEEK_END);
+    *bytes = ftell(m->f);
+    bool ok = false;
+    h264_player_t *h = mp4_video_problem(&m->video) ? NULL : h264_open();
+    int len;
+    uint8_t *d = h ? mp4_read_picture(m, mp4_key_before(&m->video, m->video.n / 10), &len) : NULL;
+    if (d) ok = h264_picture(h, d, len, &m->video, full, SCREEN_W, SCREEN_H);
+    if (ok) shrink(full, SCREEN_W, SCREEN_H, out);
+    free(d);
+    h264_close(h);
+    mp4_close(m);
+    return ok;
+}
+#endif
 
 // one picture of the file at about `at` -> 64x48 (false = none found there)
 static bool thumb_from(FILE *f, long at, uint8_t *buf, uint16_t *full, uint16_t *out)
@@ -110,24 +183,7 @@ static bool thumb_from(FILE *f, long at, uint8_t *buf, uint16_t *full, uint16_t 
               hi.width <= SCREEN_W && hi.height <= SCREEN_H && jpeg_dec_process(dec, &io) == JPEG_ERR_OK;
     jpeg_dec_close(dec);
     if (!ok) return false;
-    // shrink: the average of every little block (the pixels have their 2 bytes swapped)
-    int w = hi.width, h = hi.height;
-    for (int ty = 0; ty < VIDEO_THUMB_H; ty++)
-        for (int tx = 0; tx < VIDEO_THUMB_W; tx++)
-        {
-            int x0 = tx * w / VIDEO_THUMB_W, x1 = (tx + 1) * w / VIDEO_THUMB_W;
-            int y0 = ty * h / VIDEO_THUMB_H, y1 = (ty + 1) * h / VIDEO_THUMB_H;
-            int r = 0, g = 0, b = 0, k = 0;
-            for (int y = y0; y < y1; y++)
-                for (int x = x0; x < x1; x++)
-                {
-                    uint16_t c = full[y * w + x];
-                    c = (uint16_t)((c >> 8) | (c << 8));
-                    r += c >> 11; g += (c >> 5) & 63; b += c & 31; k++;
-                }
-            uint16_t c = k ? (uint16_t)(((r / k) << 11) | ((g / k) << 5) | (b / k)) : 0;
-            out[ty * VIDEO_THUMB_W + tx] = (uint16_t)((c >> 8) | (c << 8));
-        }
+    shrink(full, hi.width, hi.height, out);
     return true;
 }
 
@@ -141,10 +197,11 @@ static void thumb_task(void *arg)
         vTaskDelay(pdMS_TO_TICKS(20));
         if (th_pause || !buf || !full) continue;
         int pick = -1, gen;
+        bool mp4 = false;
         xSemaphoreTake(th_lock, portMAX_DELAY);
         for (int i = th_first; i <= th_last; i++)
             if (i >= 0 && i < thumbs_n && thumbs[i].state == 0) { pick = i; break; }
-        if (pick >= 0) snprintf(path, sizeof(path), VIDEOS_DIR "/%s.mjpeg", names[pick]);
+        if (pick >= 0) { file_path(path, sizeof(path), &files[pick]); mp4 = files[pick].mp4; }
         gen = th_gen;
         xSemaphoreGive(th_lock);
         if (pick < 0) { vTaskDelay(pdMS_TO_TICKS(100)); continue; }
@@ -153,7 +210,10 @@ static void thumb_task(void *arg)
         uint16_t *px = heap_caps_malloc(VIDEO_THUMB_W * VIDEO_THUMB_H * 2, MALLOC_CAP_SPIRAM);
         bool ok = false;
         long size = 0;
-        FILE *f = fopen(path, "rb");
+#ifdef HAVE_MP4
+        if (mp4 && px) ok = thumb_mp4(path, full, px, &size);
+#endif
+        FILE *f = mp4 ? NULL : fopen(path, "rb");
         if (f && px)
         {
             fseek(f, 0, SEEK_END);
@@ -183,7 +243,7 @@ void video_thumbs_want(int first, int last)
     th_first = first;
     th_last = last;
     if (!th_task && last >= first && th_lock)
-        xTaskCreatePinnedToCore(thumb_task, "vthumb", 6144, NULL, 1, &th_task, 0);
+        xTaskCreatePinnedToCore(thumb_task, "vthumb", TH_STACK, NULL, 1, &th_task, 0);
 }
 
 bool video_thumbs_changed(void)
@@ -329,8 +389,16 @@ static bool next_frame(uint8_t **ptr, int *len)
 // Reads frames from the SD card ahead of time and keeps up to READ_AHEAD of them ready in memory,
 // so a slow SD card read never makes the picture freeze.
 
-typedef struct { uint8_t *data; int len; } vframe_t;
+typedef struct { uint8_t *data; int len; int no; } vframe_t;
 static volatile bool reader_run, reader_done;
+#ifdef HAVE_MP4
+static mp4_t *vm;        // the open .mp4 (NULL = it's an .mjpeg)
+#else
+static mp4_t *const vm = NULL;   // (this board only plays .mjpeg: the compiler leaves the rest out)
+#endif
+#ifdef HAVE_MP4
+static int vm_next;      // the next picture to read from it
+#endif
 
 static void reader_task(void *arg)
 {
@@ -338,7 +406,19 @@ static void reader_task(void *arg)
     {
         uint8_t *jpg;
         int len;
-        vframe_t f = {NULL, 0};
+        vframe_t f = {NULL, 0, 0};
+#ifdef HAVE_MP4
+        if (vm)
+        {
+            // (a picture that can't be read is skipped)
+            while (reader_run && !f.data && vm_next < (int)vm->video.n)
+            {
+                f.no = vm_next;
+                f.data = mp4_read_picture(vm, vm_next++, &f.len);
+            }
+        }
+        else
+#endif
         if (next_frame(&jpg, &len))
         {
             f.data = heap_caps_malloc(len, MALLOC_CAP_SPIRAM);
@@ -498,6 +578,37 @@ static int seek_frame(int f, long file_size)
     return f;
 }
 
+#ifdef HAVE_MP4
+// .mp4: start reading at picture k (a complete one)
+static void mp4_restart(int k)
+{
+    reader_stop();
+    vm_next = k;
+    reader_start();
+    for (int i = 0; i < 30 && uxQueueMessagesWaiting(frame_q) < 6 && !reader_done; i++) vTaskDelay(pdMS_TO_TICKS(10));
+}
+
+// jump to picture f. Most pictures are only "what changed", so the decoder has to start at a complete one before f
+// and quickly work its way to f. When that's far away: go to the complete one that is closest instead.
+// *start = where the decoder starts; returns the picture it really goes to.
+static int mp4_seek(int f, int now, int *start)
+{
+    const mp4_track_t *t = &vm->video;
+    if (f >= (int)t->n) f = t->n - 1;
+    if (f < 0) f = 0;
+    int k = mp4_key_before(t, f);
+    if (f - k > 60)
+    {
+        int next = mp4_key_after(t, f);
+        if (f > now && next >= 0 && next - f < 250) f = k = next;
+        else if (f <= now) f = k;
+    }
+    *start = k;
+    mp4_restart(k);
+    return f;
+}
+#endif
+
 static void video_cycle_speed(void)
 {
     static const float SP[] = {0.2f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f};
@@ -513,7 +624,7 @@ static volatile int stage;            // what the main loop is doing right now
 static volatile int64_t last_progress;
 static volatile bool watch_run;
 static const char *const STAGE[] = {"input", "clock", "wait for a picture", "wait for a free screen buffer",
-                                    "decode JPEG", "send to screen", "paused"};
+                                    "decode the picture", "send to screen", "paused"};
 static void watch_task(void *arg)
 {
     while (watch_run)
@@ -538,27 +649,60 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
     for (int i = 0; i < 40 && th_busy; i++) vTaskDelay(pdMS_TO_TICKS(10));
     video_result_t result = VIDEO_DONE;
     char path[300];
+    play_error = NULL;
+#ifdef HAVE_MP4
+    vm = NULL;
+    vm_next = 0;
+#endif
+    vf = NULL;
 
     // pictures per second: 24, unless NAME.fps says otherwise (the camera writes one for slow motion)
     int fps = VIDEO_FPS;
     snprintf(path, sizeof(path), VIDEOS_DIR "/%s.fps", name);
     FILE *ff = fopen(path, "r");
     if (ff) { int v = 0; if (fscanf(ff, "%d", &v) == 1 && v >= 1 && v <= 60) fps = v; fclose(ff); }
-    snprintf(path, sizeof(path), VIDEOS_DIR "/%s.mjpeg", name);
-    vf = fopen(path, "rb");
-    if (!vf) return VIDEO_DONE;
-    setvbuf(vf, NULL, _IOFBF, 32 * 1024);
-    fseek(vf, 0, SEEK_END);
-    long file_size = ftell(vf);
-    fseek(vf, 0, SEEK_SET);
-    rb = heap_caps_malloc(RB_SIZE, MALLOC_CAP_SPIRAM);
+    file_path(path, sizeof(path), &files[index]);
+    long file_size = 0;
+#ifdef HAVE_MP4
+    h264_player_t *h264 = NULL;
+    if (files[index].mp4)
+    {
+        static char why[64];
+        vm = mp4_open(path, true, true, why, sizeof(why));
+        play_error = vm ? mp4_video_problem(&vm->video) : why;
+        if (!play_error && !(h264 = h264_open())) play_error = "Out of memory";
+        if (play_error)
+        {
+            ESP_LOGW(TAG, "can't play %s: %s", path, play_error);
+            mp4_close(vm);
+            vm = NULL;
+            th_pause = false;
+            return VIDEO_DONE;
+        }
+        double sec = mp4_time(&vm->video, vm->video.n);
+        fps = sec > 0 ? (int)(vm->video.n / sec + 0.5) : VIDEO_FPS;
+        if (fps < 1) fps = 1;
+        ESP_LOGI(TAG, "mp4: %dx%d, %d pictures, %d per second, profile %d, %s", vm->video.w, vm->video.h, (int)vm->video.n, fps,
+                 vm->video.profile, vm->audio.n ? "AAC sound" : "no sound");
+    }
+    else
+#endif
+    {
+        vf = fopen(path, "rb");
+        if (!vf) { play_error = "Can't open the file"; th_pause = false; return VIDEO_DONE; }
+        setvbuf(vf, NULL, _IOFBF, 32 * 1024);
+        fseek(vf, 0, SEEK_END);
+        file_size = ftell(vf);
+        fseek(vf, 0, SEEK_SET);
+    }
+    rb = vm ? NULL : heap_caps_malloc(RB_SIZE, MALLOC_CAP_SPIRAM);
     rb_len = rb_pos = 0;
     rb_eof = false;
     rb_base = 0;
     if (!idx) idx = heap_caps_malloc(IDX_MAX * sizeof(uint32_t), MALLOC_CAP_SPIRAM);
     idx_n = 0;
     idx_done = false;
-    idx_run = idx != NULL;
+    idx_run = idx != NULL && !vm;   // (an .mp4 has its own list)
     snprintf(idx_path, sizeof(idx_path), "%s", path);
     // the other core, lowest priority: the picture decoding (this core) always goes first
     if (idx_run) xTaskCreatePinnedToCore(index_task, "vindex", 4096, NULL, 1, NULL, 1);
@@ -574,7 +718,7 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
     bool clean_ok = false;
 
     frame_q = NULL;
-    if (rb)
+    if (rb || vm)
     {
         frame_q = xQueueCreate(READ_AHEAD, sizeof(vframe_t));
         reader_run = true;
@@ -587,8 +731,12 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
     // Soundtrack: NAME.mp3 (or .wav). Its clock drives the video.
     struct stat stt;
     bool has_audio = false;
-    snprintf(path, sizeof(path), VIDEOS_DIR "/%s.mp3", name);
-    if (stat(path, &stt) == 0) { audio_play_file(path, KIND_MP3); has_audio = true; }
+    if (vm)
+    {
+        if (vm->audio.n) { audio_play_file(path, KIND_M4A); has_audio = true; }   // the sound is in the same file
+        else audio_stop();
+    }
+    else if (snprintf(path, sizeof(path), VIDEOS_DIR "/%s.mp3", name) > 0 && stat(path, &stt) == 0) { audio_play_file(path, KIND_MP3); has_audio = true; }
     else
     {
         snprintf(path, sizeof(path), VIDEOS_DIR "/%s.wav", name);
@@ -599,7 +747,7 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
     jpeg_dec_config_t cfg = DEFAULT_JPEG_DEC_CONFIG();
     cfg.output_type = JPEG_PIXEL_FORMAT_RGB565_BE; // same byte order the screen wants
     jpeg_dec_handle_t dec = NULL;
-    if (!rb || !frames[0] || !frames[1] || jpeg_dec_open(&cfg, &dec) != JPEG_ERR_OK)
+    if ((!rb && !vm) || !frame_q || !frames[0] || !frames[1] || jpeg_dec_open(&cfg, &dec) != JPEG_ERR_OK)
     {
         ESP_LOGE(TAG, "Out of memory");
         goto done;
@@ -617,7 +765,7 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
     int64_t start = esp_timer_get_time(), paused_at = 0, overlay_until = esp_timer_get_time() + 2500000;
     bool paused = false, need_repaint = false, file_end = false;
     int frame_no = 0, cur = 0, shown = 0, dropped = 0, last_shown = -1;
-    int64_t stat_t = start;
+    int64_t stat_t = start, dec_us = 0;
     double vt = 0;                              // the video's own clock (when it has no soundtrack)
     int64_t vt_last = esp_timer_get_time();
 
@@ -670,15 +818,27 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
             audio_get_status(&as);
             double now_s = has_audio && as.sample_rate ? (double)as.pos_frames / as.sample_rate : vt;
             double total_s = has_audio && as.sample_rate && as.total_frames ? (double)as.total_frames / as.sample_rate
-                           : (double)idx_n / fps;
+                           : vm ? mp4_time(&vm->video, vm->video.n) : (double)idx_n / fps;
             double to = jump_abs ? ov_preview * total_s : now_s + jump_ms / 1000.0;
             ov_preview = -1;
             if (to < 0) to = 0;
             if (total_s > 1 && to > total_s - 1) to = total_s - 1;
-            frame_no = seek_frame((int)(to * fps), file_size);
+#ifdef HAVE_MP4
+            if (vm)
+            {
+                int start_at, f = mp4_seek(mp4_at(&vm->video, to), frame_no, &start_at);
+                frame_no = start_at;   // (from here to f the pictures are only decoded, not shown)
+                vt = mp4_time(&vm->video, f);
+            }
+            else
+#endif
+            {
+                frame_no = seek_frame((int)(to * fps), file_size);
+                vt = (double)frame_no / fps;
+            }
             file_end = false;
-            if (has_audio) audio_seek_ms((uint32_t)(frame_no * 1000.0 / fps));
-            vt = (double)frame_no / fps;
+            vt_last = last_progress = esp_timer_get_time();
+            if (has_audio) audio_seek_ms((uint32_t)(vt * 1000));
             overlay_until = esp_timer_get_time() + 2500000;
             need_repaint = true;
         }
@@ -699,6 +859,15 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
         double t;
         audio_status_t a;
         audio_get_status(&a);
+        if (has_audio && a.state == PLAYER_STOPPED && frame_no > 0 &&
+            (a.error[0] || (vm && frame_no < (int)vm->video.n - fps)) && esp_timer_get_time() - start > 500000)
+        {
+            // the sound can't be played, or it's shorter than the picture: go on without it
+            ESP_LOGW(TAG, "no sound from here (%s)", a.error);
+            has_audio = false;
+            vt = vm ? mp4_time(&vm->video, frame_no) : (double)frame_no / fps;
+            vt_last = esp_timer_get_time();
+        }
         if (has_audio && a.sample_rate && a.state != PLAYER_LOADING)
         {
             if (a.state == PLAYER_STOPPED && a.pos_frames == 0 && frame_no > fps) break; // soundtrack ended
@@ -736,10 +905,10 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
         }
         need_repaint = false;
 
-        int target = (int)(t * fps);
+        int target = vm ? mp4_at(&vm->video, t) : (int)(t * fps);
         if (frame_no > target) { vTaskDelay(pdMS_TO_TICKS(2)); continue; }
 
-        vframe_t vfr = {NULL, 0};
+        vframe_t vfr = {NULL, 0, 0};
         stage = 2;
         if (file_end || xQueueReceive(frame_q, &vfr, pdMS_TO_TICKS(20)) != pdTRUE)
         {
@@ -750,12 +919,34 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
         if (!vfr.data) { file_end = true; continue; }
         uint8_t *jpg = vfr.data;
         int jlen = vfr.len;
-        frame_no++;
+        frame_no = vm ? vfr.no + 1 : frame_no + 1;
+#ifdef HAVE_MP4
+        if (vm && frame_no < target - 1)
+        {
+            // running late (or just jumped). Every picture builds on the one before, so it can't be skipped: decode it
+            // but don't draw it. More than a second behind: go on from the next complete picture.
+            stage = 4;
+            h264_picture(h264, jpg, jlen, &vm->video, NULL, 0, 0);
+            free(jpg);
+            dropped++;
+            last_progress = esp_timer_get_time();
+            int k = target - frame_no > fps ? mp4_key_before(&vm->video, target) : 0;
+            if (k > frame_no + (int)uxQueueMessagesWaiting(frame_q)) { mp4_restart(k); frame_no = k; }
+            continue;
+        }
+#endif
         if (frame_no < target - 1) { dropped++; free(jpg); continue; } // running late: skip this frame
 
         stage = 3;
         xSemaphoreTake(free_bufs, portMAX_DELAY);
         stage = 4;
+        int64_t dec_t = esp_timer_get_time();
+        bool pic_ok = false;
+#ifdef HAVE_MP4
+        if (vm) pic_ok = h264_picture(h264, jpg, jlen, &vm->video, frames[cur], SCREEN_W, SCREEN_H);
+        else
+#endif
+        {
         jpeg_dec_io_t io = {.inbuf = jpg, .inbuf_len = jlen, .outbuf = (uint8_t *)frames[cur]};
         jpeg_dec_header_info_t hi;
         bool hdr = jpeg_dec_parse_header(dec, &io, &hi) == JPEG_ERR_OK;
@@ -764,8 +955,11 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
             static int warned;
             if (warned++ < 3) ESP_LOGW(TAG, "picture %d is %dx%d, not %dx%d: skipped", frame_no, hi.width, hi.height, SCREEN_W, SCREEN_H);
         }
-        if (hdr && hi.width == SCREEN_W && hi.height == SCREEN_H && jpeg_dec_process(dec, &io) == JPEG_ERR_OK)
+        pic_ok = hdr && hi.width == SCREEN_W && hi.height == SCREEN_H && jpeg_dec_process(dec, &io) == JPEG_ERR_OK;
+        }
+        if (pic_ok)
         {
+            dec_us += esp_timer_get_time() - dec_t;
             stage = 5;
             clean_ok = false;
             if (overlay)
@@ -791,13 +985,22 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
             audio_status_t sa;
             audio_get_status(&sa);
             int sound_ms = sa.sample_rate ? (int)((uint64_t)sa.pos_frames * 1000 / sa.sample_rate) : -1;
-            ESP_LOGI(TAG, "%.1f fps shown, %d dropped, picture %d ms, sound %d ms (apart %d ms), speed %.2f", shown * 1e6 / (esp_timer_get_time() - stat_t),
-                     dropped, frame_no * 1000 / fps, sound_ms, sound_ms >= 0 ? frame_no * 1000 / fps - sound_ms : 0, audio_get_speed());
+            int pic_ms = vm ? (int)(mp4_time(&vm->video, frame_no) * 1000) : frame_no * 1000 / fps;
+            ESP_LOGI(TAG, "%.1f fps shown (%.1f ms to decode one), %d dropped, picture %d ms, sound %d ms (apart %d ms), speed %.2f", shown * 1e6 / (esp_timer_get_time() - stat_t),
+                     shown ? dec_us / 1000.0 / shown : 0.0, dropped, pic_ms, sound_ms, sound_ms >= 0 ? pic_ms - sound_ms : 0, audio_get_speed());
+            ESP_LOGI(TAG, "fast memory free: %d KB (biggest piece %d KB)", (int)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+                     (int)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) / 1024));
             shown = dropped = 0;
+            dec_us = 0;
             stat_t = esp_timer_get_time();
         }
     }
 
+    if (last_shown < 0 && file_end)
+    {
+        ESP_LOGW(TAG, "no pictures in %s (%ld bytes)", name, vf ? file_size : 0L);
+        play_error = vm ? "Can't read this video: convert it first" : "This video file is empty or damaged";
+    }
     // wait for the screen to finish, then stop the helper
     watch_run = false;
     xSemaphoreTake(free_bufs, portMAX_DELAY);
@@ -829,7 +1032,12 @@ done:
     th_pause = false;
     devtest_set_screen(lcd_framebuffer(), lcd_width(), lcd_height(), true);
     free(rb);
-    fclose(vf);
+    if (vf) fclose(vf);
     vf = NULL;
+#ifdef HAVE_MP4
+    h264_close(h264);
+    mp4_close(vm);
+    vm = NULL;
+#endif
     return result;
 }

@@ -6,7 +6,8 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#if __has_include("driver/usb_serial_jtag.h")
+#include "sdkconfig.h"
+#if __has_include("driver/usb_serial_jtag.h") && !CONFIG_IDF_TARGET_ESP32P4   // (on the P4 its pins are buttons)
 #include "driver/usb_serial_jtag.h"
 #define HAVE_USB_JTAG 1
 #endif

@@ -13,6 +13,10 @@ bool sfx_enabled(void);
 typedef void (*sfx_render_t)(int16_t *buf, int frames);
 void sfx_set_render(sfx_render_t r);
 
+// The microphone (only the ESP32-P4 board has one). Read gives stereo samples at SFX_RATE, both sides the same.
+bool sfx_mic_on(bool on);
+int sfx_mic_read(int16_t *stereo, int frames);   // waits a little; returns how many
+
 // Ready-made sounds
 #define SFX_MOVE()   sfx_tone(660, 15)
 #define SFX_SELECT() sfx_tone(880, 40)

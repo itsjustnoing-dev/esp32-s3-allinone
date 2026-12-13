@@ -1,0 +1,58 @@
+PINNING - WAVESHARE ESP32-P4-NANO (the new main board)
+======================================================
+Unplug USB while you connect wires. The numbers are the GPIO numbers printed next to the pins.
+
+SCREEN (ILI9341)          P4
+  VCC                     3V3
+  GND                     GND
+  CS                      22
+  RESET                   33
+  DC / RS                 32
+  SDI (MOSI)              4
+  SCK                     5
+  LED                     3V3
+  SDO (MISO)              23
+
+TOUCH (same module)       P4
+  T_CLK                   5     (together with SCK)
+  T_CS                    27
+  T_DIN                   4     (together with MOSI)
+  T_DO                    23    (together with MISO)
+  T_IRQ                   not connected
+
+JOYSTICK                  P4
+  GND                     GND
+  +5V                     3V3   !! NOT 5V: that breaks the pins of the P4
+  VRx                     20
+  VRy                     21
+  SW                      26
+
+BUTTONS (the other leg of every button goes to GND)
+  A                       24
+  B                       25
+  C                       46
+  MENU                    47
+  MODE                    48
+
+DHT11                     P4
+  DATA                    36
+  VCC                     3V3
+  GND                     GND
+
+ESP32-S3-CAM BOARD        P4
+  GPIO21                  2
+  GPIO47                  3
+  5V                      5V
+  GND                     GND
+
+MOTION SENSOR MPU6050 (only if you use it)
+  SDA                     7
+  SCL                     8
+  VCC                     3V3
+  GND                     GND
+
+ON THE BOARD ITSELF (no wires): SD card slot, microphone, sound chip + amplifier, WiFi.
+SPEAKER: 8 ohm 2 W, in the small white 2-pin plug. Its wires must never touch GND.
+The ES7148 and PAM8403 boards are not needed anymore.
+
+LEAVE THESE PINS ALONE: 0, 1, 6, 9-13, 37, 38, 45, 53, 54 (the board uses them).

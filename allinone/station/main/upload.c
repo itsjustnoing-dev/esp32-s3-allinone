@@ -79,6 +79,17 @@ static void mkdirs(const char *path)   // make every folder of a file path
 
 // ---------------------------------------------------------------- the web page
 
+// which videos the Media Player of this board can play
+#if CONFIG_IDF_TARGET_ESP32P4
+#define UP_VIDEOS ".mp4"
+#define UP_MP4 "'mp4',"
+#define UP_WARN ""
+#else
+#define UP_VIDEOS ".mjpeg + .mp3"
+#define UP_MP4 ""
+#define UP_WARN "mp4|"
+#endif
+
 static const char PAGE[] =
 "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
 "<title>ESP32 Transfer</title><style>"
@@ -97,7 +108,7 @@ static const char PAGE[] =
 ".f button:hover{color:var(--r)}#q div{background:var(--card);border-radius:10px;padding:8px 12px;margin:6px 0}"
 "progress{width:100%;height:8px;accent-color:var(--a)}label{color:var(--m);font-size:14px}"
 "</style></head><body><header><h1>ESP32 Transfer</h1><p>Drop files: they go straight onto the device's SD card</p></header><main>"
-"<div id=drop><b>Drop files here</b><small>or click to choose. Songs, videos (.mjpeg + .mp3), pictures, WADs, texts...</small></div>"
+"<div id=drop><b>Drop files here</b><small>or click to choose. Songs, videos (" UP_VIDEOS "), pictures, WADs, texts...</small></div>"
 "<input type=file id=pick multiple hidden>"
 "<div class=row><label><input type=checkbox id=auto checked> In Home, files go into the right folder by themselves</label></div>"
 "<div id=q></div>"
@@ -109,12 +120,12 @@ static const char PAGE[] =
 "$('sc').innerHTML=SC.map(s=>`<button class=chip onclick=\"go('${s[1]}')\">${s[0]}</button>`).join('');"
 "function where(n){const e=n.split('.').pop().toLowerCase();"
 "if(['mp3','wav','mid','midi','ogg','flac','aac','m4a'].includes(e))return e=='mp3'&&has(n.replace(/\\.mp3$/i,'.mjpeg'))?'/sd/videos':'/sd/songs';"
-"if(['mjpeg','mjpg','fps'].includes(e))return'/sd/videos';if(['jpg','jpeg','png','gif','bmp'].includes(e))return'/sd/pictures';"
+"if([" UP_MP4 "'mjpeg','mjpg','fps'].includes(e))return'/sd/videos';if(['jpg','jpeg','png','gif','bmp'].includes(e))return'/sd/pictures';"
 "if(['wad','deh'].includes(e))return'/sd/roms/doom';if(e=='txt')return'/sd/texts';return cur}"
 "let batch=[];function has(n){return batch.some(f=>f.name.toLowerCase()==n.toLowerCase())}"
 "function size(b){return b>1e6?(b/1e6).toFixed(1)+' MB':b>1e3?(b/1e3).toFixed(0)+' KB':b+' B'}"
 "function icon(n,d){if(d)return'&#128193;';const e=n.split('.').pop().toLowerCase();"
-"return['mp3','wav','mid','midi'].includes(e)?'&#127925;':['mjpeg','mjpg'].includes(e)?'&#127916;':['jpg','jpeg','png','gif','bmp'].includes(e)?'&#128444;':e=='wad'?'&#128126;':'&#128196;'}"
+"return['mp3','wav','mid','midi','flac','m4a'].includes(e)?'&#127925;':['mp4','mjpeg','mjpg'].includes(e)?'&#127916;':['jpg','jpeg','png','gif','bmp'].includes(e)?'&#128444;':e=='wad'?'&#128126;':'&#128196;'}"
 "let L=[];function esc(s){return s.replace(/[&<>\"]/g,c=>'&#'+c.charCodeAt(0)+';')}"
 "async function go(p){cur=p;$('path').textContent=p;let r=await fetch('/api/ls?p='+encodeURIComponent(p));L=await r.json();"
 "L.sort((a,b)=>b.d-a.d||a.n.localeCompare(b.n));$('list').innerHTML=L.length?L.map((f,i)=>`<div class=f><span>${icon(f.n,f.d)}</span>"
@@ -131,8 +142,8 @@ static const char PAGE[] =
 "x.open('POST','/api/up?p='+encodeURIComponent(dir+'/'+f.name));x.upload.onprogress=e=>d.querySelector('progress').value=e.loaded/e.total;"
 "x.onload=()=>{d.querySelector('progress').value=1;if(x.status!=200)d.innerHTML+=' <b style=color:var(--r)>failed</b>';ok()};"
 "x.onerror=()=>{d.innerHTML+=' <b style=color:var(--r)>failed</b>';ok()};x.send(f)})}"
-"async function files(l){batch=[...l];for(const f of batch){if(/\\.(mp4|mov|mkv|avi|webm)$/i.test(f.name)&&!confirm(f.name+"
-"' is a normal video: the ESP can\\'t play it. Use the converter in the sd folder first (makes .mjpeg + .mp3). Send it anyway?'))continue;await send(f)}go(cur)}"
+"async function files(l){batch=[...l];for(const f of batch){if(/\\.(" UP_WARN "mov|mkv|avi|webm)$/i.test(f.name)&&!confirm(f.name+"
+"' is a normal video: the ESP can\\'t play it. Use the converter in the sd folder first (makes " UP_VIDEOS "). Send it anyway?'))continue;await send(f)}go(cur)}"
 "const dr=$('drop');dr.onclick=()=>$('pick').click();$('pick').onchange=e=>files(e.target.files);"
 "dr.ondragover=e=>{e.preventDefault();dr.classList.add('on')};dr.ondragleave=()=>dr.classList.remove('on');"
 "dr.ondrop=e=>{e.preventDefault();dr.classList.remove('on');files(e.dataTransfer.files)};go('/sd')"

@@ -1,6 +1,7 @@
 // The three main pages. Each one has a WiFi version and a "no WiFi" version
 // (then only the DHT11 works and a "click here" link leads to the WiFi screen).
 #include "station.h"
+#include "syscfg.h"
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -169,7 +170,7 @@ void wifi_link(int y)
 static void dht_problem(int y)
 {
     gfx_text_center(SCREEN_W / 2, y, dht_missing() ? "DHT11 not found" : "Reading the DHT11...", F_BOLD, C_ORANGE);
-    if (dht_missing()) gfx_text_center(SCREEN_W / 2, y + 22, "Check the data wire on GPIO 47", F_SMALL, C_MUTED);
+    if (dht_missing()) gfx_text_center(SCREEN_W / 2, y + 22, "Check the data wire on " TXT_DHT_PIN, F_SMALL, C_MUTED);
     else draw_spinner(SCREEN_W / 2, y + 32, 8, C_ORANGE);
 }
 
@@ -338,7 +339,7 @@ static void page_all(void)
     else
     {
         gfx_text(15, 150, dht_missing() ? "Not found" : "Reading...", F_BOLD, C_ORANGE, 0);
-        if (dht_missing()) gfx_text(15, 172, "Check GPIO 47", F_SMALL, C_MUTED, 0);
+        if (dht_missing()) gfx_text(15, 172, "Check " TXT_DHT_PIN, F_SMALL, C_MUTED, 0);
     }
 
     // weather details

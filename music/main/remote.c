@@ -1,5 +1,7 @@
 // BLE remote using NimBLE: one service with an RX (write) and TX (notify) characteristic.
 #include "remote.h"
+#include "sdkconfig.h"
+#if CONFIG_BT_ENABLED
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -222,3 +224,12 @@ void remote_send(const char *line)
         }
     }
 }
+#else
+// this board has no Bluetooth in its main chip: the phone remote does nothing
+void remote_start(void) {}
+void remote_stop(void) {}
+bool remote_is_on(void) { return false; }
+bool remote_connected(void) { return false; }
+bool remote_get_command(char *out, int out_len) { return false; }
+void remote_send(const char *line) {}
+#endif

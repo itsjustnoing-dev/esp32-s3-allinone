@@ -22,6 +22,9 @@
 #include "driver/sdmmc_host.h"
 #include "driver/spi_slave.h"
 #include "driver/gpio.h"
+#include "driver/uart.h"
+#include "esp_rom_gpio.h"
+#include "soc/spi_periph.h"
 #include "sdmmc_cmd.h"
 #include "esp_camera.h"
 #include "led_strip.h"
@@ -34,6 +37,10 @@ static const char *TAG = "CAM";
 #define PIN_LK_MOSI  21
 #define PIN_LK_MISO  47
 #define PIN_LK_CS    1
+// the newer main board (ESP32-P4-NANO) uses only 2 of them, as a fast serial line:
+#define PIN_U_RX     PIN_LK_MOSI     // GPIO21 <- P4 GPIO2
+#define PIN_U_TX     PIN_LK_MISO     // GPIO47 -> P4 GPIO3
+#define U_BAUD       3000000
 
 // ---- SD card slot (1-bit SD_MMC) and camera pins of this board (tested)
 #define PIN_SD_CLK 39
@@ -188,6 +195,10 @@ static uint16_t latest_w, latest_h, fps10;
 static int photo_size = LKP_HD, quality = 12;
 static volatile int photo_req = -1, photo_status;
 static char photo_path[64];
+static bool photo_to_ram;           // keep the photo in memory (the P4 has its own SD card)
+static uint8_t *shot;
+static uint32_t shot_len;
+static uint16_t shot_w, shot_h;
 static SemaphoreHandle_t photo_done;
 
 static struct {
@@ -224,7 +235,21 @@ static void do_photo(int size)
         fb = esp_camera_fb_get();
         if (i < 3 && fb) { esp_camera_fb_return(fb); fb = NULL; }
     }
-    if (fb && sd_ok)
+    if (photo_to_ram)
+    {
+        free(shot);
+        shot = fb ? heap_caps_malloc(fb->len, MALLOC_CAP_SPIRAM) : NULL;
+        shot_len = 0;
+        if (shot)
+        {
+            memcpy(shot, fb->buf, fb->len);
+            shot_len = fb->len; shot_w = fb->width; shot_h = fb->height;
+            photos++;
+            photo_status = 0;
+            ESP_LOGI(TAG, "photo for the main board: %dx%d, %u bytes", fb->width, fb->height, (unsigned)fb->len);
+        }
+    }
+    else if (fb && sd_ok)
     {
         mkdir("/sd/pictures", 0777);
         mkdir("/sd/pictures/camera", 0777);
@@ -409,6 +434,10 @@ static int cam_set(int what, int v)
 // ------------------------------------------------------------------ answering the main ESP
 
 // handle one request: fill in the answer's status, arg and data. returns the data length
+static const uint8_t *chunk_src;        // what LK_CAM_CHUNK sends: the live picture or a photo
+static uint32_t chunk_len;
+static SemaphoreHandle_t handle_mx;     // the two kinds of wires take turns
+
 static int handle(const lk_hdr_t *q, const uint8_t *in, lk_hdr_t *r, uint8_t *out)
 {
     char path[300], path2[300];
@@ -559,6 +588,7 @@ static int handle(const lk_hdr_t *q, const uint8_t *in, lk_hdr_t *r, uint8_t *ou
     {
         if (!cam_ok) { r->status = ENODEV; return 0; }
         if (rec.mode) { r->status = EBUSY; return 0; }
+        photo_to_ram = false;
         photo_req = (a >= LKP_HD && a <= LKP_FULL) ? a : photo_size;
         xSemaphoreTake(photo_done, pdMS_TO_TICKS(5000));
         r->status = photo_status;
@@ -566,6 +596,19 @@ static int handle(const lk_hdr_t *q, const uint8_t *in, lk_hdr_t *r, uint8_t *ou
         int l = strlen(photo_path);
         memcpy(out, photo_path, l + 1);
         return l + 1;
+    }
+    case LK_PHOTO_RAM:
+    {
+        if (!cam_ok) { r->status = ENODEV; return 0; }
+        xSemaphoreTake(photo_done, 0);               // (a late answer of an older photo)
+        photo_to_ram = true;
+        photo_req = (a >= LKP_HD && a <= LKP_FULL) ? a : photo_size;
+        if (xSemaphoreTake(photo_done, pdMS_TO_TICKS(5000)) != pdTRUE || photo_status || !shot_len) { r->status = EIO; return 0; }
+        lk_frame_t *f = (lk_frame_t *)out;
+        memset(f, 0, sizeof(*f));
+        f->size = shot_len; f->w = shot_w; f->h = shot_h;
+        chunk_src = shot; chunk_len = shot_len;
+        return sizeof(*f);
     }
     case LK_AI_SET:
         ai_set_mode(a);
@@ -580,6 +623,7 @@ static int handle(const lk_hdr_t *q, const uint8_t *in, lk_hdr_t *r, uint8_t *ou
         xSemaphoreTake(cam_mx, portMAX_DELAY);
         memcpy(snap, latest, latest_len);
         snap_len = latest_len;
+        chunk_src = snap; chunk_len = snap_len;
         f->number = latest_n; f->size = latest_len; f->w = latest_w; f->h = latest_h;
         xSemaphoreGive(cam_mx);
         f->fps10 = fps10;
@@ -588,9 +632,9 @@ static int handle(const lk_hdr_t *q, const uint8_t *in, lk_hdr_t *r, uint8_t *ou
     }
     case LK_CAM_CHUNK:
     {
-        if (a < 0 || (uint32_t)a >= snap_len) return 0;
-        int n = snap_len - a > LK_MAX_DATA ? LK_MAX_DATA : snap_len - a;
-        memcpy(out, snap + a, n);
+        if (a < 0 || !chunk_src || (uint32_t)a >= chunk_len) return 0;
+        int n = chunk_len - a > LK_MAX_DATA ? LK_MAX_DATA : chunk_len - a;
+        memcpy(out, chunk_src + a, n);
         return n;
     }
     case LK_CAM_SET:
@@ -623,6 +667,8 @@ static int handle(const lk_hdr_t *q, const uint8_t *in, lk_hdr_t *r, uint8_t *ou
     }
 }
 
+static volatile bool tx_is_uart;         // GPIO47 belongs to the serial line now
+
 static void link_task(void *arg)
 {
     spi_bus_config_t bus = {
@@ -637,7 +683,6 @@ static void link_task(void *arg)
     gpio_set_pull_mode(PIN_LK_MOSI, GPIO_PULLUP_ONLY);
     uint8_t *rx = heap_caps_malloc(LK_FRAME, MALLOC_CAP_DMA);
     uint8_t *tx = heap_caps_calloc(1, LK_FRAME, MALLOC_CAP_DMA);
-    for (int i = 0; i < MAX_FILES; i++) fds[i] = -1;
     uint16_t last_seq = 0;
     ESP_LOGI(TAG, "listening for the main ESP (SCK %d, MOSI %d, MISO %d, CS %d)", PIN_LK_SCK, PIN_LK_MOSI, PIN_LK_MISO, PIN_LK_CS);
     while (1)
@@ -655,9 +700,16 @@ static void link_task(void *arg)
         if (q->seq == last_seq) continue;           // the same request again: already answered
         last_seq = q->seq;
         requests++;
+        if (tx_is_uart)                             // the old main board talks: GPIO47 is its MISO wire again
+        {
+            tx_is_uart = false;
+            esp_rom_gpio_connect_out_signal(PIN_LK_MISO, spi_periph_signal[SPI2_HOST].spiq_out, false, false);
+        }
         lk_hdr_t *r = (lk_hdr_t *)tx;
         memset(r, 0, LK_HDR);
+        xSemaphoreTake(handle_mx, portMAX_DELAY);
         int n = handle(q, rx + LK_HDR, r, tx + LK_HDR);
+        xSemaphoreGive(handle_mx);
         r->magic = LK_MAGIC_RESP;
         r->cmd = q->cmd;
         r->seq = q->seq;
@@ -666,11 +718,68 @@ static void link_task(void *arg)
     }
 }
 
+// ---- the same messages over 2 wires (the ESP32-P4-NANO): request in, answer out right away
+static bool u_bytes(uint8_t *p, int n, int ms)
+{
+    while (n > 0)
+    {
+        int got = uart_read_bytes(UART_NUM_1, p, n, ms < 0 ? portMAX_DELAY : pdMS_TO_TICKS(ms));
+        if (got <= 0) return false;
+        p += got; n -= got;
+    }
+    return true;
+}
+
+static void uart_task(void *arg)
+{
+    vTaskDelay(pdMS_TO_TICKS(200));                  // after link_task has set its pins
+    uart_config_t uc = {
+        .baud_rate = U_BAUD, .data_bits = UART_DATA_8_BITS, .parity = UART_PARITY_DISABLE, .stop_bits = UART_STOP_BITS_1,
+        .flow_ctrl = UART_HW_FLOWCTRL_DISABLE, .source_clk = UART_SCLK_DEFAULT,
+    };
+    ESP_ERROR_CHECK(uart_driver_install(UART_NUM_1, 2 * LK_FRAME, 0, 0, NULL, 0));
+    uart_param_config(UART_NUM_1, &uc);
+    uart_set_pin(UART_NUM_1, UART_PIN_NO_CHANGE, PIN_U_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);   // only listen for now
+    gpio_set_pull_mode(PIN_U_RX, GPIO_PULLUP_ONLY);
+    uint8_t *rx = malloc(LK_FRAME), *tx = malloc(LK_FRAME);
+    while (1)
+    {
+        lk_hdr_t *q = (lk_hdr_t *)rx;
+        if (!u_bytes(rx, 2, -1)) continue;
+        bool lost = false;
+        while (q->magic != LK_MAGIC_REQ) { rx[0] = rx[1]; if (!u_bytes(rx + 1, 1, -1)) { lost = true; break; } }
+        if (lost || !u_bytes(rx + 2, LK_HDR - 2, 30) || q->len > LK_MAX_DATA || !u_bytes(rx + LK_HDR, q->len, 30)) continue;
+        uint32_t c = q->crc;
+        q->crc = 0;
+        if (esp_rom_crc32_le(0, rx, LK_HDR + q->len) != c) continue;
+        q->crc = c;
+        if (!tx_is_uart)
+        {
+            tx_is_uart = true;
+            uart_set_pin(UART_NUM_1, PIN_U_TX, PIN_U_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+            ESP_LOGI(TAG, "the main board talks over 2 wires (RX %d, TX %d)", PIN_U_RX, PIN_U_TX);
+        }
+        requests++;
+        lk_hdr_t *r = (lk_hdr_t *)tx;
+        memset(r, 0, LK_HDR);
+        xSemaphoreTake(handle_mx, portMAX_DELAY);
+        int n = handle(q, rx + LK_HDR, r, tx + LK_HDR);
+        xSemaphoreGive(handle_mx);
+        r->magic = LK_MAGIC_RESP; r->cmd = q->cmd; r->seq = q->seq; r->len = n;
+        r->crc = 0;
+        r->crc = esp_rom_crc32_le(0, tx, LK_HDR + n);
+        uart_write_bytes(UART_NUM_1, tx, LK_HDR + n);
+    }
+}
+
 void app_main(void)
 {
     ESP_LOGI(TAG, "ESP32-S3-CAM helper starting");
     led_init();
+    for (int i = 0; i < MAX_FILES; i++) fds[i] = -1;
+    handle_mx = xSemaphoreCreateMutex();
     xTaskCreatePinnedToCore(link_task, "link", 8192, NULL, 10, NULL, 1);
+    xTaskCreatePinnedToCore(uart_task, "link2", 8192, NULL, 10, NULL, 1);
     cam_mx = xSemaphoreCreateMutex();
     rec_mx = xSemaphoreCreateMutex();
     photo_done = xSemaphoreCreateBinary();

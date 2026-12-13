@@ -1,9 +1,10 @@
-// MP3 (minimp3), WAV (dr_wav) and MIDI (TinySoundFont + TinyMidiLoader) decoders.
+// MP3 (minimp3), WAV (dr_wav), FLAC (dr_flac), M4A / MP4 sound (AAC, only on the ESP32-P4) and MIDI (TinySoundFont + TinyMidiLoader) decoders.
 // All of them output 16-bit stereo frames.
 #include "decoders.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_partition.h"
@@ -15,6 +16,17 @@
 #define DR_WAV_IMPLEMENTATION
 #define DR_WAV_NO_WCHAR
 #include "dr_wav.h"
+
+#define DR_FLAC_IMPLEMENTATION
+#define DR_FLAC_NO_WCHAR
+#define DR_FLAC_NO_OGG
+#define DR_FLAC_NO_CRC
+#include "dr_flac.h"
+
+#include "mp4.h"
+#ifdef HAVE_MP4
+#include "esp_aac_dec.h"
+#endif
 
 #define TSF_IMPLEMENTATION
 #include "tsf.h"
@@ -329,9 +341,216 @@ static bool wav_open(const char *path, decoder_info_t *info, char *err, int err_
     return true;
 }
 
+// ======================================================================= FLAC (the sound exactly like on the CD)
+
+static drflac *flac;
+static int16_t *flac_tmp;
+
+static void flac_tag(void *user, drflac_metadata *m)
+{
+    decoder_info_t *info = user;
+    if (m->type != DRFLAC_METADATA_BLOCK_TYPE_VORBIS_COMMENT) return;
+    drflac_vorbis_comment_iterator it;
+    drflac_init_vorbis_comment_iterator(&it, m->data.vorbis_comment.commentCount, m->data.vorbis_comment.pComments);
+    drflac_uint32 len;
+    const char *t;
+    while ((t = drflac_next_vorbis_comment(&it, &len)))
+    {
+        char *out = NULL;
+        int skip = 0;
+        if (len > 6 && !strncasecmp(t, "TITLE=", 6)) { out = info->title; skip = 6; }
+        else if (len > 7 && !strncasecmp(t, "ARTIST=", 7)) { out = info->artist; skip = 7; }
+        if (!out || out[0]) continue;
+        int n = len - skip < 63 ? (int)len - skip : 63;
+        while (n && n < (int)len - skip && (t[skip + n] & 0xC0) == 0x80) n--;   // (don't cut a special letter in half)
+        memcpy(out, t + skip, n);
+        out[n] = 0;
+    }
+}
+
+static int flac_read(int16_t *out, int max_frames)
+{
+    int done = 0, ch = flac->channels;
+    while (done < max_frames)
+    {
+        int want = max_frames - done;
+        if (want > WAV_CHUNK) want = WAV_CHUNK;
+        int16_t *to = ch == 2 ? out + done * 2 : flac_tmp;
+        int got = (int)drflac_read_pcm_frames_s16(flac, want, to);
+        if (got <= 0) break;
+        if (ch != 2)
+            for (int i = 0; i < got; i++)
+            {
+                out[(done + i) * 2] = to[i * ch];
+                out[(done + i) * 2 + 1] = to[i * ch + (ch > 1)];
+            }
+        done += got;
+    }
+    return done;
+}
+
+static void flac_close(void)
+{
+    if (flac) drflac_close(flac);
+    flac = NULL;
+    free(flac_tmp);
+    flac_tmp = NULL;
+}
+
+static bool flac_open(const char *path, decoder_info_t *info, char *err, int err_len)
+{
+    flac = drflac_open_file_with_metadata(path, flac_tag, info, NULL);
+    if (!flac) { snprintf(err, err_len, "Not a valid FLAC"); return false; }
+    if (flac->sampleRate > 96000)
+    {
+        snprintf(err, err_len, "Too fine: %d kHz (max 96)", (int)(flac->sampleRate / 1000));
+        flac_close();
+        return false;
+    }
+    if (flac->channels != 2 && !(flac_tmp = malloc(WAV_CHUNK * flac->channels * 2)))
+    {
+        snprintf(err, err_len, "Out of memory");
+        flac_close();
+        return false;
+    }
+    info->sample_rate = flac->sampleRate;
+    info->total_frames = flac->totalPCMFrameCount;
+    info->exact_length = true;
+    snprintf(info->info, sizeof(info->info), "FLAC  %d-bit  %.1f kHz  %s", flac->bitsPerSample, flac->sampleRate / 1000.0f,
+             flac->channels == 1 ? "Mono" : flac->channels == 2 ? "Stereo" : "Multi");
+    read_fn = flac_read;
+    close_fn = flac_close;
+    return true;
+}
+
+// ======================================================================= M4A songs + the sound of MP4 videos (AAC)
+#ifdef HAVE_MP4
+
+static struct {
+    mp4_t *m;
+    void *dec;
+    uint8_t *in;
+    uint32_t in_size;
+    int16_t *pcm;
+    int pcm_bytes, frames, pos, ch, rate;   // the last decoded block
+    int next;                               // the next sample to read
+    bool plus;
+} aac;
+
+static bool aac_start(int rate, int ch)
+{
+    if (aac.dec) esp_aac_dec_close(aac.dec);
+    aac.dec = NULL;
+    esp_aac_dec_cfg_t c = {.sample_rate = rate, .channel = ch, .bits_per_sample = 16, .no_adts_header = true, .aac_plus_enable = aac.plus};
+    return esp_aac_dec_open(&c, sizeof(c), &aac.dec) == ESP_AUDIO_ERR_OK;
+}
+
+// the next block of sound; false = the end
+static bool aac_block(void)
+{
+    mp4_track_t *t = &aac.m->audio;
+    for (int bad = 0; bad < 50 && aac.next < (int)t->n; bad++)
+    {
+        int i = aac.next++;
+        uint32_t size = t->size[i];
+        if (!size || size > 32768) continue;
+        if (size > aac.in_size)
+        {
+            uint8_t *n = heap_caps_realloc(aac.in, size + 512, MALLOC_CAP_SPIRAM);
+            if (!n) return false;
+            aac.in = n;
+            aac.in_size = size + 512;
+        }
+        if (fseek(aac.m->f, t->off[i], SEEK_SET) || fread(aac.in, 1, size, aac.m->f) != size) return false;
+        for (int again = 0; again < 2; again++)
+        {
+            esp_audio_dec_in_raw_t raw = {.buffer = aac.in, .len = size};
+            esp_audio_dec_out_frame_t out = {.buffer = (uint8_t *)aac.pcm, .len = aac.pcm_bytes};
+            esp_audio_dec_info_t di = {0};
+            esp_audio_err_t e = esp_aac_dec_decode(aac.dec, &raw, &out, &di);
+            if (e == ESP_AUDIO_ERR_BUFF_NOT_ENOUGH && !again && out.needed_size > (uint32_t)aac.pcm_bytes && out.needed_size < 200000)
+            {
+                int16_t *n = heap_caps_realloc(aac.pcm, out.needed_size, MALLOC_CAP_SPIRAM);
+                if (!n) return false;
+                aac.pcm = n;
+                aac.pcm_bytes = out.needed_size;
+                continue;
+            }
+            if (e != ESP_AUDIO_ERR_OK || !out.decoded_size || !di.channel) break;
+            aac.ch = di.channel;
+            aac.rate = di.sample_rate;
+            aac.frames = out.decoded_size / 2 / di.channel;
+            aac.pos = 0;
+            return true;
+        }
+    }
+    return false;
+}
+
+static int aac_read(int16_t *out, int max_frames)
+{
+    int done = 0;
+    while (done < max_frames)
+    {
+        if (aac.pos >= aac.frames && !aac_block()) break;
+        int n = aac.frames - aac.pos;
+        if (n > max_frames - done) n = max_frames - done;
+        const int16_t *p = aac.pcm + aac.pos * aac.ch;
+        if (aac.ch == 2) memcpy(out + done * 2, p, n * 4);
+        else for (int i = 0; i < n; i++) { out[(done + i) * 2] = p[i * aac.ch]; out[(done + i) * 2 + 1] = p[i * aac.ch + (aac.ch > 1)]; }
+        aac.pos += n;
+        done += n;
+    }
+    return done;
+}
+
+static void aac_close(void)
+{
+    if (aac.dec) esp_aac_dec_close(aac.dec);
+    mp4_close(aac.m);
+    free(aac.in);
+    free(aac.pcm);
+    memset(&aac, 0, sizeof(aac));
+}
+
+static bool aac_open(const char *path, decoder_info_t *info, char *err, int err_len)
+{
+    memset(&aac, 0, sizeof(aac));
+    aac.m = mp4_open(path, false, true, err, err_len);
+    if (!aac.m) return false;
+    mp4_track_t *t = &aac.m->audio;
+    aac.plus = t->aot == 5 || t->aot == 29;
+    aac.pcm_bytes = 2048 * 2 * 2;
+    aac.pcm = heap_caps_malloc(aac.pcm_bytes, MALLOC_CAP_INTERNAL);
+    if (!t->n || !aac.pcm || !aac_start(t->rate, t->channels) || !aac_block())
+    {
+        snprintf(err, err_len, "Can't play this sound (not AAC)");
+        aac_close();
+        return false;
+    }
+    info->sample_rate = aac.rate;
+    info->total_frames = (uint64_t)(mp4_time(t, t->n) * aac.rate);
+    info->exact_length = true;
+    strlcpy(info->title, aac.m->title, sizeof(info->title));
+    strlcpy(info->artist, aac.m->artist, sizeof(info->artist));
+    uint64_t bytes = 0;
+    for (uint32_t i = 0; i < t->n; i++) bytes += t->size[i];
+    double sec = mp4_time(t, t->n);
+    snprintf(info->info, sizeof(info->info), "AAC  %d kbps  %.1f kHz  %s", sec > 0 ? (int)(bytes * 8 / sec / 1000) : 0, aac.rate / 1000.0f,
+             aac.ch == 1 ? "Mono" : aac.ch == 2 ? "Stereo" : "Multi");
+    read_fn = aac_read;
+    close_fn = aac_close;
+    return true;
+}
+#endif
+
 // ======================================================================= MIDI
 
+#if CONFIG_IDF_TARGET_ESP32P4
+#define MIDI_RATE 32000  // (the P4 is fast enough for more detail)
+#else
 #define MIDI_RATE 24000  // TimGM6mb samples are mostly ~22 kHz; 32 kHz peaked at 98% CPU
+#endif
 #define MIDI_BLOCK 64
 #define MIDI_TAIL_MS 1500
 
@@ -481,7 +700,12 @@ bool decoder_open_path(const char *path, song_kind_t k, decoder_info_t *info, ch
     bool ok = false;
     if (kind == KIND_MP3) ok = mp3_open(path, info, err, err_len);
     else if (kind == KIND_WAV) ok = wav_open(path, info, err, err_len);
-    else ok = midi_open(path, info, err, err_len);
+    else if (kind == KIND_FLAC) ok = flac_open(path, info, err, err_len);
+#ifdef HAVE_MP4
+    else if (kind == KIND_M4A) ok = aac_open(path, info, err, err_len);
+#endif
+    else if (kind == KIND_MIDI) ok = midi_open(path, info, err, err_len);
+    else snprintf(err, err_len, "This board can't play this");
     if (!ok)
     {
         read_fn = NULL;
@@ -524,6 +748,24 @@ uint64_t decoder_seek_ms(uint32_t ms)
         if (frame >= wav.totalPCMFrameCount) frame = 0;
         return drwav_seek_to_pcm_frame(&wav, frame) ? frame : 0;
     }
+    if (read_fn == flac_read)
+    {
+        uint64_t frame = (uint64_t)ms * flac->sampleRate / 1000;
+        if (flac->totalPCMFrameCount && frame >= flac->totalPCMFrameCount) frame = 0;
+        return drflac_seek_to_pcm_frame(flac, frame) ? frame : 0;
+    }
+#ifdef HAVE_MP4
+    if (read_fn == aac_read)
+    {
+        const mp4_track_t *t = &aac.m->audio;
+        int i = mp4_at(t, ms / 1000.0);
+        if (i >= (int)t->n) i = 0;
+        esp_aac_dec_reset(aac.dec);
+        aac.next = i;
+        aac.frames = aac.pos = 0;
+        return (uint64_t)(mp4_time(t, i) * aac.rate);
+    }
+#endif
     if (read_fn == midi_read && midi_first)
     {
         // run through the song without playing notes, but keep the instruments and controls

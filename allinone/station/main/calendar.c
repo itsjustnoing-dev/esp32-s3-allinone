@@ -278,7 +278,7 @@ static void day_menu(void)
     static const char *const HINT[CAL_KINDS] = {"Mom", "Swimming lesson", "French test", "Lisa's party"};
     if (!keyboard_input(ASK[a], "It shows on this day", name, sizeof(name) - 1, HINT[a], false) || !name[0]) return;
     cal_event_t e = {.year = a == CAL_BIRTHDAY ? 0 : sy, .mon = sm, .day = sd, .kind = a};
-    strncpy(e.name, name, sizeof(e.name) - 1);
+    snprintf(e.name, sizeof(e.name), "%s", name);
     ev[nev++] = e;
     cal_save(ev, nev);
     sfx_play((const int[]){880, 60, 1175, 60, 1568, 90, 0});

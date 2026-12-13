@@ -179,7 +179,7 @@ static void fmt_time(char *out, uint32_t seconds)
 
 static uint16_t kind_color(song_kind_t k)
 {
-    return k == KIND_MP3 ? C_ACCENT : k == KIND_WAV ? C_GREEN : C_ORANGE;
+    return k == KIND_MP3 || k == KIND_M4A ? C_ACCENT : k == KIND_WAV || k == KIND_FLAC ? C_GREEN : C_ORANGE;
 }
 
 static const char *display_title(const audio_status_t *a, const song_t *s)
@@ -307,7 +307,7 @@ static void icon_wave(int x, int y, uint16_t c)
 static void icon_kind(song_kind_t k, int x, int y, uint16_t bg)
 {
     if (k == KIND_MIDI) icon_cd(x, y, bg);
-    else if (k == KIND_MP3) icon_headphones(x, y, HEX(0xFFFFFF));
+    else if (k == KIND_MP3 || k == KIND_M4A) icon_headphones(x, y, HEX(0xFFFFFF));
     else icon_wave(x, y, HEX(0xFFFFFF));
 }
 static void icon_bt(int x, int y, uint16_t c)
@@ -827,7 +827,7 @@ static void draw_videos(void)
         bool cam = !strncmp(name, "VID_", 4) || !strncmp(name, "SLOWMO_", 7) || !strncmp(name, "TIMELAPSE_", 10);
         gfx_text(84, y + 9, name, F_BOLD_S, C_WHITE, 214);
         char info[40];
-        const char *what = !strncmp(name, "SLOWMO_", 7) ? "Slow motion" : !strncmp(name, "TIMELAPSE_", 10) ? "Time-lapse" : cam ? "Camera" : "Video";
+        const char *what = !strncmp(name, "SLOWMO_", 7) ? "Slow motion" : !strncmp(name, "TIMELAPSE_", 10) ? "Time-lapse" : cam ? "Camera" : video_is_mp4(i) ? "MP4" : "Video";
         if (kb >= 1024) snprintf(info, sizeof(info), "%s  -  %.1f MB", what, kb / 1024.0f);
         else if (kb) snprintf(info, sizeof(info), "%s  -  %lu KB", what, (unsigned long)kb);
         else snprintf(info, sizeof(info), "%s", what);
@@ -982,8 +982,9 @@ static void draw_settings(void)
     else if (set_sel == SET_MONO) snprintf(info, sizeof(info), "On: you hear BOTH sides of the song on one speaker");
     else if (set_sel == SET_BT) snprintf(info, sizeof(info), "Open remote.html in Chrome, connect \"ESP32 Media Player\"");
     else if (set_sel == SET_HANDS) snprintf(info, sizeof(info), "Hand=pause  Thumb up/down=next/back  1/2 fingers=vol");
-    else snprintf(info, sizeof(info), "%d songs (%d MP3, %d WAV, %d MIDI)   %d videos", library_count(),
-                  library_count_kind(KIND_MP3), library_count_kind(KIND_WAV), library_count_kind(KIND_MIDI), video_count());
+    else snprintf(info, sizeof(info), "%d songs (%d MP3/M4A, %d WAV/FLAC, %d MIDI)   %d videos", library_count(),
+                  library_count_kind(KIND_MP3) + library_count_kind(KIND_M4A), library_count_kind(KIND_WAV) + library_count_kind(KIND_FLAC),
+                  library_count_kind(KIND_MIDI), video_count());
     gfx_rect(0, 218, SCREEN_W, 22, C_HEADER);
     gfx_text(10, 222, info, F_SMALL, C_MUTED, 300);
     draw_toast();
@@ -1257,6 +1258,13 @@ static void watch_video(int i)
     }
     if (r == VIDEO_EXIT_REQUESTED)
         exit_to_bootmenu();
+    if (video_error())
+    {
+        char t[sizeof(toast)];
+        snprintf(t, sizeof(t), "%s", video_error());
+        show_toast(t);
+        toast_until = now_ms() + 5000;   // (time to read it)
+    }
     dirty = true;
 }
 

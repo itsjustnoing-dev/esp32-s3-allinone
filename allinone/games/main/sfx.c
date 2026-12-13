@@ -14,7 +14,7 @@
 typedef struct { int freq, ms; } tone_t;
 
 static QueueHandle_t q;
-static i2s_chan_handle_t tx;
+static i2s_chan_handle_t tx, rx;
 static volatile bool enabled = true;   // (and Settings > Sound must be on: sfx_enabled)
 
 const int SFX_WIN[] = {523, 90, 659, 90, 784, 90, 1046, 220, 0};
@@ -73,18 +73,44 @@ void sfx_init(void)
     cc.dma_desc_num = 4;
     cc.dma_frame_num = 256;
     cc.auto_clear = true;
+#if CONFIG_IDF_TARGET_ESP32P4
+    i2s_new_channel(&cc, &tx, &rx);   // speaker + microphone, on the same clock
+#else
     i2s_new_channel(&cc, &tx, NULL);
+#endif
     i2s_std_config_t sc = {
         .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(RATE),
         .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
         .gpio_cfg = {.mclk = PIN_I2S_MCLK, .bclk = PIN_I2S_BCLK, .ws = PIN_I2S_LRCK, .dout = PIN_I2S_DOUT, .din = I2S_GPIO_UNUSED},
     };
     sc.clk_cfg.mclk_multiple = I2S_MCLK_MULTIPLE_256;
+#if CONFIG_IDF_TARGET_ESP32P4
+    sc.gpio_cfg.din = PIN_I2S_DIN;
     i2s_channel_init_std_mode(tx, &sc);
+    i2s_channel_init_std_mode(rx, &sc);
+#else
+    i2s_channel_init_std_mode(tx, &sc);
+#endif
     i2s_channel_enable(tx);
     sys_i2s_soft_pins(PIN_I2S_MCLK, PIN_I2S_BCLK, PIN_I2S_LRCK, PIN_I2S_DOUT);
     q = xQueueCreate(16, sizeof(tone_t));
     xTaskCreatePinnedToCore(sfx_task, "sfx", 10240, NULL, 8, NULL, 1);   // (big: Math Music works out deep formulas in here)
+}
+
+bool sfx_mic_on(bool on)
+{
+    static bool is_on;
+    if (!rx) return false;
+    if (on != is_on && (on ? i2s_channel_enable(rx) : i2s_channel_disable(rx)) != ESP_OK) return false;
+    is_on = on;
+    return true;
+}
+
+int sfx_mic_read(int16_t *stereo, int frames)
+{
+    size_t got = 0;
+    if (!rx || (i2s_channel_read(rx, stereo, frames * 4, &got, 100) != ESP_OK && !got)) return 0;
+    return got / 4;
 }
 
 void sfx_tone(int freq_hz, int ms)

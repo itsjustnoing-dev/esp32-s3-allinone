@@ -32,6 +32,6 @@ dependencies:
 direct_dependencies:
 - espressif/esp_new_jpeg
 - espressif/qrcode
-manifest_hash: 426a0e57d109f75effd1ff7b450cdb7834534c837a9b36692e9c53d9ff74cffb
+manifest_hash: 2e0ae9c4b4b6e4f2fec7f24d7168e56df9a3dd970389f0c35b7b455d05e3a3e6
 target: esp32s3
 version: 2.0.0

@@ -30,6 +30,9 @@ bool sd_mount(void)
 {
     // the SD card sits in the camera board now (talked to over the link wires)
     if (link_sd("/sd", 1200)) { sd_is_ok = true; return true; }
+#if CONFIG_IDF_TARGET_ESP32P4
+    return false;
+#else
     spi_bus_config_t bus = {
         .mosi_io_num = PIN_SD_MOSI, .miso_io_num = PIN_SD_MISO, .sclk_io_num = PIN_SD_SCK,
         .quadwp_io_num = -1, .quadhd_io_num = -1, .max_transfer_sz = 4096,
@@ -45,6 +48,7 @@ bool sd_mount(void)
     sdmmc_card_t *card;
     sd_is_ok = esp_vfs_fat_sdspi_mount("/sd", &host, &slot, &mount, &card) == ESP_OK;
     return sd_is_ok;
+#endif
 }
 
 bool sd_ok(void) { return sd_is_ok; }
@@ -60,7 +64,7 @@ static ftype_t type_of(const char *name, bool dir)
     if (!e) return T_OTHER;
     e++;
     static const char *text[] = {"txt", "md", "csv", "json", "log", "ini", "cfg", "xml", "html", "htm", "c", "h", "py", "sav", "ps1", "defaults", NULL};
-    static const char *audio[] = {"mp3", "wav", "mid", "midi", "ogg", "flac", NULL};
+    static const char *audio[] = {"mp3", "wav", "mid", "midi", "ogg", "flac", "m4a", NULL};
     static const char *image[] = {"jpg", "jpeg", "png", "gif", "bmp", NULL};
     static const char *video[] = {"mjpeg", "mp4", "avi", NULL};
     for (int i = 0; text[i]; i++) if (!strcasecmp(e, text[i])) return T_TEXT;

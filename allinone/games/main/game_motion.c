@@ -15,7 +15,14 @@ static void no_sensor_screen(const char *title)
     gfx_text(10, 5, title, F_BOLD_S, C_ORANGE, 0);
     gfx_text_center(SCREEN_W / 2, 40, "No motion sensor found", F_BOLD, C_WHITE);
     gfx_text_center(SCREEN_W / 2, 64, "Connect the MPU6050 like this:", F_SMALL, C_MUTED);
-    static const char *pins[4][2] = {{"VCC", "3V3"}, {"GND", "GND"}, {"SDA", "GPIO 38"}, {"SCL", "GPIO 48"}};
+#if CONFIG_IDF_TARGET_ESP32P4
+#define MPU_SDA_TXT "GPIO 7"
+#define MPU_SCL_TXT "GPIO 8"
+#else
+#define MPU_SDA_TXT "GPIO 38"
+#define MPU_SCL_TXT "GPIO 48"
+#endif
+    static const char *pins[4][2] = {{"VCC", "3V3"}, {"GND", "GND"}, {"SDA", MPU_SDA_TXT}, {"SCL", MPU_SCL_TXT}};
     for (int i = 0; i < 4; i++)
     {
         int y = 88 + i * 24;

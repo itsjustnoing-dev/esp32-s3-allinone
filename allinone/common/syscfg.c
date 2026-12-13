@@ -8,8 +8,12 @@
 #include "esp_cpu.h"
 #include "esp_rom_sys.h"
 #include "esp_attr.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "sdkconfig.h"
+#if CONFIG_IDF_TARGET_ESP32P4
+#include "p4.h"
+#endif
 
 static const char *const keys[SYS_COUNT] = {
     "touch", "joy", "btns", "stop", "ir", "mpu", "dht", "sound", "cam", "wifi",
@@ -32,6 +36,11 @@ unsigned sys_theme_rgb(int t) { return theme_rgb[t >= 0 && t < SYS_THEMES ? t : 
 
 int sys_default(sys_id_t id) { return id < SYS_COUNT ? defs[id] : 0; }
 
+#if CONFIG_IDF_TARGET_ESP32P4
+// the ESP32-P4-NANO: no colored LED, but its own sound chip and a power line for some pins
+void sys_board_led_off(void) { p4_board_init(); }
+void sys_i2s_soft_pins(int mck, int bck, int ws, int dout) { p4_codec_start(); }   // (every program calls this when I2S runs)
+#else
 // The little colored LED on the ESP board (a WS2812 on GPIO48, or GPIO38 on newer boards) shares its pin with the
 // motion sensor wires. The sensor's signals can switch it on by accident (white, green...). 24 "0" bits = off.
 // the 24 bits, from IRAM: running from flash, the first bit could come out too long = a "1" = the green part on
@@ -78,6 +87,7 @@ void sys_i2s_soft_pins(int mck, int bck, int ws, int dout)
     for (int i = 0; i < 4; i++)
         if (pins[i] >= 0) gpio_set_drive_capability(pins[i], GPIO_DRIVE_CAP_1);
 }
+#endif
 
 static void load(void)
 {
@@ -157,4 +167,20 @@ int sys_link_hz(void)
     static const int hz[4] = {8000000, 20000000, 26666666, 40000000};
     int s = sys_get(SYS_LINK_SPEED);
     return hz[s >= 0 && s < 4 ? s : 2];
+}
+
+static bool joy_seen;
+void sys_joy_seen(void) { joy_seen = true; }
+int sys_joy_guard(bool y_axis, int v)
+{
+    if (joy_seen) return v;
+    static int last[2] = {0, 0};
+    static int64_t since;
+    last[y_axis] = v;
+    int64_t now = esp_timer_get_time();
+    bool middle = last[0] > 1400 && last[0] < 2700 && last[1] > 1400 && last[1] < 2700;
+    if (!middle) since = 0;
+    else if (!since) since = now;
+    else if (now - since > 400000) joy_seen = true;
+    return 2048;
 }

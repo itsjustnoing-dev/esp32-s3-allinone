@@ -212,6 +212,9 @@ static void start_entry(int i) { start_part(i, entries[i].partition); }
 
 static bool mount_sd(void)
 {
+#if CONFIG_IDF_TARGET_ESP32P4
+    return link_mount_sd(SD_MOUNT);   // the SD slot on the board
+#else
     spi_bus_config_t bus = {
         .mosi_io_num = PIN_SD_MOSI, .miso_io_num = PIN_SD_MISO, .sclk_io_num = PIN_SD_SCK,
         .quadwp_io_num = -1, .quadhd_io_num = -1, .max_transfer_sz = 4096,
@@ -229,11 +232,18 @@ static bool mount_sd(void)
     if (esp_vfs_fat_sdspi_mount(SD_MOUNT, &host, &slot, &mount, &card) == ESP_OK) return true;
     spi_bus_free(SPI3_HOST);   // give the pins back (for the camera board link)
     return false;
+#endif
 }
 
 // Look for the camera board (it has the SD card now). If it isn't there, try an old SD module.
 static void start_storage(void)
 {
+#if CONFIG_IDF_TARGET_ESP32P4
+    // the ESP32-P4: the SD card sits in the board itself, the camera board is only a camera
+    sd_ok = mount_sd();
+    cam_link = link_start(300);
+    if (cam_link) link_ping(&cam_info);
+#else
     cam_link = link_start(800);
     if (cam_link)
     {
@@ -244,6 +254,7 @@ static void start_storage(void)
     link_stop();
     sd_module = sd_ok = mount_sd();
     if (!sd_module && sys_on(SYS_CAM)) link_start(0);   // keep listening: the camera board may come later
+#endif
 }
 
 // every 2 seconds: is the camera board (still) there? true = something changed on screen
@@ -257,13 +268,24 @@ static bool check_link(void)
     {
         if (!cam_link) link_call(LK_RESET, 0, NULL, 0, NULL, 0, NULL, NULL, 300);
         cam_info = info;
+#if !CONFIG_IDF_TARGET_ESP32P4
         sd_ok = link_mount_sd(SD_MOUNT) && info.sd_ok;
+#endif
     }
+#if !CONFIG_IDF_TARGET_ESP32P4
     else sd_ok = false;
+#endif
     cam_link = now;
     return changed;
 }
 
+#if CONFIG_IDF_TARGET_ESP32P4   // (only the P4 board plays these)
+#define SONG_M4A ".m4a"
+#define VIDEO_MP4 ".mp4"
+#else
+#define SONG_M4A NULL
+#define VIDEO_MP4 NULL
+#endif
 static int count_files(const char *dir, const char *ext1, const char *ext2)
 {
     DIR *d = opendir(dir);
@@ -311,7 +333,7 @@ static void draw_status_bar(const char *title)
         if (sys_get(SYS_CLOCK24)) strftime(s, sizeof(s), "%H:%M", &tm);
         else strftime(s, sizeof(s), "%I:%M %p", &tm);
     }
-    else snprintf(s, sizeof(s), "ESP32-S3");
+    else snprintf(s, sizeof(s), BOARD_NAME);
     gfx_text(8, 3, s, F_BOLDS, C_BRIGHT, 0);
     if (title) gfx_text_center(SCREEN_W / 2, 3, title, F_BOLDS, C_TEXT);
     if (sys_get(SYS_STATUSBAR) == 1) return;
@@ -571,12 +593,12 @@ static void glass_status_bar(void)
         if (sys_get(SYS_CLOCK24)) strftime(s, sizeof(s), "%H:%M", &tm);
         else strftime(s, sizeof(s), "%I:%M %p", &tm);
     }
-    else snprintf(s, sizeof(s), "ESP32-S3");
+    else snprintf(s, sizeof(s), BOARD_NAME);
     if (!phone()) gfx_text(8, 3, s, F_BOLDS, C_BRIGHT, 0);
     int x = W - 8;
     if (sd_ok) { x -= 11; gfx_rect(x, 5, 9, 11, C_TEXT); gfx_rect(x + 2, 7, 1, 3, HEX(0x202020)); gfx_rect(x + 4, 7, 1, 3, HEX(0x202020)); x -= 6; }
     if (cam_link) { x -= 16; gfx_round_rect(x, 6, 15, 10, 2, C_GREEN); gfx_rect(x + 4, 4, 6, 3, C_GREEN); gfx_circle(x + 7, 11, 2, HEX(0x202020)); x -= 6; }
-    if (phone()) gfx_text(8, 3, "ESP32-S3", F_BOLDS, C_BRIGHT, 0);
+    if (phone()) gfx_text(8, 3, BOARD_NAME, F_BOLDS, C_BRIGHT, 0);
 }
 
 static void tile(int i, int x, int y, int size, bool hl, int radius)
@@ -665,7 +687,7 @@ static void draw_home_pc(void)
     localtime_r(&t, &tm);
     char s[24];
     if (tm.tm_year + 1900 >= 2024) strftime(s, sizeof(s), sys_get(SYS_CLOCK24) ? "%H:%M" : "%I:%M %p", &tm);
-    else snprintf(s, sizeof(s), "ESP32-S3");
+    else snprintf(s, sizeof(s), BOARD_NAME);
     gfx_text(W - 8 - gfx_text_width(s, F_BOLDS), H - 19, s, F_BOLDS, C_BRIGHT, 0);
     if (sel >= 0 && !start_open) gfx_text(66, H - 18, entries[sel].subtitle, F_SMALL, C_TEXT, W - 140);
     if (start_open)
@@ -674,7 +696,7 @@ static void draw_home_pc(void)
         int mh = 196;
         wp_shade(4, H - 28 - mh, 170, mh, 60);
         gfx_rect(4, H - 28 - mh, 170, 2, accent);
-        gfx_text(12, H - 24 - mh, "ESP32-S3 all-in-one", F_BOLDS, accent, 0);
+        gfx_text(12, H - 24 - mh, BOARD_NAME " all-in-one", F_BOLDS, accent, 0);
         int per = 11, top = start_sel >= per ? start_sel - per + 1 : 0;
         for (int i = 0; i < per && top + i < vis_n; i++)
         {
@@ -793,6 +815,11 @@ static void apply_look_rotation(void)
 
 // ---------------------------------------------------------------- System Information
 
+#if CONFIG_IDF_TARGET_ESP32P4
+#define SD_WHERE "OK (slot on the board, 4 wires)"
+#else
+#define SD_WHERE "OK (in the camera board)"
+#endif
 static void show_system_info(void)
 {
     esp_chip_info_t chip;
@@ -800,13 +827,13 @@ static void show_system_info(void)
     uint32_t flash = 0;
     esp_flash_get_size(NULL, &flash);
     char l[10][64];
-    snprintf(l[0], 64, "Chip:  ESP32-S3 rev %d.%d, %d cores, 240 MHz", chip.revision / 100, chip.revision % 100, chip.cores);
+    snprintf(l[0], 64, "Chip:  " BOARD_NAME " rev %d.%d, %d cores, " BOARD_MHZ, chip.revision / 100, chip.revision % 100, chip.cores);
     snprintf(l[1], 64, "Flash: %lu MB    PSRAM: %u KB free", (unsigned long)(flash / (1024 * 1024)),
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
-    snprintf(l[2], 64, "SD card: %s", !sd_ok ? "not found" : sd_module ? "OK (SD module)" : "OK (in the camera board)");
+    snprintf(l[2], 64, "SD card: %s", !sd_ok ? "not found" : sd_module ? "OK (SD module)" : SD_WHERE);
     int wads = sd_ok ? count_files("/sd/roms/doom", ".wad", NULL) : 0;
-    int songs = sd_ok ? count_files("/sd/songs", ".mp3", ".wav") + count_files("/sd/songs", ".mid", ".midi") : 0;
-    int vids = sd_ok ? count_files("/sd/videos", ".mjpeg", NULL) : 0;
+    int songs = sd_ok ? count_files("/sd/songs", ".mp3", ".wav") + count_files("/sd/songs", ".mid", ".midi") + count_files("/sd/songs", ".flac", SONG_M4A) : 0;
+    int vids = sd_ok ? count_files("/sd/videos", ".mjpeg", VIDEO_MP4) : 0;
     int pics = sd_ok ? count_files("/sd/pictures/camera", ".jpg", NULL) : 0;
     snprintf(l[3], 64, "Songs %d   Videos %d   Photos %d   WADs %d", songs, vids, pics, wads);
     if (cam_link)
@@ -861,8 +888,7 @@ static const row_t rows[] = {
     {R_ACTION, "Calibrate the touch screen", A_TOUCH_SETUP},
     {R_TOGGLE, "Joystick", SYS_JOY},
     {R_TOGGLE, "Buttons B, C, MENU, MODE", SYS_BTNS},
-    {R_TOGGLE, "A button (GPIO3)", SYS_STOP},
-    {R_TOGGLE, "IR remote", SYS_IR},
+    {R_TOGGLE, TXT_A_BUTTON, SYS_STOP},
     {R_HEAD, "Start & lock", 0xF08A24},
     {R_TOGGLE, "Start-up screen (logo)", SYS_SPLASH},
     {R_TOGGLE, "Start-up sound", SYS_BOOTSOUND},
@@ -974,7 +1000,7 @@ static const char *row_help(const row_t *r)
     return NULL;
 }
 
-static bool is_input(int id) { return id == SYS_TOUCH || id == SYS_JOY || id == SYS_BTNS || id == SYS_STOP || id == SYS_IR; }
+static bool is_input(int id) { return id == SYS_TOUCH || id == SYS_JOY || id == SYS_BTNS || id == SYS_STOP; }
 
 static bool selectable(int i) { return rows[i].type != R_HEAD && rows[i].type != R_TEXT; }
 

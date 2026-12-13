@@ -1,6 +1,12 @@
 // Jokes: kid-friendly jokes, riddles and fun facts. Click shows the answer, right = next one,
 // up / down = another kind (Jokes, Riddles, Fun facts), B = back. Tap the screen works too.
 #include "jokes.h"
+#include "syscfg.h"
+#if CONFIG_IDF_TARGET_ESP32P4
+#define BOARD_MIL "400"
+#else
+#define BOARD_MIL "240"
+#endif
 #include "board.h"
 #include "gfx.h"
 #include "input.h"
@@ -121,7 +127,7 @@ static const joke_t FACTS[] = {
     {"A day on Venus is...", "...longer than a year on Venus!"},
     {"Bananas are berries, but...", "...strawberries are not!"},
     {"Sharks are older than...", "...trees! Sharks: 400 million years, trees: 350."},
-    {"Your ESP32-S3 chip runs...", "...240 million steps every second!"},
+    {"Your " BOARD_NAME " chip runs...", "..." BOARD_MIL " million steps every second!"},
     {"Cows have...", "...best friends and get stressed when apart."},
     {"A group of flamingos is called...", "...a flamboyance!"},
     {"The Eiffel Tower grows...", "...about 15 cm taller in summer (hot metal expands)."},

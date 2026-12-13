@@ -5,9 +5,11 @@
 #include "syscfg.h"
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <strings.h>
 #include <dirent.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -22,6 +24,11 @@
 #include "esp_log.h"
 #include "esp_vfs.h"
 
+#if CONFIG_IDF_TARGET_ESP32P4
+#include "driver/uart.h"
+#include "board_p4.h"
+#include "p4.h"
+#else
 #define PIN_LK_SCK   8
 #define PIN_LK_MOSI  15
 #define PIN_LK_MISO  46
@@ -29,16 +36,24 @@
 #define LK_HOST      SPI3_HOST
 #define LK_HZ_DEFAULT 26666666          // speed of the wires: 26.7 MHz tested OK (0 errors, 1.4 MB/s). link_set_hz changes it
 
+#endif
+
 #ifndef LK_REARM_US
 #define LK_REARM_US 150
 #endif
 static const char *TAG = "link";
+#if !CONFIG_IDF_TARGET_ESP32P4
 static spi_device_handle_t dev;
+#endif
 static uint8_t *txb, *rxb;
 static SemaphoreHandle_t lock;
 static uint16_t seq;
 static bool started, alive;
+#if CONFIG_IDF_TARGET_ESP32P4
+static int link_hz = CAM_BAUD;
+#else
 static int link_hz = LK_HZ_DEFAULT;
+#endif
 int lk_debug = 0;
 uint32_t lk_st_calls, lk_st_peek, lk_st_notready, lk_st_stale, lk_st_bad, lk_st_resend, lk_st_fail;
 
@@ -52,6 +67,71 @@ static uint32_t frame_crc(uint8_t *f, int len)
     return c;
 }
 
+#if CONFIG_IDF_TARGET_ESP32P4
+// ------------------------------------------------------------------ 2 wires: a fast serial line
+#define LK_UART UART_NUM_1
+
+// read exactly n bytes; false = they didn't come in time
+static bool rx_bytes(uint8_t *p, int n, int64_t until)
+{
+    while (n > 0)
+    {
+        int64_t left = until - esp_timer_get_time();
+        if (left <= 0) return false;
+        int got = uart_read_bytes(LK_UART, p, n, pdMS_TO_TICKS(left / 1000 + 1));
+        if (got <= 0) return false;
+        p += got; n -= got;
+    }
+    return true;
+}
+
+int link_call(uint8_t cmd, int32_t arg, const void *data, int len, void *out, int out_max,
+              int *out_len, int32_t *out_arg, int timeout_ms)
+{
+    if (!started || len > LK_MAX_DATA) return -1;
+    xSemaphoreTake(lock, portMAX_DELAY);
+    uint16_t my = ++seq;
+    if (my == 0) my = ++seq;
+    int result = -1;
+    int64_t give_up = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
+    lk_st_calls++;
+    for (int attempt = 0; attempt < 3 && result < 0 && esp_timer_get_time() < give_up; attempt++)
+    {
+        if (attempt) lk_st_resend++;
+        uart_flush_input(LK_UART);
+        lk_hdr_t *h = (lk_hdr_t *)txb;
+        memset(h, 0, LK_HDR);
+        h->magic = LK_MAGIC_REQ; h->cmd = cmd; h->seq = my; h->len = len; h->arg = arg;
+        if (len) memcpy(txb + LK_HDR, data, len);
+        h->crc = frame_crc(txb, len);
+        uart_write_bytes(LK_UART, txb, LK_HDR + len);
+        // look for the start of the answer, then read all of it
+        lk_hdr_t *r = (lk_hdr_t *)rxb;
+        while (result < 0)
+        {
+            if (!rx_bytes(rxb, 2, give_up)) { attempt = 99; break; }
+            for (int skipped = 0; r->magic != LK_MAGIC_RESP && skipped < 2 * LK_FRAME; skipped++)
+            {
+                rxb[0] = rxb[1];
+                if (!rx_bytes(rxb + 1, 1, give_up)) break;
+            }
+            int64_t soon = esp_timer_get_time() + 60000;      // the rest follows right away
+            if (r->magic != LK_MAGIC_RESP || !rx_bytes(rxb + 2, LK_HDR - 2, soon) || r->len > LK_MAX_DATA ||
+                !rx_bytes(rxb + LK_HDR, r->len, soon) || frame_crc(rxb, r->len) != r->crc) { lk_st_bad++; break; }   // scrambled: ask again
+            if (r->seq != my) { lk_st_stale++; continue; }    // an old answer: the right one comes next
+            int got = r->len < out_max ? r->len : out_max;
+            if (out && got) memcpy(out, rxb + LK_HDR, got);
+            if (out_len) *out_len = got;
+            if (out_arg) *out_arg = r->arg;
+            result = r->status;
+        }
+    }
+    alive = result >= 0;
+    if (result < 0) lk_st_fail++;
+    xSemaphoreGive(lock);
+    return result;
+}
+#else
 // clock one frame out (tx_len bytes) while reading the same number of bytes back
 static void xfer(int nbytes)
 {
@@ -135,6 +215,7 @@ int link_call(uint8_t cmd, int32_t arg, const void *data, int len, void *out, in
     xSemaphoreGive(lock);
     return result;
 }
+#endif
 
 bool link_ping(lk_info_t *info)
 {
@@ -153,6 +234,9 @@ int link_get_hz(void) { return link_hz; }
 // change the speed of the wires (e.g. 8, 20, 26, 40 MHz). Works before or after link_start.
 bool link_set_hz(int hz)
 {
+#if CONFIG_IDF_TARGET_ESP32P4
+    return true;    // (the 2 wires have one speed)
+#else
     link_hz = hz;
     if (!started) return true;
     xSemaphoreTake(lock, portMAX_DELAY);
@@ -164,6 +248,7 @@ bool link_set_hz(int hz)
     bool ok = spi_bus_add_device(LK_HOST, &dc, &dev) == ESP_OK;
     xSemaphoreGive(lock);
     return ok;
+#endif
 }
 
 bool link_start(int wait_ms)
@@ -171,6 +256,18 @@ bool link_start(int wait_ms)
     if (!sys_on(SYS_CAM)) return false;     // switched off in Settings
     if (!started)
     {
+#if CONFIG_IDF_TARGET_ESP32P4
+        uart_config_t uc = {
+            .baud_rate = CAM_BAUD, .data_bits = UART_DATA_8_BITS, .parity = UART_PARITY_DISABLE, .stop_bits = UART_STOP_BITS_1,
+            .flow_ctrl = UART_HW_FLOWCTRL_DISABLE, .source_clk = UART_SCLK_DEFAULT,
+        };
+        if (uart_driver_install(LK_UART, 4 * LK_FRAME, 0, 0, NULL, 0) != ESP_OK) return false;
+        uart_param_config(LK_UART, &uc);
+        uart_set_pin(LK_UART, PIN_CAM_TX, PIN_CAM_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+        gpio_set_pull_mode(PIN_CAM_RX, GPIO_PULLUP_ONLY);    // nothing connected = quiet
+        txb = malloc(LK_FRAME);
+        rxb = malloc(LK_FRAME);
+#else
         link_hz = sys_link_hz();
         spi_bus_config_t bus = {
             .mosi_io_num = PIN_LK_MOSI, .miso_io_num = PIN_LK_MISO, .sclk_io_num = PIN_LK_SCK,
@@ -185,6 +282,7 @@ bool link_start(int wait_ms)
         if (spi_bus_add_device(LK_HOST, &dc, &dev) != ESP_OK) { spi_bus_free(LK_HOST); return false; }
         txb = heap_caps_malloc(LK_FRAME, MALLOC_CAP_DMA);
         rxb = heap_caps_malloc(LK_FRAME, MALLOC_CAP_DMA);
+#endif
         if (!lock) lock = xSemaphoreCreateMutex();
         seq = (uint16_t)esp_random();
         started = true;
@@ -210,23 +308,20 @@ bool link_start(int wait_ms)
 void link_stop(void)
 {
     if (!started) return;
+#if CONFIG_IDF_TARGET_ESP32P4
+    uart_driver_delete(LK_UART);
+#else
     spi_bus_remove_device(dev);
     spi_bus_free(LK_HOST);
+#endif
     free(txb); free(rxb);
     txb = rxb = NULL;
     started = alive = false;
 }
 
-bool link_photo(char *path_out, int path_size)
-{
-    char p[128] = {0};
-    int n = 0;
-    if (link_call(LK_PHOTO, 0, NULL, 0, p, sizeof(p) - 1, &n, NULL, 6000) != 0) return false;
-    p[n < (int)sizeof(p) ? n : (int)sizeof(p) - 1] = 0;
-    if (path_out) snprintf(path_out, path_size, "/sd%s", p);
-    return true;
-}
+bool link_photo(char *path_out, int path_size) { return link_photo_size(-1, path_out, path_size); }
 
+#if !CONFIG_IDF_TARGET_ESP32P4
 // ------------------------------------------------------------------ "/sd" over the link
 
 static int fail(int st) { errno = st > 0 ? st : EIO; return -1; }
@@ -418,15 +513,23 @@ bool link_mount_sd(const char *mount_point)
     return done;
 }
 
+#endif
+
 // For the apps: use the camera board's SD card as "/sd".
 // true = ready. false = no camera board (its pins are free again, so an old SD module can be tried)
 // or the camera board has no working SD card.
 bool link_sd(const char *mount_point, int wait_ms)
 {
+#if CONFIG_IDF_TARGET_ESP32P4
+    bool ok = p4_sd_mount(mount_point);   // the SD slot on the board itself
+    link_start(0);                         // (and look for the camera)
+    return ok;
+#else
     if (!link_start(wait_ms)) { link_stop(); return false; }
     lk_info_t info;
     bool card = link_ping(&info) && info.sd_ok;
     return link_mount_sd(mount_point) && card;
+#endif
 }
 
 // ------------------------------------------------------------------ camera
@@ -459,6 +562,7 @@ bool link_cam_set(int what, int value)
     return link_call(LK_CAM_SET, what, &v, 4, NULL, 0, NULL, NULL, 800) == 0;
 }
 
+#if !CONFIG_IDF_TARGET_ESP32P4
 bool link_photo_size(int size, char *path_out, int path_size)
 {
     char p[128] = {0};
@@ -488,6 +592,8 @@ bool link_rec_stop(lk_rec_t *out)
     return true;
 }
 
+#endif
+
 bool link_ai_set(int mode)
 {
     return link_call(LK_AI_SET, mode, NULL, 0, NULL, 0, NULL, NULL, 800) == 0;
@@ -500,6 +606,7 @@ bool link_ai_result(lk_ai_t *out)
     return link_call(LK_AI_RESULT, 0, NULL, 0, out, sizeof(*out), &n, NULL, 500) == 0 && n >= 8;
 }
 
+#if !CONFIG_IDF_TARGET_ESP32P4
 bool link_rec_status(lk_rec_t *out)
 {
     lk_rec_t r;
@@ -508,3 +615,155 @@ bool link_rec_status(lk_rec_t *out)
     if (out) *out = r;
     return true;
 }
+#endif
+
+#if CONFIG_IDF_TARGET_ESP32P4
+// ------------------------------------------------------------------ photos + videos, saved on the P4's own SD card
+
+bool link_mount_sd(const char *mount_point) { return p4_sd_mount(mount_point); }
+
+// the next free number in a folder: IMG_0007.jpg -> 8
+static int next_number(const char *dir, const char *prefix)
+{
+    int top = 0, pl = strlen(prefix);
+    DIR *d = opendir(dir);
+    if (!d) return 1;
+    struct dirent *e;
+    while ((e = readdir(d)))
+        if (strncasecmp(e->d_name, prefix, pl) == 0 && atoi(e->d_name + pl) > top) top = atoi(e->d_name + pl);
+    closedir(d);
+    return top + 1;
+}
+
+// size -1 = the size chosen in the camera settings
+bool link_photo_size(int size, char *path_out, int path_size)
+{
+    lk_frame_t fi;
+    int n = 0;
+    if (link_call(LK_PHOTO_RAM, size, NULL, 0, &fi, sizeof(fi), &n, NULL, 8000) != 0 || n < (int)sizeof(fi) || !fi.size) return false;
+    uint8_t *jpg = heap_caps_malloc(fi.size, MALLOC_CAP_SPIRAM);
+    if (!jpg) return false;
+    uint32_t got = 0;
+    while (got < fi.size)
+    {
+        int part = 0, want = fi.size - got > LK_MAX_DATA ? LK_MAX_DATA : fi.size - got;
+        if (link_call(LK_CAM_CHUNK, got, NULL, 0, jpg + got, want, &part, NULL, 1000) != 0 || part <= 0) break;
+        got += part;
+    }
+    bool ok = false;
+    if (got == fi.size)
+    {
+        char path[64];
+        mkdir("/sd/pictures", 0777);
+        mkdir("/sd/pictures/camera", 0777);
+        snprintf(path, sizeof(path), "/sd/pictures/camera/IMG_%04d.jpg", next_number("/sd/pictures/camera", "IMG_"));
+        FILE *f = fopen(path, "wb");
+        if (f)
+        {
+            ok = fwrite(jpg, 1, got, f) == got;
+            if (fclose(f) != 0) ok = false;
+            if (ok && path_out) snprintf(path_out, path_size, "%s", path);
+        }
+    }
+    free(jpg);
+    return ok;
+}
+
+// Videos: a task fetches the live pictures and writes them to the card one after the other (.mjpeg)
+#define REC_MAX (80 * 1024)
+static lk_rec_t rec;
+static int64_t rec_t0;
+static int rec_interval;                 // time-lapse: ms between two pictures
+static volatile bool rec_on, rec_busy;
+
+static void rec_task(void *arg)
+{
+    FILE *f = arg;
+    uint8_t *jpg = heap_caps_malloc(REC_MAX, MALLOC_CAP_SPIRAM);
+    uint32_t num = 0;
+    int64_t due = esp_timer_get_time();
+    while (rec_on && jpg)
+    {
+        int64_t now = esp_timer_get_time();
+        if (rec.mode == LKR_TIMELAPSE && now < due) { vTaskDelay(pdMS_TO_TICKS(10)); continue; }
+        int n = link_cam_frame(jpg, REC_MAX, &num, NULL);
+        if (n <= 0) { vTaskDelay(pdMS_TO_TICKS(5)); continue; }
+        now = esp_timer_get_time();
+        int copies = 1;
+        if (rec.mode == LKR_TIMELAPSE) due += rec_interval * 1000LL;
+        else if (rec.mode == LKR_VIDEO)
+        {
+            // the Media Player plays 24 pictures per second: write exactly that many
+            if (now - due > 500000) due = now;
+            for (copies = 0; now >= due && copies < 3; copies++) due += 1000000 / 24;
+        }
+        bool full = false;
+        for (int i = 0; i < copies && !full; i++)
+        {
+            full = fwrite(jpg, 1, n, f) != (size_t)n;
+            if (!full) { rec.frames++; rec.bytes += n; }
+        }
+        if (full) { ESP_LOGW(TAG, "video: the card is full"); break; }
+    }
+    fclose(f);
+    free(jpg);
+    rec_on = false;
+    rec_busy = false;
+    vTaskDelete(NULL);
+}
+
+bool link_rec_start(int mode, int interval_ms, char *path_out, int path_size)
+{
+    if (rec_busy) return false;
+    const char *prefix = mode == LKR_SLOWMO ? "SLOWMO_" : mode == LKR_TIMELAPSE ? "TIMELAPSE_" : "VID_";
+    char path[64];
+    mkdir("/sd/videos", 0777);
+    memset(&rec, 0, sizeof(rec));
+    snprintf(rec.path, sizeof(rec.path), "/videos/%s%04d.mjpeg", prefix, next_number("/sd/videos", prefix));
+    snprintf(path, sizeof(path), "/sd%s", rec.path);
+    FILE *f = fopen(path, "wb");
+    if (!f) return false;
+    setvbuf(f, NULL, _IOFBF, 32 * 1024);
+    rec.mode = mode;
+    rec_interval = interval_ms < 100 ? 100 : interval_ms;
+    rec_t0 = esp_timer_get_time();
+    rec_on = rec_busy = true;
+    if (xTaskCreatePinnedToCore(rec_task, "rec", 6144, f, 6, NULL, 0) != pdPASS)
+    {
+        rec_on = rec_busy = false;
+        rec.mode = LKR_NONE;
+        fclose(f);
+        return false;
+    }
+    if (path_out) snprintf(path_out, path_size, "%s", path);
+    return true;
+}
+
+bool link_rec_status(lk_rec_t *out)
+{
+    if (!rec_busy) rec.mode = LKR_NONE;       // (stopped by itself: the card is full)
+    if (rec.mode) rec.ms = (esp_timer_get_time() - rec_t0) / 1000;
+    if (out) *out = rec;
+    return true;
+}
+
+bool link_rec_stop(lk_rec_t *out)
+{
+    int mode = rec.mode;
+    link_rec_status(out);
+    if (!mode) return true;
+    rec_on = false;
+    for (int i = 0; i < 300 && rec_busy; i++) vTaskDelay(pdMS_TO_TICKS(10));
+    if (out) { out->frames = rec.frames; out->bytes = rec.bytes; }
+    if (mode == LKR_SLOWMO && rec.frames)
+    {
+        // slow motion: tell the Media Player to play it at 10 pictures per second
+        char path[64];
+        snprintf(path, sizeof(path), "/sd%s", rec.path);
+        char *dot = strrchr(path, '.');
+        if (dot) { strcpy(dot, ".fps"); FILE *f = fopen(path, "w"); if (f) { fputs("10\n", f); fclose(f); } }
+    }
+    rec.mode = LKR_NONE;
+    return true;
+}
+#endif

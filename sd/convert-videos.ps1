@@ -1,10 +1,12 @@
 # Turns your videos into what the ESP32 Media Player plays (Windows; double-click "Convert videos (Windows).bat").
-#   VIDEO-IN\anything.mp4   ->   videos\anything.mjpeg  (320x240 picture, 24 per second)
-#                                videos\anything.mp3    (the sound)
+#   The ESP32-P4 board:   VIDEO-IN\anything.mkv  ->  videos\anything.mp4    (H.264 picture + AAC sound, one small file)
+#   The old S3 board:     ... -Old                ->  videos\anything.mjpeg  (320x240 picture, 24 per second)
+#   ("Convert videos - OLD board (Windows).bat")      videos\anything.mp3    (the sound)
 # Works in this folder on the PC AND copied onto the SD card itself (then the results go straight to \videos).
 # Videos that were already converted (and didn't change) are skipped.
 param(
     [int]$Quality = 6,   # 2 = best picture / bigger files ... 10 = smaller files
+    [switch]$Old,        # for the old ESP32-S3 board: .mjpeg + .mp3
     [switch]$NoPause     # don't wait for Enter at the end (when "Get video from link" runs it)
 )
 function Pause-End { if (-not $NoPause) { Read-Host "Press Enter to close" | Out-Null } }
@@ -54,7 +56,7 @@ $i = 0; $made = 0; $skipped = 0
 foreach ($v in $videos) {
     $i++
     $name = $v.BaseName
-    $picture = Join-Path $outDir "$name.mjpeg"
+    $picture = Join-Path $outDir "$name.$(if ($Old) { 'mjpeg' } else { 'mp4' })"
     $sound = Join-Path $outDir "$name.mp3"
     if ((Test-Path $picture) -and (Get-Item $picture).LastWriteTime -gt $v.LastWriteTime) {
         Write-Host "[$i/$($videos.Count)] $name  (already done)" -ForegroundColor DarkGray
@@ -62,6 +64,24 @@ foreach ($v in $videos) {
         continue
     }
     Write-Host "[$i/$($videos.Count)] $name" -ForegroundColor Cyan
+
+    if (-not $Old) {
+        # H.264 "baseline" = the kind the ESP32-P4 can play. As big as fits the 320x240 screen, at most 30 per second,
+        # a complete picture every 2 seconds (so jumping in the video is quick).
+        $tmp = Join-Path $outDir "$name.part"
+        & $ffmpeg -hide_banner -loglevel error -stats -y -i $v.FullName -map 0:v:0 -map 0:a:0? -fpsmax 30 `
+            -vf "scale=320:240:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos" `
+            -c:v libx264 -profile:v baseline -pix_fmt yuv420p -preset slow -crf ($Quality + 14) -maxrate 2500k -bufsize 2500k `
+            -force_key_frames "expr:gte(t,n_forced*2)" -c:a aac -b:a 160k -ar 44100 -ac 2 -movflags +faststart -f mp4 $tmp
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $tmp)) {
+            Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue   # (a half finished file)
+            Write-Host "  that didn't work" -ForegroundColor Red; continue
+        }
+        Move-Item -LiteralPath $tmp -Destination $picture -Force
+        Write-Host "  done, $([math]::Round((Get-Item -LiteralPath $picture).Length / 1MB, 1)) MB" -ForegroundColor Green
+        $made++
+        continue
+    }
 
     # picture: fit inside 320x240 keeping the shape, black bars where needed
     & $ffmpeg -hide_banner -loglevel error -stats -y -i $v.FullName -an `

@@ -14,7 +14,7 @@ folders = [
     ("Games and Studio", os.path.join(allinone, "games")),
     ("Weather Station", os.path.join(allinone, "station")),
     ("Media Player", os.path.join(esp, "music")),
-    ("Shared (IR remote)", os.path.join(allinone, "common")),
+    ("Shared", os.path.join(allinone, "common")),
 ]
 exts = (".c", ".h", ".txt", ".csv", ".py", ".ps1", ".defaults", ".md")
 skip_dirs = {"build", "fonts", "lib", "managed_components", ".git", "__pycache__"}

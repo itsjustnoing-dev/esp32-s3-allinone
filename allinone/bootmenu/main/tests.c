@@ -1,6 +1,6 @@
 // Settings > Tests: little programs that check every part of the device.
 //   Pin check (which wires are connected), Screen colors, Buttons, Joystick, Touch screen (draw / tap the dots), Sound,
-//   Sound lab (a tone you choose + sound effects), Emoji, SD card, Camera, IR remote,
+//   Sound lab (a tone you choose + sound effects), Emoji, SD card, Camera,
 //   Motion sensor, Temperature sensor
 // Inside a test: B = back (in the button test: tap the top left corner, it checks B too).
 #include "tests.h"
@@ -8,7 +8,6 @@
 #include "gfx.h"
 #include "input.h"
 #include "touch.h"
-#include "ir.h"
 #include "link.h"
 #include "syscfg.h"
 #include "devtest.h"
@@ -518,7 +517,7 @@ static void test_sound(void)
     {
         gfx_text_center(SCREEN_W / 2, 80, heard == 0 ? "No sound..." : "No answer", F_BOLD, C_ORANGE);
         gfx_text_center(SCREEN_W / 2, 108, "Check: Settings > Speaker is on,", F_SMALL, C_TEXT);
-        gfx_text_center(SCREEN_W / 2, 124, "the ES7148 wires (7, 4, 5, 6),", F_SMALL, C_TEXT);
+        gfx_text_center(SCREEN_W / 2, 124, TXT_SOUND_CHECK, F_SMALL, C_TEXT);
         gfx_text_center(SCREEN_W / 2, 140, "the amplifier power and the speaker.", F_SMALL, C_TEXT);
     }
     lcd_flush();
@@ -1243,43 +1242,6 @@ out:
     wait_release();
 }
 
-// ------------------------------------------------------------------ IR remote
-
-static void test_ir(void)
-{
-    wait_release();
-    ir_init();
-    int count = 0;
-    char last[24] = "-";
-    uint32_t code = 0;
-    int64_t flash = 0;
-    while (!want_back())
-    {
-        bool rep;
-        ir_key_t k = ir_get(&rep);
-        if (k != IR_NONE && !rep)
-        {
-            count++;
-            snprintf(last, sizeof(last), "%s", ir_name(k));
-            code = ir_last_code();
-            flash = ms() + 300;
-        }
-        gfx_clear(C_BG);
-        header("IR remote test", "point the remote here, press its buttons   C = back");
-        bool lit = ms() < flash;
-        gfx_circle(SCREEN_W / 2, 74, 26, lit ? HEX(0xFF3B3B) : C_CARD2);
-        gfx_circle(SCREEN_W / 2, 74, 10, lit ? HEX(0xFFD0D0) : C_CARD);
-        gfx_text_center(SCREEN_W / 2, 112, "Last button", F_SMALL, C_DIM);
-        gfx_text_big(SCREEN_W / 2 - gfx_text_width(last, F_BOLD), 130, last, F_BOLD, count ? acc : C_DIM, 2);
-        char t[48];
-        snprintf(t, sizeof(t), "code 0x%06lX   %d buttons received", (unsigned long)code, count);
-        gfx_text_center(SCREEN_W / 2, 176, t, F_SMALL, C_TEXT);
-        if (!sys_on(SYS_IR)) gfx_text_center(SCREEN_W / 2, 198, "(IR remote is off in Settings: shown anyway)", F_SMALL, C_ORANGE);
-        lcd_flush();
-        pause_ms(15);
-    }
-}
-
 // ------------------------------------------------------------------ motion sensor
 
 static void test_motion(void)
@@ -1295,7 +1257,7 @@ static void test_motion(void)
         if (!ok || !mpu_present())
         {
             gfx_text_center(SCREEN_W / 2, 80, "No motion sensor found", F_BOLD, C_ORANGE);
-            gfx_text_center(SCREEN_W / 2, 106, "MPU6050: SDA = GPIO38, SCL = GPIO48, 3V3, GND", F_SMALL, C_TEXT);
+            gfx_text_center(SCREEN_W / 2, 106, TXT_MPU_PINS, F_SMALL, C_TEXT);
         }
         else
         {
@@ -1353,7 +1315,7 @@ static void test_temp(void)
         else if (dht_missing())
         {
             gfx_text_center(SCREEN_W / 2, 80, "No temperature sensor", F_BOLD, C_ORANGE);
-            gfx_text_center(SCREEN_W / 2, 106, "DHT11 data = GPIO47 (+ 10k to 3V3), 3V3, GND", F_SMALL, C_TEXT);
+            gfx_text_center(SCREEN_W / 2, 106, "DHT11 data = " TXT_DHT_PIN ", 3V3, GND", F_SMALL, C_TEXT);
         }
         else
             gfx_text_center(SCREEN_W / 2, 100, "Reading...", F_BOLD, C_TEXT);
@@ -1372,6 +1334,23 @@ static void test_temp(void)
 enum { PK_SCREEN, PK_WIRE, PK_BUTTON, PK_PULLUP, PK_ADC, PK_LINK, PK_TOUCH };
 typedef struct { int8_t pin; const char *part, *name; uint8_t kind; } pin_t;
 static const pin_t PINS[] = {
+#if CONFIG_IDF_TARGET_ESP32P4
+    {-1, "Screen", "SCK MOSI CS DC RST", PK_SCREEN},
+    {PIN_LCD_MISO, "Screen/touch", "MISO", PK_TOUCH},
+    {PIN_TOUCH_CS, "Touch", "T_CS", PK_TOUCH},
+    {20, "Joystick", "VRx", PK_ADC},
+    {21, "Joystick", "VRy", PK_ADC},
+    {PIN_JOY_SW, "Joystick", "SW (click)", PK_BUTTON},
+    {PIN_BTN_STOP, "Button", "A", PK_BUTTON},
+    {PIN_BTN_A, "Button", "B", PK_BUTTON},
+    {PIN_BTN_B, "Button", "C", PK_BUTTON},
+    {PIN_BTN_START, "Button", "MENU", PK_BUTTON},
+    {PIN_BTN_SELECT, "Button", "MODE", PK_BUTTON},
+    {PIN_DHT, "Temp sensor", "DATA", PK_WIRE},      // (the board itself holds this line up)
+    {PIN_CAM_TX, "Camera board", "to its GPIO21", PK_LINK},
+    {PIN_CAM_RX, "Camera board", "to its GPIO47", PK_LINK},
+};
+#else
     {-1, "Screen", "SCK MOSI CS DC RST", PK_SCREEN},
     {13, "Screen/touch", "MISO", PK_TOUCH},
     {16, "Touch", "T_CS", PK_TOUCH},
@@ -1391,13 +1370,27 @@ static const pin_t PINS[] = {
     {40, "Button", "C", PK_BUTTON},
     {41, "Button", "MENU", PK_BUTTON},
     {42, "Button", "MODE", PK_BUTTON},
-    {17, "IR receiver", "OUT", PK_PULLUP},
     {38, "Motion sensor", "SDA", PK_PULLUP},
     {48, "Motion sensor", "SCL", PK_PULLUP},
     {47, "Temp sensor", "DATA", PK_PULLUP},
 };
+#endif
 #define PIN_N (int)(sizeof(PINS) / sizeof(PINS[0]))
+#if CONFIG_IDF_TARGET_ESP32P4
+// Every free pin of the P4 board has its own job or its own length of copper, so instead of one bare pin to compare
+// with there is a list: how many ns each pin needs with nothing attached (measured on this board).
+static int bare_ns(int pin)
+{
+    static const int16_t B[][2] = {{24, 443}, {25, 480}, {46, 705}, {47, 700}, {48, 710}, {26, 480}, {20, 525}, {21, 525},
+                                   {2, 420}, {3, 420}, {PIN_TOUCH_CS, 458}};
+    for (int i = 0; i < (int)(sizeof(B) / sizeof(B[0])); i++) if (B[i][0] == pin) return B[i][1];
+    return 480;
+}
+#define REF_OF(pin) bare_ns(pin)
+#else
+#define REF_OF(pin) ref
 #define REF_PIN 45            // a pin nothing is wired to: how fast a bare pin charges
+#endif
 
 enum { ST_OK, ST_MAYBE, ST_NONE, ST_LOW, ST_INFO };
 typedef struct { uint8_t st; char txt[18]; const char *why; } pin_res_t;
@@ -1481,6 +1474,7 @@ static void test_pins(void)
     for (int i = 0; i < 12; i++) { input_joy_raw(&jx[i], &jy[i]); pause_ms(5); }
 
     // 2. the bare pin, to compare with
+#if !CONFIG_IDF_TARGET_ESP32P4
     level_with(REF_PIN, false);
     int ref = (charge_ns(REF_PIN, true) + charge_ns(REF_PIN, false)) / 2;
     gpio_reset_pin(REF_PIN);
@@ -1488,6 +1482,7 @@ static void test_pins(void)
     gpio_reset_pin(REF_PIN);
     printf("pincheck: bare pin GPIO%d charges in %d ns; link %d, touch %d\n", REF_PIN, ref,
            link_ok, touch_v);
+#endif
 
     for (int i = 0; i < PIN_N; i++)
     {
@@ -1496,7 +1491,7 @@ static void test_pins(void)
         if (p->kind == PK_SCREEN) { set_res(i, ST_OK, "working", "You can read this, so the screen wires are fine."); continue; }
         if (p->kind == PK_ADC)
         {
-            int *v = p->pin == 1 ? jx : jy, lo = 4095, hi = 0, sum = 0;
+            int *v = p->name[2] == 'x' ? jx : jy, lo = 4095, hi = 0, sum = 0;
             for (int k = 0; k < 12; k++) { lo = v[k] < lo ? v[k] : lo; hi = v[k] > hi ? v[k] : hi; sum += v[k]; }
             int avg = sum / 12;
             printf("pincheck: GPIO%d %s %s: adc %d..%d\n", p->pin, p->part, p->name, lo, hi);
@@ -1523,6 +1518,10 @@ static void test_pins(void)
                p->name, up, down, rise, fall);
         if (up && down)
         {
+#if CONFIG_IDF_TARGET_ESP32P4
+            if (p->pin == PIN_DHT) set_res(i, ST_INFO, "see Temp test", "The board itself holds this line up, so use the Temperature test for this wire.");
+            else
+#endif
             if (p->kind == PK_PULLUP) set_res(i, ST_OK, "connected", "The part holds the line high, like it should.");
             else set_res(i, ST_MAYBE, "held HIGH", "Something holds it at 3.3 V (a pull-up resistor, or touching 3V3?)");
         }
@@ -1533,7 +1532,7 @@ static void test_pins(void)
         }
         else if (up && !down)
         {
-            int pct = t * 100 / ref;   // compared with the bare pin
+            int pct = t * 100 / REF_OF(p->pin);   // compared with the bare pin
             if (p->kind == PK_PULLUP && fall > rise * 16 / 10)
                 set_res(i, ST_OK, "connected", "The part holds the line up a little, like it should.");
             else if (pct >= 120)
@@ -1545,7 +1544,7 @@ static void test_pins(void)
             else set_res(i, ST_NONE, "nothing found", "Nothing is attached (or the wire is loose): push it in on both ends.");
         }
         else set_res(i, ST_MAYBE, "strange", "It reads the opposite of the pull: a busy signal?");
-        printf("pincheck:   -> %s (%d%% of the bare pin)\n", pres[i].txt, t * 100 / ref);
+        printf("pincheck:   -> %s (%d%% of the bare pin)\n", pres[i].txt, t * 100 / REF_OF(p->pin));
     }
     pin_progress("switching the board LED off", 100);
     sys_board_led_off();
@@ -1628,7 +1627,6 @@ static const struct { const char *name, *info; void (*run)(void); unsigned color
     {"Emoji", "all 1402 emoji, a random one", test_emoji, 0xF0B020},
     {"SD card", "write, read back, speed", test_sd, 0x4A6A8A},
     {"Camera", "live picture, take a photo", test_camera, 0x2C3440},
-    {"IR remote", "shows the button you press", test_ir, 0xC03030},
     {"Motion sensor", "a spirit level + shakes", test_motion, 0x2A8A6A},
     {"Temperature sensor", "temperature + humidity", test_temp, 0xD07020},
 };

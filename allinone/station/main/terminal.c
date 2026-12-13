@@ -4,6 +4,7 @@
 // touch, echo (> file, >> file), df, free / mem, uptime, date / time, wifi, scan, ip, ping, wget / get,
 // calc, sysinfo, ver, clear / cls, history, reboot, exit
 #include "station.h"
+#include "syscfg.h"
 #include "link.h"
 #include <stdio.h>
 #include <stdarg.h>
@@ -455,7 +456,7 @@ static void cmd_sysinfo(void)
 {
     esp_chip_info_t chip;
     esp_chip_info(&chip);
-    OUT("ESP32-S3 rev %d.%d, %d cores, 240 MHz", chip.revision / 100, chip.revision % 100, chip.cores);
+    OUT(BOARD_NAME " rev %d.%d, %d cores, " BOARD_MHZ, chip.revision / 100, chip.revision % 100, chip.cores);
     cmd_free();
     cmd_df();
     lk_info_t info;
@@ -547,7 +548,7 @@ static void run(char *line)
         OK("= %.10g", v);
     }
     else if (!strcmp(line, "sysinfo") || !strcmp(line, "neofetch")) cmd_sysinfo();
-    else if (!strcmp(line, "ver")) OUT("All-in-one Terminal 1.0 (ESP32-S3, built %s)", __DATE__);
+    else if (!strcmp(line, "ver")) OUT("All-in-one Terminal 1.0 (" BOARD_NAME ", built %s)", __DATE__);
     else if (!strcmp(line, "history")) for (int i = 0; i < hist_n; i++) OUT("%d  %s", i + 1, hist[i]);
     else if (!strcmp(line, "clear") || !strcmp(line, "cls")) { out_n = 0; scroll_up = 0; }
     else if (!strcmp(line, "reboot") || !strcmp(line, "restart")) { OK("restarting..."); show_now(); vTaskDelay(pdMS_TO_TICKS(500)); esp_restart(); }

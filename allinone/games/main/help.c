@@ -47,6 +47,9 @@ static const struct { const char *name, *text; } HELP[] = {
     {"Gem Match", "Swap two gems to make lines of 3. Four = striped gem, five = rainbow gem!|Click=pick a gem|Stick=swap that way|Touch=tap two gems"},
     {"Ragdoll Lab", "A physics box: drop things, grab them, throw them, blow them up!|Stick=move the hand|B / click (hold)=use|Shake / tilt=throw everything around"},
     // ---- studio
+    {"Voice Recorder", "Record with the microphone of the board. The files are WAV, in /recordings on the SD card.|Click=record / stop, or play|Up / down=choose a recording|MODE=funny voice (robot, giant, echo...)|C=back"},
+    {"Sound Show", "Put on some music (or sing!) and watch it turn into light. The microphone listens.|Left / right=other look|Tap=other look|C=back"},
+    {"Tuner", "Play one string close to the board. The needle in the green middle = in tune.|Left / right=instrument|C=back"},
     {"Math Music", "Songs made from ONE line of math. t counts up 8000 times a second; the formula turns t into sound. Add your own in the SD card file /mathmusic/my songs.txt (name = formula).|Left / right + click=the buttons|Up=edit the formula|Down=mix: a new song|MODE=wave or picture|MENU=speed, start again...|x, y in a formula=the joystick plays it|C=back"},
     {"To-Do", "Write what you have to do, tick it off when it's done.|Up / down=choose|Click=done / not done|MENU=add|MODE=delete|C=back"},
     {"Converter", "Type a number: see it in every other unit (cm, inch, kg, pound, C, F...).|Stick + click=the keys|MODE=other unit|MENU=other kind|Tap a result=use that one|C=back"},

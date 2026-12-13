@@ -105,5 +105,9 @@ void app_morse(void);
 void game_life(void);
 void app_fractal(void);
 void app_chill(void);
+// with the microphone (only the ESP32-P4 board, 2026-12-13)
+void app_recorder(void);
+void app_soundshow(void);
+void app_tuner(void);
 // "Joystick or tilt?" screen. Returns 1 = tilt, 0 = joystick, -1 = back. No sensor: 0 without asking.
 int control_choose(const char *title, const char *key, const char *tilt_text, const char *joy_text);                         // 3-step motion sensor setup (true = done)

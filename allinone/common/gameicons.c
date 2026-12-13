@@ -336,6 +336,30 @@ void game_icon(int i, int cx, int cy, uint16_t fg, uint16_t bg)
         gfx_text(cx - 12, cy - 14, "t", F_BOLD_S, C_WHITE, 0);
         gfx_text(cx - 2, cy - 14, ">>", F_BOLD_S, HEX(0x9AE0FF), 0);
         break;
+    case 63: // Voice Recorder: a microphone
+        gfx_round_rect(cx - 6, cy - 15, 12, 19, 6, C_WHITE);
+        for (int k = 0; k < 3; k++) gfx_rect(cx - 3, cy - 10 + k * 4, 6, 1, HEX(0xB02A3A));
+        gfx_rect(cx - 10, cy - 3, 2, 7, C_WHITE); gfx_rect(cx + 8, cy - 3, 2, 7, C_WHITE);
+        gfx_rect(cx - 8, cy + 4, 2, 3, C_WHITE); gfx_rect(cx + 6, cy + 4, 2, 3, C_WHITE);
+        gfx_rect(cx - 6, cy + 7, 12, 2, C_WHITE);
+        gfx_rect(cx - 1, cy + 9, 2, 5, C_WHITE); gfx_rect(cx - 6, cy + 14, 12, 2, C_WHITE);
+        break;
+    case 64: // Sound Show: colored bars
+    {
+        static const uint8_t H[7] = {10, 20, 14, 27, 18, 24, 9};
+        const uint16_t K[7] = {HEX(0xFF5C5C), HEX(0xFFA040), HEX(0xFFE040), HEX(0x50E080), HEX(0x40C8FF), HEX(0x7A8CFF), HEX(0xE070FF)};
+        for (int k = 0; k < 7; k++) gfx_round_rect(cx - 14 + k * 4, cy + 13 - H[k], 3, H[k], 1, K[k]);
+        break;
+    }
+    case 65: // Tuner: a dial with a needle
+        for (int k = -4; k <= 4; k++)
+        {
+            float a = k * 0.26f;
+            gfx_rect(cx + (int)(sinf(a) * 15) - 1, cy + 8 - (int)(cosf(a) * 17) - 1, 3, 3, k == 0 ? C_GREEN : C_WHITE);
+        }
+        for (int k = 0; k < 13; k++) gfx_rect(cx - 1 + k / 4, cy + 8 - k, 2, 2, C_YELLOW);
+        gfx_circle(cx, cy + 9, 3, C_YELLOW);
+        break;
     case 54: // Metronome: a wooden pyramid with a swinging arm
         gfx_triangle(cx - 12, cy + 13, cx + 12, cy + 13, cx - 5, cy - 14, HEX(0xC8843A));
         gfx_triangle(cx + 12, cy + 13, cx + 5, cy - 14, cx - 5, cy - 14, HEX(0xC8843A));

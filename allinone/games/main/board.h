@@ -1,6 +1,10 @@
 // Pin map - identical wiring to the DOOM board
 #pragma once
 #include "driver/gpio.h"
+#include "sdkconfig.h"
+#if CONFIG_IDF_TARGET_ESP32P4
+#include "board_p4.h"   // the ESP32-P4-NANO board (allinone/common)
+#else
 
 // ILI9341 screen (SPI2)
 #define PIN_LCD_SCK     GPIO_NUM_12
@@ -46,3 +50,4 @@
 
 #define SD_MOUNT  "/sd"
 #define SONGS_DIR "/sd/songs"
+#endif

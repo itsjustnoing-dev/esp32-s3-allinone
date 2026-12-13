@@ -1,5 +1,5 @@
 # Paste video links -> they get downloaded into VIDEO-IN, then "Convert videos" turns them into
-# videos\NAME.mjpeg + videos\NAME.mp3 for the ESP32 Media Player (Windows; double-click "Get video from link (Windows).bat").
+# videos\NAME.mp4 for the ESP32 Media Player (Windows; double-click "Get video from link (Windows).bat").
 # At the end it can also send the new videos to the device over WiFi (PC Transfer).
 # Only download videos you're allowed to (your own, or ones the site lets you save).
 param(
@@ -65,7 +65,7 @@ function Clean-Name($title) {
     $n = $n.TrimEnd('.', ' ')
     if (-not $n) { $n = "video" }
     $base = $n; $k = 2
-    while ((Test-Path (Join-Path $outDir "$n.mjpeg")) -or (Get-ChildItem $inDir -File -Filter "$n.*" -ErrorAction SilentlyContinue)) {
+    while ((Test-Path (Join-Path $outDir "$n.mjpeg")) -or (Test-Path (Join-Path $outDir "$n.mp4")) -or (Get-ChildItem $inDir -File -Filter "$n.*" -ErrorAction SilentlyContinue)) {
         $n = "$base ($k)"; $k++
     }
     return $n
@@ -182,7 +182,7 @@ if ($got -eq 0) { Pause-End; exit 1 }
 
 $start = Get-Date
 & (Join-Path $here "convert-videos.ps1") -NoPause
-$new = @(Get-ChildItem $outDir -File -Filter *.mjpeg | Where-Object { $_.LastWriteTime -ge $start })
+$new = @(Get-ChildItem $outDir -File | Where-Object { $_.Extension -match '^\.(mp4|mjpeg)$' -and $_.LastWriteTime -ge $start })
 if (-not $new) { Pause-End; exit 0 }
 
 # ------------------------------------------------------------------ 4. send to the device (if you want)

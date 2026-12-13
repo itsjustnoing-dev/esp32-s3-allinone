@@ -6,7 +6,6 @@
 #include "shot.h"
 #include "devtest.h"
 #include "lcd.h"
-#include "ir.h"
 #include "syscfg.h"
 #include "board.h"
 #include "esp_adc/adc_oneshot.h"
@@ -42,12 +41,13 @@ static esp_err_t joy_read(adc_oneshot_unit_handle_t a, adc_channel_t ch, int *v)
     if (ch == JOY_ADC_Y && (test_keys & (TB_UP | TB_DOWN))) { *v = (test_keys & TB_UP) ? 0 : 4095; return ESP_OK; }
     if (ch == JOY_ADC_X && (test_keys & (TB_LEFT | TB_RIGHT))) { *v = (test_keys & TB_LEFT) ? 4095 : 0; return ESP_OK; }
     if (!sys_on(SYS_JOY)) { *v = 2048; return ESP_OK; }
-    return adc_oneshot_read(a, ch, v);
+    esp_err_t e = adc_oneshot_read(a, ch, v);
+    if (e == ESP_OK) *v = sys_joy_guard(ch == JOY_ADC_Y, *v);   // (no joystick connected = the middle)
+    return e;
 }
 
 void input_init(void)
 {
-    ir_init();   // the infrared remote on GPIO17
     adc_oneshot_unit_init_cfg_t ucfg = {.unit_id = ADC_UNIT_1};
     adc_oneshot_new_unit(&ucfg, &adc);
     adc_oneshot_chan_cfg_t ccfg = {.atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_12};
@@ -114,26 +114,6 @@ static input_event_t poll_extra_buttons(int64_t now)
     return EV_NONE;
 }
 
-
-// The infrared remote: its buttons become the same events as the real buttons.
-bool ir_raw_mode;   // true: an app reads the remote itself (ir_get), input_poll leaves it alone
-static input_event_t ir_event(void)
-{
-    if (ir_raw_mode) return EV_NONE;
-    switch (ir_action(NULL))
-    {
-    case IRA_UP: case IRA_PLUS: return EV_UP;
-    case IRA_DOWN: case IRA_MINUS: return EV_DOWN;
-    case IRA_LEFT: case IRA_PREV: return EV_LEFT;
-    case IRA_RIGHT: case IRA_NEXT: return EV_RIGHT;
-    case IRA_OK: case IRA_PLAY: return EV_SELECT;
-    case IRA_MENU: return EV_START;
-    case IRA_OPTION: return EV_OPTION;
-    case IRA_BACK: return EV_STOP;
-    case IRA_EXIT: return EV_EXIT;
-    default: return EV_NONE;
-    }
-}
 
 // The USB test mode: read the PC's buttons, write the real buttons to the log as a code, and let
 // the PC ask for a screenshot ("!"). Codes: see common/devtest.h.
@@ -202,10 +182,6 @@ static input_event_t input_poll_inner(void)
     // --- A / B / START / SELECT
     input_event_t extra = poll_extra_buttons(now);
     if (extra != EV_NONE) return extra;
-
-    // --- the infrared remote
-    input_event_t irev = ir_event();
-    if (irev != EV_NONE) return irev;
 
     // --- GPIO3: fires when released
     static bool stop_prev = false;

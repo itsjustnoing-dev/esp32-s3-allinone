@@ -4,7 +4,6 @@
 #include "shot.h"
 #include "devtest.h"
 #include "lcd.h"
-#include "ir.h"
 #include "syscfg.h"
 #include "board.h"
 #include "esp_adc/adc_oneshot.h"
@@ -41,12 +40,13 @@ static esp_err_t joy_read(adc_oneshot_unit_handle_t a, adc_channel_t ch, int *v)
     if (ch == JOY_ADC_Y && (test_keys & (TB_UP | TB_DOWN))) { *v = (test_keys & TB_UP) ? 0 : 4095; return ESP_OK; }
     if (ch == JOY_ADC_X && (test_keys & (TB_LEFT | TB_RIGHT))) { *v = (test_keys & TB_LEFT) ? 4095 : 0; return ESP_OK; }
     if (!sys_on(SYS_JOY)) { *v = 2048; return ESP_OK; }
-    return adc_oneshot_read(a, ch, v);
+    esp_err_t e = adc_oneshot_read(a, ch, v);
+    if (e == ESP_OK) *v = sys_joy_guard(ch == JOY_ADC_Y, *v);   // (no joystick connected = the middle)
+    return e;
 }
 
 void input_init(void)
 {
-    ir_init();   // the infrared remote on GPIO17
     adc_oneshot_unit_init_cfg_t ucfg = {.unit_id = ADC_UNIT_1};
     adc_oneshot_new_unit(&ucfg, &adc);
     adc_oneshot_chan_cfg_t ccfg = {.atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_12};
@@ -61,7 +61,7 @@ void input_init(void)
             v = 2048; adc_oneshot_read(adc, JOY_ADC_Y, &v); sy += v;
         }
         sx /= 16; sy /= 16;
-        if (sx > 1500 && sx < 2600 && sy > 1500 && sy < 2600) { joy_cx = sx; joy_cy = sy; }   // (not held at the start)
+        if (sx > 1500 && sx < 2600 && sy > 1500 && sy < 2600) { joy_cx = sx; joy_cy = sy; sys_joy_seen(); }   // (not held at the start)
     }
 
     gpio_config_t io = {
@@ -105,24 +105,6 @@ static input_event_t read_direction(void)
     return d;
 }
 
-
-// The infrared remote: its buttons become the same events as the real buttons.
-bool ir_raw_mode;   // true: an app reads the remote itself (ir_get), input_poll leaves it alone
-static input_event_t ir_event(void)
-{
-    if (ir_raw_mode) return EV_NONE;
-    switch (ir_action(NULL))
-    {
-    case IRA_UP: case IRA_PLUS: case IRA_PREV: return EV_UP;
-    case IRA_DOWN: case IRA_MINUS: case IRA_NEXT: return EV_DOWN;
-    case IRA_LEFT: return EV_LEFT;
-    case IRA_RIGHT: return EV_RIGHT;
-    case IRA_OK: case IRA_PLAY: return EV_SELECT;
-    case IRA_MENU: return EV_SELECT_LONG;
-    case IRA_BACK: return EV_STOP;
-    default: return EV_NONE;
-    }
-}
 
 static uint32_t real_now;          // the real buttons right now (TB_* bits, ignoring the Settings)
 static int joy_x = 2048, joy_y = 2048;
@@ -233,10 +215,6 @@ static input_event_t input_poll_inner(void)
         int p = shot_pair(now, down[2], down[3]);
         if (p) return evs[p + 1];
     }
-
-    // --- the infrared remote
-    input_event_t irev = ir_event();
-    if (irev != EV_NONE) return irev;
 
     // --- GPIO3: fires when released
     static bool stop_prev = false;

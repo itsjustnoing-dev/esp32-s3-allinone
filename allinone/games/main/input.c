@@ -6,7 +6,6 @@
 #include "shot.h"
 #include "devtest.h"
 #include "lcd.h"
-#include "ir.h"
 #include "syscfg.h"
 #include "board.h"
 #include "esp_adc/adc_oneshot.h"
@@ -45,12 +44,13 @@ static esp_err_t joy_read(adc_oneshot_unit_handle_t a, adc_channel_t ch, int *v)
     if (ch == JOY_ADC_Y && (test_keys & (TB_UP | TB_DOWN))) { *v = (test_keys & TB_UP) ? 0 : 4095; return ESP_OK; }
     if (ch == JOY_ADC_X && (test_keys & (TB_LEFT | TB_RIGHT))) { *v = (test_keys & TB_LEFT) ? 4095 : 0; return ESP_OK; }
     if (!sys_on(SYS_JOY)) { *v = 2048; return ESP_OK; }
-    return adc_oneshot_read(a, ch, v);
+    esp_err_t e = adc_oneshot_read(a, ch, v);
+    if (e == ESP_OK) *v = sys_joy_guard(ch == JOY_ADC_Y, *v);   // (no joystick connected = the middle)
+    return e;
 }
 
 void input_init(void)
 {
-    ir_init();   // the infrared remote on GPIO17
     adc_oneshot_unit_init_cfg_t ucfg = {.unit_id = ADC_UNIT_1};
     adc_oneshot_new_unit(&ucfg, &adc);
     adc_oneshot_chan_cfg_t ccfg = {.atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_12};
@@ -65,7 +65,7 @@ void input_init(void)
             v = 2048; adc_oneshot_read(adc, JOY_ADC_Y, &v); sy += v;
         }
         sx /= 16; sy /= 16;
-        if (sx > 1500 && sx < 2600 && sy > 1500 && sy < 2600) { joy_cx = sx; joy_cy = sy; }   // (not held at the start)
+        if (sx > 1500 && sx < 2600 && sy > 1500 && sy < 2600) { joy_cx = sx; joy_cy = sy; sys_joy_seen(); }   // (not held at the start)
     }
 
     gpio_config_t io = {
@@ -147,26 +147,6 @@ static input_event_t poll_extra_buttons(int64_t now)
 }
 
 
-// The infrared remote: its buttons become the same events as the real buttons.
-bool ir_raw_mode;   // true: an app reads the remote itself (ir_get), input_poll leaves it alone
-static input_event_t ir_event(void)
-{
-    if (ir_raw_mode) return EV_NONE;
-    switch (ir_action(NULL))
-    {
-    case IRA_UP: case IRA_PLUS: return EV_UP;
-    case IRA_DOWN: case IRA_MINUS: return EV_DOWN;
-    case IRA_LEFT: case IRA_PREV: return EV_LEFT;
-    case IRA_RIGHT: case IRA_NEXT: return EV_RIGHT;
-    case IRA_OK: case IRA_PLAY: return EV_SELECT;
-    case IRA_MENU: return EV_SELECT_LONG;
-    case IRA_BACK: return EV_STOP;
-    case IRA_OPTION: return EV_OPTION;
-    case IRA_EXIT: return EV_EXIT;
-    default: return EV_NONE;
-    }
-}
-
 // The USB test mode: read the PC's buttons, write the real buttons to the log as a code, and let
 // the PC ask for a screenshot ("!"). Codes: see common/devtest.h.
 static void test_poll(void)
@@ -235,10 +215,6 @@ static input_event_t input_poll_inner(void)
     input_event_t extra = poll_extra_buttons(now);
     if (extra != EV_NONE) return extra;
 
-    // --- the infrared remote
-    input_event_t irev = ir_event();
-    if (irev != EV_NONE) return irev;
-
     // --- GPIO3: fires when released
     static bool stop_prev = false;
     if (stop_prev && !stop) { stop_prev = stop; return EV_STOP; }
@@ -275,15 +251,9 @@ static input_event_t input_poll_inner(void)
 }
 
 
-// a remote button held down right now (for games that look at the stick)
-static int ir_x(void) { ir_key_t k = ir_raw_mode ? IR_NONE : ir_held(); return k == IR_4 || k == IR_PREV ? -100 : k == IR_6 || k == IR_NEXT ? 100 : 0; }
-static int ir_y(void) { ir_key_t k = ir_raw_mode ? IR_NONE : ir_held(); return k == IR_2 || k == IR_PLUS ? -100 : k == IR_8 || k == IR_MINUS ? 100 : 0; }
-
 input_event_t input_dir_now(void)
 {
-    input_event_t d = read_direction();
-    if (d == EV_NONE) { int x = ir_x(), y = ir_y(); if (y) d = y < 0 ? EV_UP : EV_DOWN; else if (x) d = x < 0 ? EV_LEFT : EV_RIGHT; }
-    return d;
+    return read_direction();
 }
 
 int input_stick_x(void)
@@ -292,7 +262,6 @@ int input_stick_x(void)
     joy_read(adc, JOY_ADC_X, &x);
     int v = (joy_cx - x) * 100 / 1400;   // high raw value = left on this joystick
     if (v > -12 && v < 12) v = 0;      // dead zone
-    if (v == 0) v = ir_x();
     if (v == 0 && tilt_steer && mpu_ready())
     {
         // joystick in the middle: steer by tilting (about 25 degrees = full speed)
@@ -310,7 +279,6 @@ int input_stick_y(void)
     joy_read(adc, JOY_ADC_Y, &y);
     int v = (y - joy_cy) * 100 / 1400;   // low raw value = up
     if (v > -12 && v < 12) v = 0;
-    if (v == 0) v = ir_y();
     if (v == 0 && tilt_steer && mpu_ready())
     {
         // tilting forward / back works like the stick up / down
@@ -324,8 +292,7 @@ int input_stick_y(void)
 
 bool input_fire_held(void)
 {
-    ir_key_t k = ir_raw_mode ? IR_NONE : ir_held();
-    return pin_level(PIN_BTN_STOP) == 0 || pin_level(PIN_BTN_B) == 0 || k == IR_0;
+    return pin_level(PIN_BTN_STOP) == 0 || pin_level(PIN_BTN_B) == 0;
 }
 
 int input_joy_x(void)
@@ -334,7 +301,6 @@ int input_joy_x(void)
     joy_read(adc, JOY_ADC_X, &x);
     int v = (joy_cx - x) * 100 / 1400;
     if (v > -12 && v < 12) v = 0;
-    if (v == 0) v = ir_x();
     return v < -100 ? -100 : v > 100 ? 100 : v;
 }
 
@@ -346,6 +312,5 @@ bool input_btn(int b)
 
 bool input_click_held(void)
 {
-    ir_key_t k = ir_raw_mode ? IR_NONE : ir_held();
-    return pin_level(PIN_JOY_SW) == 0 || pin_level(PIN_BTN_A) == 0 || k == IR_5 || k == IR_PLAY;
+    return pin_level(PIN_JOY_SW) == 0 || pin_level(PIN_BTN_A) == 0;
 }

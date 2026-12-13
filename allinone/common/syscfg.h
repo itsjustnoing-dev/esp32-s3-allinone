@@ -7,6 +7,24 @@
 // Both work no matter what is switched off, and turn every module back on.
 #pragma once
 #include <stdbool.h>
+#include "sdkconfig.h"
+
+// what to call the board + its wires on the screen
+#if CONFIG_IDF_TARGET_ESP32P4
+#define BOARD_NAME "ESP32-P4"
+#define BOARD_MHZ  "400 MHz"
+#define TXT_MPU_PINS "MPU6050: SDA = GPIO7, SCL = GPIO8, 3V3, GND"
+#define TXT_DHT_PIN  "GPIO 36"
+#define TXT_SOUND_CHECK "the speaker plug on the board,"
+#define TXT_A_BUTTON "A button (GPIO24)"
+#else
+#define BOARD_NAME "ESP32-S3"
+#define BOARD_MHZ  "240 MHz"
+#define TXT_MPU_PINS "MPU6050: SDA = GPIO38, SCL = GPIO48, 3V3, GND"
+#define TXT_DHT_PIN  "GPIO 47"
+#define TXT_SOUND_CHECK "the ES7148 wires (7, 4, 5, 6),"
+#define TXT_A_BUTTON "A button (GPIO3)"
+#endif
 
 typedef enum {
     // modules: 1 = on (default), 0 = off
@@ -14,7 +32,7 @@ typedef enum {
     SYS_JOY,           // joystick (stick + click)
     SYS_BTNS,          // buttons A, B, START, SELECT
     SYS_STOP,          // the GPIO3 button
-    SYS_IR,            // infrared remote receiver
+    SYS_UNUSED4,       // (was the IR remote; kept so the saved settings keep their numbers)
     SYS_MPU,           // motion sensor (tilt / shake)
     SYS_DHT,           // temperature sensor (DHT11)
     SYS_SOUND,         // speaker (sound effects in games / apps)
@@ -52,3 +70,8 @@ void sys_i2s_soft_pins(int mck, int bck, int ws, int dout);          // the colo
 unsigned sys_theme_rgb(int theme);
 #define SYS_THEMES 8
 extern const char *const sys_theme_name[SYS_THEMES];
+
+// A joystick that isn't connected gives random values (the menus would scroll by themselves): every reading goes
+// through here, and counts as "in the middle" until a real stick was seen resting in the middle.
+int sys_joy_guard(bool y_axis, int v);
+void sys_joy_seen(void);               // measured at the start: there is one

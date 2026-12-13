@@ -288,7 +288,11 @@ static bool wait_for_board(void)
         gfx_text(10, 4, "CAMERA", F_BOLD, C_ACCENT, 0);
         gfx_text_center(SCREEN_W / 2, 40, "The camera board doesn't answer", F_BOLD, C_ORANGE);
         gfx_text_center(SCREEN_W / 2, 66, "Check the 5 wires (main ESP -> ESP-CAM):", F_SMALL, C_WHITE);
+#if CONFIG_IDF_TARGET_ESP32P4
+        static const char *w[] = {"GPIO 2  ->  GPIO 21", "GPIO 3  ->  GPIO 47", "5V      ->  5V", "GND     ->  GND", ""};
+#else
         static const char *w[] = {"GPIO 8  ->  GPIO 14", "GPIO 15 ->  GPIO 21", "GPIO 46 ->  GPIO 47", "GPIO 18 ->  GPIO 1", "GND     ->  GND"};
+#endif
         for (int i = 0; i < 5; i++) gfx_text_center(SCREEN_W / 2, 88 + i * 18, w[i], F_SMALL, C_MUTED);
         gfx_text_center(SCREEN_W / 2, 190, "and that the ESP-CAM has power (USB).", F_SMALL, C_WHITE);
         gfx_text_center(SCREEN_W / 2, 220, "C = back", F_SMALL, C_DIM);
