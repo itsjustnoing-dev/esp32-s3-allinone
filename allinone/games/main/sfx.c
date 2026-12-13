@@ -1,4 +1,5 @@
 // Little square-wave beeps through the ES7148 DAC.
+#include "devtest.h"
 #include "sfx.h"
 #include "syscfg.h"
 #include "board.h"
@@ -33,6 +34,7 @@ static void sfx_task(void *arg)
         {
             render(buf, BLOCK);
             if (!sys_on(SYS_SOUND)) memset(buf, 0, sizeof(buf));   // speaker switched off in Settings
+            devtest_audio(buf, BLOCK, RATE);                       // (the PC can listen: test mode)
             size_t w;
             i2s_channel_write(tx, buf, BLOCK * 4, &w, portMAX_DELAY);
             continue;

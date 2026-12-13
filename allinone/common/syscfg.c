@@ -169,18 +169,34 @@ int sys_link_hz(void)
     return hz[s >= 0 && s < 4 ? s : 2];
 }
 
+#if CONFIG_IDF_TARGET_ESP32P4
+#define JOY_PIN_X GPIO_NUM_20
+#define JOY_PIN_Y GPIO_NUM_21
+#else
+#define JOY_PIN_X GPIO_NUM_1
+#define JOY_PIN_Y GPIO_NUM_2
+#endif
 static bool joy_seen;
-void sys_joy_seen(void) { joy_seen = true; }
+// a weak pull-up: a real stick hardly feels it, but a loose wire goes all the way up instead of floating around
+void sys_joy_pull(bool on)
+{
+    gpio_set_pull_mode(JOY_PIN_X, on ? GPIO_PULLUP_ONLY : GPIO_FLOATING);
+    gpio_set_pull_mode(JOY_PIN_Y, on ? GPIO_PULLUP_ONLY : GPIO_FLOATING);
+    esp_rom_delay_us(300);
+}
+void sys_joy_seen(void) { joy_seen = true; sys_joy_pull(false); }
 int sys_joy_guard(bool y_axis, int v)
 {
     if (joy_seen) return v;
     static int last[2] = {0, 0};
+    static bool pulled;
+    if (!pulled) { pulled = true; sys_joy_pull(true); return 2048; }
     static int64_t since;
     last[y_axis] = v;
     int64_t now = esp_timer_get_time();
     bool middle = last[0] > 1400 && last[0] < 2700 && last[1] > 1400 && last[1] < 2700;
     if (!middle) since = 0;
     else if (!since) since = now;
-    else if (now - since > 400000) joy_seen = true;
+    else if (now - since > 400000) sys_joy_seen();
     return 2048;
 }

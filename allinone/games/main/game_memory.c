@@ -16,7 +16,7 @@ static void draw(int lit, const char *msg, const char *msg2)
 {
     gfx_clear(C_BG);
     gfx_rect(0, 0, SCREEN_W, 24, C_HEADER);
-    gfx_rect(0, 24, SCREEN_W, 2, C_PINK);
+    gfx_line_glow(24, C_PINK);
     gfx_text(10, 4, "MEMORY", F_BOLD, C_PINK, 0);
     char t[32];
     snprintf(t, sizeof(t), "Round %d   Best %d", len, best);

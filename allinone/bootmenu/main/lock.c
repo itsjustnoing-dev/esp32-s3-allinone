@@ -31,10 +31,10 @@
 #define C_GREEN  HEX(0x40D060)
 #define C_RED    HEX(0xFF5C5C)
 #define C_ORANGE HEX(0xFFB454)
-#define F_SMALL  (&font_DejaVu12)
-#define F_TEXT   (&font_DejaVu15)
-#define F_BOLD   (&font_VeraBold14)
-#define F_BOLDS  (&font_VeraBold11)
+#define F_SMALL  (&font_small)
+#define F_TEXT   (&font_normal)
+#define F_BOLD   (&font_bold)
+#define F_BOLDS  (&font_bold_s)
 
 enum { LT_PIN = 0, LT_PASS, LT_PATTERN };
 enum { R_CANCEL = 0, R_OK, R_FORGOT };

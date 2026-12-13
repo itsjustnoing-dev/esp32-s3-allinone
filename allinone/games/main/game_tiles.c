@@ -91,7 +91,7 @@ static void draw(void)
 {
     gfx_clear(C_BG);
     gfx_rect(0, 0, SCREEN_W, 24, C_HEADER);
-    gfx_rect(0, 24, SCREEN_W, 2, C_ORANGE);
+    gfx_line_glow(24, C_ORANGE);
     gfx_text(10, 4, "TILES", F_BOLD, C_ORANGE, 0);
     gfx_round_rect(GX - 4, GY - 4, N * CELL + (N - 1) * GAP + 8, N * CELL + (N - 1) * GAP + 8, 10, C_HEADER);
     for (int r = 0; r < N; r++)

@@ -29,7 +29,7 @@ static input_event_t mic_input(void)
 static void header(const char *title, uint16_t col, const char *right)
 {
     gfx_rect(0, 0, SCREEN_W, 24, th.bar);
-    gfx_rect(0, 24, SCREEN_W, 2, col);
+    gfx_line_glow(24, col);
     gfx_text(8, 4, title, F_BOLD, col, 0);
     if (right) gfx_text(SCREEN_W - 8 - gfx_text_width(right, F_SMALL), 6, right, F_SMALL, th.dim, 0);
 }
@@ -590,7 +590,7 @@ void app_soundshow(void)
                 float a = b * 6.2831853f / (BARS * 2) - 1.5708f + hue * 2;
                 float ca = cosf(a), sa = sinf(a), r1 = r0 + 4 + bar[q] * 78;
                 uint16_t c = rainbow(hue + q * 0.012f, 1);
-                for (float r = r0 + 3; r < r1; r += 3) gfx_rect(160 + (int)(ca * r * 1.15f) - 1, 120 + (int)(sa * r) - 1, 3, 3, c);
+                gfx_line(160 + ca * (r0 + 3) * 1.15f, 120 + sa * (r0 + 3), 160 + ca * r1 * 1.15f, 120 + sa * r1, 3, c);
             }
             gfx_circle(160, 120, (int)r0, rainbow(hue + 0.5f, 0.35f + beat * 0.6f));
             gfx_circle(160, 120, (int)r0 - 5, rainbow(hue + 0.55f, 0.2f + beat * 0.5f));
@@ -767,11 +767,11 @@ void app_tuner(void)
         for (int k = -50; k <= 50; k += 5)
         {
             float a = k * 0.0186f;
-            for (int r = k % 25 ? 120 : 112; r < 128; r += 2)
-                gfx_rect(160 + (int)(sinf(a) * r) - 1, 246 - (int)(cosf(a) * r) - 1, 2, 2, abs(k) <= 5 ? GREEN : th.dim);
+            int r = k % 25 ? 120 : 112;
+            gfx_line(160 + sinf(a) * r, 246 - cosf(a) * r, 160 + sinf(a) * 128, 246 - cosf(a) * 128, 2, abs(k) <= 5 ? GREEN : th.dim);
         }
         float a = shown * 0.0186f;
-        for (int r = 78; r < 110; r += 2) gfx_rect(160 + (int)(sinf(a) * r) - 1, 246 - (int)(cosf(a) * r) - 1, 3, 3, ok ? GREEN : on ? HEX(0xFFB454) : th.dim);
+        gfx_line(160 + sinf(a) * 78, 246 - cosf(a) * 78, 160 + sinf(a) * 109, 246 - cosf(a) * 109, 3, ok ? GREEN : on ? HEX(0xFFB454) : th.dim);
         const char *say = !on ? "Play one note close to the board" : ok ? (now - good > 600 ? "Perfect!" : "Good...")
                         : cents < 0 ? "Too low: tighten the string" : "Too high: loosen the string";
         gfx_text_center(160, INS[ins].n ? 186 : 208, say, F_BOLD_S, !on ? th.muted : ok ? GREEN : HEX(0xFFB454));
@@ -793,5 +793,20 @@ void app_tuner(void)
         if (ev == EV_STOP) break;
     }
     mic_stop();
+}
+#endif
+
+// ================================================================== for other apps (Loud Bird, Room Monitor)
+#if CONFIG_IDF_TARGET_ESP32P4
+bool room_mic_start(void) { return mic_start(); }
+void room_mic_stop(void) { mic_stop(); }
+
+float room_mic_db(void)          // how loud the last 1/40 second was, in dB (0 = the loudest the microphone can do)
+{
+    static int16_t b[512];
+    if (!mic_latest(b, 512)) return -70;
+    float e = 0;
+    for (int i = 0; i < 512; i++) e += (float)b[i] * b[i];
+    return 10 * log10f(e / 512 / (32768.0f * 32768.0f) + 1e-9f);
 }
 #endif

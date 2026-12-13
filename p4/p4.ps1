@@ -11,9 +11,10 @@ $env:PATH = "$venv;" + (($env:PATH -split ';' | Where-Object { $_ -notmatch 'CMa
 $env:IDF_PATH = "$root\..\esp-idf-p4"
 . "$root\..\esp-idf-p4\export.ps1" | Out-Null
 $ErrorActionPreference = "Continue"
-$bins = @{ boot = "bootmenu"; games = "games"; player = "music_player"; station = "station" }
-$addr = @{ boot = "0x10000"; games = "0x9C0000"; player = "0x320000"; station = "0xBC0000" }
+$bins = @{ boot = "bootmenu"; games = "games"; player = "music_player"; station = "station"; wiretest = "wiretest" }
+$addr = @{ boot = "0x10000"; games = "0x9C0000"; player = "0x320000"; station = "0xBC0000"; wiretest = "0xDC0000" }
 $order = @("boot", "player", "games", "station")
+if ("wiretest" -in $Arg1, $Arg2) { $order = @("wiretest") }   # a test program for the wires, in the empty DOOM slot
 
 if ($Action -eq "build") {
     foreach ($p in $order) {

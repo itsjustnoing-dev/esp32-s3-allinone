@@ -18,7 +18,7 @@
 #include "nvs.h"
 #include "driver/i2s_std.h"
 
-extern const font_t font_VeraBold14, font_VeraBold11, font_DejaVu12;
+extern const font_t font_bold, font_bold_s, font_small;
 
 // ---------------------------------------------------------------- the logo
 
@@ -126,9 +126,9 @@ void os_splash(void)
         gfx_clear(HEX(0x000000));
         float k = t < 0.5f ? t / 0.5f : 1;                       // the logo fades in
         os_logo(W / 2, H / 2 - 30, 64, k);
-        int tw = gfx_text_width("ESP32", &font_VeraBold14) * 2;
-        gfx_text_big(W / 2 - tw / 2, H / 2 + 12, "ESP32", &font_VeraBold14, scaled(0xFFFFFF, k), 2);
-        gfx_text_center(W / 2, H / 2 + 44, "all-in-one", &font_DejaVu12, scaled(0x9AA8BC, k));
+        int tw = gfx_text_width("ESP32", &font_bold) * 2;
+        gfx_text_big(W / 2 - tw / 2, H / 2 + 12, "ESP32", &font_bold, scaled(0xFFFFFF, k), 2);
+        gfx_text_center(W / 2, H / 2 + 44, "all-in-one", &font_small, scaled(0x9AA8BC, k));
         // the loading dots: they chase each other around a little circle, faster at the bottom
         if (t > 0.4f)
             for (int d = 0; d < 6; d++)

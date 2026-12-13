@@ -25,8 +25,8 @@ void theme_load(void)
         unsigned deep = luma(acc) > 150 ? theme_mix(acc, 0x000000, 80) : theme_mix(acc, 0x000000, 24);
         th.accent_rgb = deep;
         th.bg = HEX(0xF1F4F9);
-        th.bar = HEX(0xFFFFFF);
-        th.card = HEX(0xFFFFFF);
+        th.bar = HEX(0xF8F9FF);
+        th.card = HEX(0xFDFDFF);
         th.card2 = HEX(0xE2E8F0);
         th.line = HEX(0xD0D8E2);
         th.bright = HEX(0x0F1621);
@@ -38,15 +38,15 @@ void theme_load(void)
     else
     {
         th.accent_rgb = acc;
-        th.bg = HEX(0x0B0F17);
-        th.bar = HEX(0x141B27);
-        th.card = HEX(0x1B2433);
-        th.card2 = HEX(0x24304A);
-        th.line = HEX(0x2A3548);
+        th.bg = HEX(TH_BG);
+        th.bar = HEX(TH_BAR);
+        th.card = HEX(TH_CARD);
+        th.card2 = HEX(TH_CARD2);
+        th.line = HEX(TH_LINE);
         th.bright = HEX(0xFFFFFF);
-        th.text = HEX(0xC9D3E0);
-        th.muted = HEX(0x9AA8BC);
-        th.dim = HEX(0x6C7A8E);
+        th.text = HEX(TH_TEXT);
+        th.muted = HEX(TH_MUTED);
+        th.dim = HEX(TH_DIM);
         th.accent_soft = HEX(theme_mix(acc, 0x000000, 170));
     }
     th.accent = HEX(th.accent_rgb);

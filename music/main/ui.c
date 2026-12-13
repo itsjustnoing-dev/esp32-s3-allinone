@@ -46,10 +46,10 @@
 #define C_SEL_TEXT th.on_accent
 static uint16_t C_ACCENT, C_ACCENT2;     // from the theme in Boot Manager > Settings
 
-#define F_SMALL  (&font_DejaVu12)
-#define F_NORMAL (&font_DejaVu15)
-#define F_BOLD   (&font_VeraBold14)
-#define F_BOLD_S (&font_VeraBold11)
+#define F_SMALL  (&font_small)
+#define F_NORMAL (&font_normal)
+#define F_BOLD   (&font_bold)
+#define F_BOLD_S (&font_bold_s)
 
 typedef enum { SCR_HOME, SCR_LIBRARY, SCR_PLAYER, SCR_VIDEOS, SCR_SETTINGS } screen_t;
 
@@ -368,28 +368,30 @@ static void draw_play_button(int cx, int cy, int r, bool sel, bool playing)
 // "album art": a color picture made from the song name, with a note on it
 static void draw_art(int x, int y, int s, const char *name, bool playing)
 {
+    // a record in its sleeve: the colors come from the name of the song, it turns while the song plays
+    static float turn;
+    static int64_t before;
+    int64_t now = now_ms();
+    if (playing && now - before < 1000) turn += (now - before) * 0.0035f;       // 33 turns a minute, like a real one
+    before = now;
     uint32_t h = name_hash(name);
-    int r1 = 60 + (h & 0x7F), g1 = 40 + ((h >> 8) & 0x7F), b1 = 90 + ((h >> 16) & 0x7F);
-    int r2 = (r1 * 2) / 7, g2 = (g1 * 2) / 7 + 10, b2 = (b1 * 2) / 5;
-    for (int i = 0; i < s; i += 2)
+    uint16_t c1 = gfx_mix(HEX(0x000000), RGB(90 + (h & 0x7F), 60 + ((h >> 8) & 0x7F), 100 + ((h >> 16) & 0x7F)), 240);
+    uint16_t c2 = RGB(130 + ((h >> 5) & 0x7D), 110 + ((h >> 13) & 0x7F), 90 + ((h >> 20) & 0x7F));
+    gfx_round_rect(x, y, s, s, 12, gfx_mix(c1, HEX(0x000000), 90));
+    for (int i = 0; i < 3; i++) gfx_circle(x + s - 13, y + 13, 9 - i * 3, gfx_mix(c1, c2, 60 + i * 70));
+    int cx = x + s / 2, cy = y + s / 2, r = s / 2 - 4;
+    gfx_circle(cx, cy, r, HEX(0x0B0C12));
+    for (int q = r - 4; q > r * 2 / 5 + 2; q -= 5) gfx_ring(cx, cy, q, 1, HEX(0x23252F));
+    for (int k = 0; k < 2; k++)                                // the light on the grooves
     {
-        int t = i * 256 / s;
-        gfx_rect(x, y + i, s, 2, RGB(r1 + (r2 - r1) * t / 256, g1 + (g2 - g1) * t / 256, b1 + (b2 - b1) * t / 256));
+        int a = (int)(turn * 57.3f) + k * 180;
+        for (int q = r - 3; q > r * 2 / 5 + 3; q -= 4) gfx_arc(cx, cy, q, 2, a % 360, a % 360 + 26, HEX(0x3C404E));
     }
-    int cx = x + s / 2, cy = y + s / 2;
-    int k = s / 6;
-    if (playing)
-    {
-        // the ring grows from the note outwards but always stays inside the square (it used to go
-        // past the edge and cover the text next to it)
-        int ring_max = s / 2 - 2 - k;   // ring + k (its outside) stays 2 pixels inside the edge
-        int ring = (now_ms() / 60) % (ring_max > 1 ? ring_max : 1);
-        gfx_circle(cx, cy, ring + k, RGB(r1 / 2 + 40, g1 / 2 + 40, b1 / 2 + 40));
-        gfx_circle(cx, cy, ring + k - 2, RGB(r1 + (r2 - r1) / 2, g1 + (g2 - g1) / 2, b1 + (b2 - b1) / 2));
-    }
-    gfx_circle(cx - k, cy + k, k, C_WHITE);
-    gfx_rect(cx - k + k - 2, cy - k * 2, 3, k * 3, C_WHITE);
-    gfx_triangle(cx + 1, cy - k * 2, cx + k + 3, cy - k, cx + 1, cy - k, C_WHITE);
+    int l = r * 2 / 5;
+    gfx_circle(cx, cy, l, c2);
+    gfx_circle(cx + (int)(cosf(turn) * l * 0.58f), cy + (int)(sinf(turn) * l * 0.58f), l / 5 + 1, c1);
+    gfx_circle(cx - (int)(cosf(turn) * l * 0.58f), cy - (int)(sinf(turn) * l * 0.58f), l / 5 + 1, HEX(0xFFFFFF));
+    gfx_circle(cx, cy, 2, HEX(0x0B0C12));
 }
 
 // ------------------------------------------------------------------ shared pieces
@@ -706,18 +708,18 @@ static void draw_home(void)
         if (sel) gfx_round_rect(x - 2, TILE_Y - 2, TILE_W + 4, TILE_H + 4, 14, C_ACCENT);
         uint16_t bg = HEX(tile_col[i]);
         gfx_round_rect(x, TILE_Y, TILE_W, TILE_H, 12, bg);
-        int cx = x + TILE_W / 2, cy = TILE_Y + 28;
+        int cx = x + TILE_W / 2, cy = TILE_Y + 24;
         if (i == 0) { gfx_circle(cx - 5, cy + 7, 5, HEX(0xFFFFFF)); gfx_circle(cx + 9, cy + 4, 5, HEX(0xFFFFFF)); gfx_rect(cx - 1, cy - 12, 3, 19, HEX(0xFFFFFF)); gfx_rect(cx + 13, cy - 15, 3, 19, HEX(0xFFFFFF)); gfx_rect(cx - 1, cy - 15, 17, 4, HEX(0xFFFFFF)); }
         if (i == 1) { gfx_round_rect(cx - 14, cy - 10, 28, 21, 4, HEX(0xFFFFFF)); icon_play(cx, cy, 10, bg); }
         if (i == 2) icon_picture(cx, cy, HEX(0xFFFFFF), bg);
         if (i == 3) icon_gear(cx, cy, HEX(0xFFFFFF), bg);
-        gfx_text_center(cx, TILE_Y + 48, items[i], F_BOLD_S, HEX(0xFFFFFF));
+        gfx_text_center(cx, TILE_Y + 41, items[i], F_BOLD_S, HEX(0xFFFFFF));
         int count = i == 0 ? library_count() : i == 1 ? video_count() : i == 2 ? pictures_count() : -1;
         if (count >= 0)
         {
             char n[12];
             snprintf(n, sizeof(n), "%d", count);
-            gfx_text_center(cx, TILE_Y + 60, n, F_SMALL, HEX(0xDDE6F2));
+            gfx_text_center(cx, TILE_Y + 56, n, F_SMALL, HEX(0xDDE6F2));
         }
     }
     gfx_text_center(SCREEN_W / 2, 222, "tap a tile   -   C / swipe right = back", F_SMALL, C_DIM);
@@ -915,7 +917,7 @@ static void draw_player(void)
     {
         int cx = pb_x[b], cy = PB_Y + 14;
         bool sel = player_btn == b;
-        if (b == 2) { draw_play_button(cx, cy, 21, sel, playing); continue; }
+        if (b == 2) { draw_play_button(cx, cy - 2, 19, sel, playing); continue; }
         if (sel) gfx_circle(cx, cy, 16, C_CARD2);
         uint16_t fg = (b == 0 && cfg.shuffle) || (b == 4 && cfg.loop) ? C_ACCENT : C_WHITE;
         if (b == 0) icon_shuffle(cx, cy, fg);
@@ -925,7 +927,7 @@ static void draw_player(void)
     }
     // volume (drag or tap on the bar)
     bool vsel = player_btn == 5;
-    gfx_round_rect(4, 220, 312, 18, 9, vsel ? C_CARD2 : C_BG);
+    if (vsel) gfx_round_rect(4, 221, 312, 18, 9, C_CARD2);
     icon_speaker(12, 229, vsel ? C_WHITE : C_MUTED);
     draw_progress(30, 226, 248, 6, cfg.volume / 100.0f, C_ACCENT);
     gfx_circle(30 + 248 * cfg.volume / 100, 229, vsel ? 6 : 4, C_WHITE);
@@ -1800,8 +1802,43 @@ int ui_volume(int delta)
     return cfg.volume;
 }
 
+// test mode: "=04.mid" or "=overtime" plays the first song / video with that in its name ("=v:" = only videos)
+static char want_open[64];
+void devtest_open(const char *name) { snprintf(want_open, sizeof(want_open), "%s", name); }
+
+static void open_wanted(void)
+{
+    const char *n = want_open;
+    bool video = !strncmp(n, "v:", 2);
+    if (video) n += 2;
+    for (int i = 0; !video && i < library_count(); i++)
+        if (strcasestr(library_get(i)->path, n))
+        {
+            printf("test: song %s\n", library_get(i)->path);
+            want_open[0] = 0;
+            screen = SCR_PLAYER;
+            play_index(i);
+            dirty = true;
+            return;
+        }
+    for (int i = 0; i < video_count(); i++)
+        if (strcasestr(video_name(i), n))
+        {
+            printf("test: video %s (%s)\n", video_name(i), video_is_mp4(i) ? "mp4" : "mjpeg");
+            want_open[0] = 0;
+            screen = SCR_VIDEOS;
+            vid_sel = i;
+            keep_visible_n(&vid_sel, &vid_top, video_count(), VID_ROWS);
+            watch_video(i);
+            return;
+        }
+    printf("test: nothing is called '%s'\n", n);
+    want_open[0] = 0;
+}
+
 void ui_tick(void)
 {
+    if (want_open[0]) open_wanted();
     ui_background();
     hands_tick();
     int64_t now = now_ms();

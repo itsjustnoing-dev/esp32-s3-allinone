@@ -138,6 +138,7 @@ static void test_poll(void)
     {
         adc_oneshot_read(adc, JOY_ADC_X, &x);
         adc_oneshot_read(adc, JOY_ADC_Y, &y);
+        x = sys_joy_guard(false, x); y = sys_joy_guard(true, y);
     }
     if (y < 1000) real |= TB_UP;
     if (y > 3100) real |= TB_DOWN;

@@ -27,9 +27,9 @@
 #include "esp_jpeg_dec.h"
 #include "nvs.h"
 
-#define F_SMALL (&font_DejaVu12)
-#define F_BOLD  (&font_VeraBold14)
-#define F_BOLDS (&font_VeraBold11)
+#define F_SMALL (&font_small)
+#define F_BOLD  (&font_bold)
+#define F_BOLDS (&font_bold_s)
 
 static const char *NAMES[WP_STYLES] = {"Aurora", "Waves", "Sunset", "Galaxy", "Crystal", "Classic", "Photo"};
 static int style = WP_AURORA;

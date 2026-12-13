@@ -48,6 +48,8 @@
 
 #include "theme.h"
 // the colors follow Settings > Look & Colors (Dark / Light + accent, see theme.h)
+void dht_start(void);                               // station/main/dht.c
+bool dht_get(float *temp_c, float *hum);
 #define C_BG     th.bg
 #define C_BAR    th.bar
 #define C_CARD   th.card
@@ -59,10 +61,10 @@
 #define C_RED    HEX(0xFF5C5C)
 #define C_ORANGE HEX(0xFFB454)
 
-#define F_TEXT  (&font_DejaVu15)
-#define F_SMALL (&font_DejaVu12)
-#define F_BOLD  (&font_VeraBold14)
-#define F_BOLDS (&font_VeraBold11)
+#define F_TEXT  (&font_normal)
+#define F_SMALL (&font_small)
+#define F_BOLD  (&font_bold)
+#define F_BOLDS (&font_bold_s)
 
 static uint16_t accent, accent_dark;
 
@@ -79,7 +81,7 @@ typedef struct {
 } entry_t;
 
 static const entry_t entries[] = {
-    {"Games", "Runner, Tilt Racer, Pet, Chess, DOOM and 30 more", "games", 0, K_APP, 0x3A6FE6},
+    {"Games", "Runner, Tilt Racer, Pet, Chess and 30 more", "games", 0, K_APP, 0x3A6FE6},
     {"Studio", "Pixel Art, Code Lab, Photo Booth, music makers...", "games", 1, K_APP, 0xB05CE0},
     {"Camera", "Photos, video, slow-mo and time-lapse", "games", 2, K_APP, 0x2C3440},
     {"Media", "Music, videos and pictures", "player", 0, K_APP, 0xF0505A},
@@ -120,14 +122,20 @@ static void refresh_hidden(void)
     for (int i = 0; i < ENTRY_COUNT; i++)
     {
         hidden[i] = !core_entry(i) && app_removed(entries[i].title);
+#if CONFIG_IDF_TARGET_ESP32P4
+        // these programs are not on the ESP32-P4 board yet
+        if (entries[i].partition && (!strcmp(entries[i].partition, "prboom-go") || !strcmp(entries[i].partition, "retro-core") ||
+                                     !strcmp(entries[i].partition, "wolf3d"))) hidden[i] = true;
+#endif
         if (!hidden[i]) vis[vis_n++] = i;
     }
 }
 static int pos_of(int e) { for (int k = 0; k < vis_n; k++) if (vis[k] == e) return k; return 0; }
-#define COLS 4
-#define CELL_W 80
-#define CELL_H 66
-#define GRID_Y 22
+#define COLS 3
+#define GRID_X 112
+#define CELL_W 67
+#define CELL_H 68
+#define GRID_Y 30
 #define VIS_ROWS 3      // 3 rows of apps on the screen, the grid scrolls for more
 static int top_row = 0;
 
@@ -604,10 +612,47 @@ static void glass_status_bar(void)
 static void tile(int i, int x, int y, int size, bool hl, int radius)
 {
     bool missing = entries[i].partition && !app_installed(entries[i].partition);
-    if (hl) gfx_round_rect(x - 4, y - 4, size + 8, size + 8, radius + 3, accent);
-    gfx_round_rect(x + 1, y + 2, size, size, radius, HEX(0x000000));   // shadow
+    if (hl) gfx_round_rect(x - 3, y - 3, size + 6, size + 6, radius + 3, HEX(0xFFFFFF));
     gfx_round_rect(x, y, size, size, radius, missing ? HEX(0x30343C) : HEX(entries[i].color));
     draw_glyph(i, x + size / 2, y + size / 2 + 1);
+}
+
+// frosted glass with round corners, over any wallpaper
+static void glass_card(int x, int y, int w, int h)
+{
+    const int R = 13;
+    for (int i = 0; i < h; i++)
+    {
+        int d = i < R ? R - i : i >= h - R ? i - (h - R - 1) : 0, in = 0;
+        while (d && in < R && (R - in) * (R - in) + d * d > R * R + R) in++;
+        wp_shade(x + in, y + i, w - 2 * in, 1, 110);
+        gfx_tint(x + in, y + i, w - 2 * in, 1, HEX(0xFFFFFF), i == 0 ? 70 : i == 1 ? 24 : 16);
+    }
+}
+
+// small text in a narrow box, broken between words
+static void wrap_small(int x, int y, int w, const char *t, int lines, uint16_t col)
+{
+    char line[64] = "";
+    while (*t && lines > 0)
+    {
+        const char *e = strchr(t, ' ');
+        int l = e ? (int)(e - t) : (int)strlen(t);
+        char next[128];
+        snprintf(next, sizeof(next), "%s%s%.*s", line, *line ? " " : "", l > 60 ? 60 : l, t);
+        if (*line && gfx_text_width(next, F_SMALL) > w)
+        {
+            if (--lines == 0) strlcat(line, "...", sizeof(line));
+            gfx_text(x, y, line, F_SMALL, col, w);
+            y += 16;
+            line[0] = 0;
+            continue;
+        }
+        strlcpy(line, next, sizeof(line));
+        t += l;
+        while (*t == ' ') t++;
+    }
+    if (*line && lines > 0) gfx_text(x, y, line, F_SMALL, col, w);
 }
 
 static void draw_home_phone(void)
@@ -723,38 +768,96 @@ static void draw_home(void)
         return;
     }
     wp_draw();
-    glass_status_bar();
-    // keep the selected app on the screen (the grid scrolls by one row)
+    time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    bool clock_ok = tm.tm_year + 1900 >= 2024;
+    char t[96];
+
+    // ---- the clock card
+    glass_card(8, 8, 100, 86);
+    if (clock_ok)
+    {
+        strftime(t, sizeof(t), sys_get(SYS_CLOCK24) ? "%H:%M" : "%I:%M", &tm);
+        int tw = gfx_text_width(t, F_BOLD) * 2;
+        gfx_text_big(58 - tw / 2, 14, t, F_BOLD, C_BRIGHT, 2);
+        strftime(t, sizeof(t), "%A", &tm);
+        gfx_text_center(58, 51, t, F_BOLDS, accent);
+        strftime(t, sizeof(t), "%d %B", &tm);
+        gfx_text_center(58, 69, t, F_SMALL, C_TEXT);
+    }
+    else
+    {
+        // no clock yet (it comes with WiFi): how long the device is on
+        int up = (int)(esp_timer_get_time() / 60000000);
+        gfx_text_center(58, 17, "Hello!", F_BOLD, C_BRIGHT);
+        snprintf(t, sizeof(t), "on for %d:%02d", up / 60, up % 60);
+        gfx_text_center(58, 41, t, F_SMALL, C_TEXT);
+        gfx_text_center(58, 60, "The clock", F_SMALL, C_DIM);
+        gfx_text_center(58, 74, "needs WiFi", F_SMALL, C_DIM);
+    }
+
+    // ---- the room card: the temperature sensor, or the parts that are connected
+    glass_card(8, 100, 100, 52);
+    float tc, hum;
+    if (dht_get(&tc, &hum))
+    {
+        snprintf(t, sizeof(t), "%.0f\xC2\xB0", tc);
+        uint16_t hot = tc < 18 ? HEX(0x4DA3FF) : tc < 25 ? HEX(0x4ADE80) : HEX(0xFF9F43);
+        gfx_arc(33, 126, 17, 4, -130, 130, th.line);
+        int deg = -130 + (int)((tc < 0 ? 0 : tc > 40 ? 40 : tc) * 260 / 40);
+        gfx_arc(33, 126, 17, 4, -130, deg, hot);
+        gfx_text_center(34, 119, t, F_BOLDS, C_BRIGHT);
+        gfx_text(58, 108, "Room", F_SMALL, C_DIM, 0);
+        snprintf(t, sizeof(t), "%.0f%%", hum);
+        gfx_circle(62, 134, 3, HEX(0x4DA3FF));
+        gfx_triangle(59, 133, 65, 133, 62, 126, HEX(0x4DA3FF));
+        gfx_text(70, 125, t, F_BOLDS, C_BRIGHT, 0);
+    }
+    else
+    {
+        gfx_text(18, 106, "SD card", F_SMALL, C_TEXT, 0);
+        gfx_circle(96, 114, 4, sd_ok ? C_GREEN : th.line);
+        gfx_text(18, 127, "Camera", F_SMALL, C_TEXT, 0);
+        gfx_circle(96, 135, 4, cam_link ? C_GREEN : th.line);
+    }
+
+    // ---- what's chosen / the music / today
+    glass_card(8, 158, 100, 74);
+    const entry_t *e = &entries[sel];
+    bool missing = e->partition && !app_installed(e->partition);
+    int phase = (int)(esp_timer_get_time() / 4000000) % 2;
+    const char *head = e->title, *body = missing ? "Not installed yet" : e->subtitle;
+    uint16_t hc = accent;
+    if (bgm_active() && phase) { head = bgm_paused() ? "Music (paused)" : "Now playing"; body = bgm_title()[0] ? bgm_title() : "Music"; hc = HEX(0xFF7EB6); }
+    else if (today_note() && phase) { head = "Today"; body = today_note(); hc = HEX(0xFFD84D); }
+    gfx_text(16, 164, head, F_BOLDS, hc, 88);
+    wrap_small(16, 181, 86, body, 3, C_TEXT);
+
+    // ---- the top line: name, SD, camera
+    int bx = SCREEN_W - 10;
+    if (sd_ok) { bx -= 10; gfx_round_rect(bx, 10, 10, 12, 2, C_TEXT); gfx_rect(bx + 2, 11, 1, 3, HEX(0x202020)); gfx_rect(bx + 4, 11, 1, 3, HEX(0x202020)); gfx_rect(bx + 6, 11, 1, 3, HEX(0x202020)); bx -= 6; }
+    if (cam_link) { bx -= 15; gfx_round_rect(bx, 12, 15, 10, 2, C_GREEN); gfx_rect(bx + 4, 10, 6, 3, C_GREEN); gfx_circle(bx + 7, 17, 2, HEX(0x202020)); }
+    gfx_text(GRID_X + 8, 9, BOARD_NAME, F_BOLDS, C_BRIGHT, 0);
+
+    // ---- the apps (the grid scrolls by one row to keep the chosen one on the screen)
     int rows = (vis_n + COLS - 1) / COLS, sp = pos_of(sel);
     if (sp / COLS < top_row) top_row = sp / COLS;
     if (sp / COLS >= top_row + VIS_ROWS) top_row = sp / COLS - VIS_ROWS + 1;
     for (int k = top_row * COLS; k < vis_n && k < (top_row + VIS_ROWS) * COLS; k++)
     {
         int i = vis[k], c = k % COLS, r = k / COLS - top_row;
-        int cx = c * CELL_W + CELL_W / 2, cy = GRID_Y + r * CELL_H + 25;
+        int cx = GRID_X + c * CELL_W + CELL_W / 2, y = GRID_Y + r * CELL_H;
         bool hl = i == sel;
-        if (hl) wp_shade(cx - 37, cy - 25, 74, 62, 150);
-        tile(i, cx - 22, cy - 20, 44, hl, 12);
-        wp_text_center(cx, cy + 25, entries[i].title, F_BOLDS, hl ? C_BRIGHT : C_TEXT);
+        tile(i, cx - 23, y + 2, 46, hl, 14);
+        wp_text_center(cx, y + 51, entries[i].title, hl ? F_BOLDS : F_SMALL, hl ? C_BRIGHT : C_TEXT);
     }
     if (rows > VIS_ROWS)
     {
-        int track = VIS_ROWS * CELL_H - 4, bh = track * VIS_ROWS / rows;
-        gfx_rect(SCREEN_W - 3, GRID_Y + 2, 2, track, C_BAR);
-        gfx_rect(SCREEN_W - 3, GRID_Y + 2 + (track - bh) * top_row / (rows - VIS_ROWS), 2, bh, accent);
+        int track = VIS_ROWS * CELL_H - 12, bh = track * VIS_ROWS / rows;
+        gfx_rect(SCREEN_W - 4, GRID_Y + 4, 2, track, th.line);
+        gfx_round_rect(SCREEN_W - 5, GRID_Y + 4 + (track - bh) * top_row / (rows - VIS_ROWS), 4, bh, 2, accent);
     }
-    wp_shade(0, 222, SCREEN_W, 18, 110);
-    const entry_t *e = &entries[sel];
-    bool missing = e->partition && !app_installed(e->partition);
-    if (bgm_active() && (esp_timer_get_time() / 4000000) % 2)
-    {
-        char t[96];
-        snprintf(t, sizeof(t), "%s  %s   (MODE: %s)", bgm_paused() ? "||" : "~", bgm_title()[0] ? bgm_title() : "Music",
-                 bgm_paused() ? "play" : "pause");
-        wp_text_center(SCREEN_W / 2, 224, t, F_SMALL, HEX(0xFF7EB6));
-    }
-    else if (today_note() && (esp_timer_get_time() / 4000000) % 2) wp_text_center(SCREEN_W / 2, 224, today_note(), F_SMALL, HEX(0xFFE066));
-    else wp_text_center(SCREEN_W / 2, 224, missing ? "(not installed yet)" : e->subtitle, F_SMALL, missing ? C_DIM : C_TEXT);
     static bool first = true;
     if (first) { first = false; trans_fade_in(); }   // the home screen fades in
     else lcd_flush();
@@ -1631,6 +1734,7 @@ void app_main(void)
     if (os_splash_wanted()) os_splash();   // the logo + loading dots (Settings > Start-up)
     refresh_hidden();
     start_storage();
+    dht_start();             // the room card on the home screen
     touch_init();
     lock_at_start(accent);   // the password (only after a real power-on)
     bgm_resume();            // the song from the Media Player goes on
@@ -1715,8 +1819,9 @@ void app_main(void)
             if (touch_tap(&tx, &ty))
             {
                 countdown = -1;
-                int c = tx / CELL_W, r = (ty - GRID_Y) / CELL_H + top_row;
-                if (ty >= GRID_Y && ty < 222 && c < COLS && r * COLS + c < vis_n)
+                int c = (tx - GRID_X) / CELL_W, r = (ty - GRID_Y) / CELL_H + top_row;
+                if (tx < GRID_X && ty >= 158 && bgm_active()) bgm_toggle();          // the music card
+                else if (tx >= GRID_X && ty >= GRID_Y && c < COLS && r * COLS + c < vis_n)
                 {
                     sel = vis[r * COLS + c];
                     draw_home();

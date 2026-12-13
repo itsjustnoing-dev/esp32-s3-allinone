@@ -118,7 +118,7 @@ static void draw(const char *msg)
 {
     gfx_clear(C_BG);
     gfx_rect(0, 0, SCREEN_W, 22, C_HEADER);
-    gfx_rect(0, 22, SCREEN_W, 2, HEX(0xE0457B));
+    gfx_line_glow(22, HEX(0xE0457B));
     gfx_text(8, 3, "PIXEL ART", F_BOLD, HEX(0xFF7EA6), 0);
     static const char *const TN[3] = {"Pen", "Eraser", "Fill"};
     char t[48];

@@ -52,7 +52,7 @@ static void draw(void)
     snprintf(t, sizeof(t), "Score %d  Level %d  Best %d", score, level, best > score ? best : score);
     gfx_text(88, 9, t, F_SMALL, C_WHITE, 0);
     for (int i = 0; i < lives; i++) gfx_circle(300 - i * 12, 14, 4, C_PINK);
-    gfx_rect(0, 28, SCREEN_W, 2, C_LINE);
+    gfx_line_glow(28, C_LINE);
     for (int r = 0; r < ROWS; r++)
         for (int c = 0; c < COLS; c++)
             if (bricks[r][c])

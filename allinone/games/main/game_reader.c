@@ -161,8 +161,8 @@ static void read_file(const char *name, int size_bytes)
                 gfx_rect(SCREEN_W - 5, ky, 3, kh, HEX(0x9A8E78));
             }
             gfx_rect(0, SCREEN_H - BOT, SCREEN_W, BOT, HEX(0xE8E0CC));
-            snprintf(s, sizeof(s), "MENU: size (%s)", size_name[size]);
-            gfx_text(6, SCREEN_H - BOT + 1, "Up/Down: scroll  L/R: page  C: back", F_SMALL, HEX(0x6A604E), 0);
+            snprintf(s, sizeof(s), "MENU: %s text", size_name[size]);
+            gfx_text(6, SCREEN_H - BOT + 1, "Left/right: page   C: back", F_SMALL, HEX(0x6A604E), 0);
             gfx_text(SCREEN_W - 6 - gfx_text_width(s, F_SMALL), SCREEN_H - BOT + 1, s, F_SMALL, HEX(0x6A604E), 0);
             lcd_flush();
             redraw = false;

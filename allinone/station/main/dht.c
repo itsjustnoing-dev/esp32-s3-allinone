@@ -81,7 +81,9 @@ static void dht_task(void *arg)
 
 void dht_start(void)
 {
-    if (!sys_on(SYS_DHT)) return;   // switched off in Settings
+    static bool started;
+    if (started || !sys_on(SYS_DHT)) return;   // (running already / switched off in Settings)
+    started = true;
     gpio_config_t io = {
         .pin_bit_mask = 1ULL << PIN_DHT,
         .mode = GPIO_MODE_INPUT_OUTPUT_OD,   // open drain: we only ever pull low or let go

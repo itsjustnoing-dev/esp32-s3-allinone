@@ -28,10 +28,10 @@
 #define C_PURPLE   HEX(0xB98CFF)
 #define C_SEL_TEXT th.on_accent
 
-#define F_SMALL  (&font_DejaVu12)
-#define F_NORMAL (&font_DejaVu15)
-#define F_BOLD   (&font_VeraBold14)
-#define F_BOLD_S (&font_VeraBold11)
+#define F_SMALL  (&font_small)
+#define F_NORMAL (&font_normal)
+#define F_BOLD   (&font_bold)
+#define F_BOLD_S (&font_bold_s)
 
 // ---------------------------------------------------------------- main.c helpers
 int64_t now_ms(void);

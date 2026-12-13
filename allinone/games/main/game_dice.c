@@ -72,7 +72,7 @@ void app_dice(void)
 
         gfx_clear(C_BG);
         gfx_rect(0, 0, SCREEN_W, 26, C_HEADER);
-        gfx_rect(0, 26, SCREEN_W, 2, TOOL_COL[tool]);
+        gfx_line_glow(26, TOOL_COL[tool]);
         gfx_text(8, 5, "DICE & COIN", F_BOLD, TOOL_COL[tool], 0);
         int x = 132;
         for (int i = 0; i < T_N; i++)

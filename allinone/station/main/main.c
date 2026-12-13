@@ -39,7 +39,7 @@ input_event_t get_input(void)
 void draw_header(const char *title, uint16_t accent)
 {
     gfx_rect(0, 0, SCREEN_W, 22, C_HEADER);
-    gfx_rect(0, 22, SCREEN_W, 2, accent);
+    gfx_line_glow(22, accent);
     gfx_text(8, 4, title, F_BOLD_S, accent, 200);
     // WiFi status on the right
     if (!net_ready()) return;

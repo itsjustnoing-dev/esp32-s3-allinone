@@ -13,6 +13,10 @@
 
 static const struct { const char *name, *text; } HELP[] = {
     // ---- games
+    {"Star Flight", "Fly through the rings, dodge the rocks! Every hit costs a shield. A blue crystal gives one back.|Stick / tilt=steer|B / click=laser|Finger=steer + laser|MENU=pause"},
+    {"Beat Stars", "Arrows come down on the music. Push that way when an arrow is in its ring! Many in a row = more points.|Stick=hit the arrow|Finger=tap the lane|MENU / C=pause"},
+    {"Sand Lab", "A box full of grains. Fire burns wood, lava + water = stone, plants drink water, powder goes BANG!|Stick + B / click=pour|Finger=pour, or pick below|C / MODE=other stuff|MENU=new scene, empty, quit"},
+    {"Loud Bird", "Your VOICE is the joystick! Be quiet first (it listens to the room), then sing, shout or clap.|Loud=fly up|Quiet=fall|MENU / C=pause"},
     {"Life", "Cells live and die by 3 rules: 2 or 3 neighbors = it stays, 3 around an empty square = a new cell, else it dies. Draw some and press Play!|Stick + click=draw (when stopped)|Finger=draw cells|MENU=play / stop|Up / down=speed (while playing)|MODE=mix in random cells|C=back"},
     {"Fractals", "Math pictures you can zoom into forever: every point is worked out with z = z x z + c.|Tap / click=zoom in there|A / C=zoom out|Stick=move|MODE=other colors|MENU=Julia or Mandelbrot"},
     {"Chill", "Calm scenes to watch: aquarium, fireworks, lava lamp, rain and stars.|Left / right=other scene|Tap / click=a little magic|C=back"},
@@ -47,6 +51,9 @@ static const struct { const char *name, *text; } HELP[] = {
     {"Gem Match", "Swap two gems to make lines of 3. Four = striped gem, five = rainbow gem!|Click=pick a gem|Stick=swap that way|Touch=tap two gems"},
     {"Ragdoll Lab", "A physics box: drop things, grab them, throw them, blow them up!|Stick=move the hand|B / click (hold)=use|Shake / tilt=throw everything around"},
     // ---- studio
+    {"Room Monitor", "How warm, damp and loud is your room? It draws a graph while it's open (a point every 5 seconds).|Left / right=other graph|MODE=save to /room/room.csv every minute|C=back"},
+    {"Space Synth", "Slide and it sings! Left - right is how high, up - down how bright. It always sounds good, because it follows a scale.|Finger=play|Stick + hold B=play|MENU=other sound|MODE=other scale|C=back"},
+    {"Time-lapse", "Film: one picture every few seconds, then hours become a short film in /videos. Guard: a photo of everything that moves, in /pictures/guard.|Click=start / stop|Left / right=how often|MODE=film / guard|C=back"},
     {"Voice Recorder", "Record with the microphone of the board. The files are WAV, in /recordings on the SD card.|Click=record / stop, or play|Up / down=choose a recording|MODE=funny voice (robot, giant, echo...)|C=back"},
     {"Sound Show", "Put on some music (or sing!) and watch it turn into light. The microphone listens.|Left / right=other look|Tap=other look|C=back"},
     {"Tuner", "Play one string close to the board. The needle in the green middle = in tune.|Left / right=instrument|C=back"},
@@ -142,17 +149,16 @@ void help_show(const char *name, uint16_t color)
         fb[i] = (uint16_t)(v >> 8 | v << 8);
     }
     int x = 16, y = 14, w = SCREEN_W - 32, h = SCREEN_H - 28;
-    gfx_round_rect(x - 2, y - 2, w + 4, h + 4, 14, color);
-    gfx_round_rect(x, y, w, h, 12, th.bar);
+    gfx_popup(x, y, w, h, color);
     // title with a "?" badge
-    gfx_circle(x + 18, y + 17, 10, color);
-    gfx_text_center(x + 18, y + 9, "?", F_BOLD, th.on_accent);
+    gfx_circle(x + 21, y + 20, 11, color);
+    gfx_text_center(x + 22, y + 12, "?", F_BOLD, HEX(TH_BG));
     char title[48];
     snprintf(title, sizeof(title), "How to play: %s", name);
-    gfx_text(x + 34, y + 8, title, F_BOLD, th.bright, w - 44);
+    gfx_text(x + 39, y + 12, title, F_BOLD, th.bright, w - 49);
     const char *bar = strchr(t, '|');
     int len = bar ? (int)(bar - t) : (int)strlen(t);
-    int ty = wrap(x + 12, y + 34, w - 24, t, len, F_SMALL, th.muted, 14) + 6;
+    int ty = wrap(x + 12, y + 38, w - 24, t, len, F_SMALL, th.muted, 14) + 6;
     // the buttons: key on the left (in a pill), what it does on the right
     while (bar && ty < y + h - 30)
     {
@@ -173,8 +179,7 @@ void help_show(const char *name, uint16_t color)
         gfx_text(x + 20 + kw, ty + 1, eq + 1, F_SMALL, th.bright, w - kw - 34);
         ty += 19;
     }
-    gfx_round_rect(SCREEN_W / 2 - 60, y + h - 24, 120, 18, 9, color);
-    gfx_text_center(SCREEN_W / 2, y + h - 23, "Got it!", F_BOLD_S, th.on_accent);
+    gfx_button(SCREEN_W / 2 - 60, y + h - 25, 120, 19, "Got it!", true, th.accent);
     lcd_flush();
     vTaskDelay(pdMS_TO_TICKS(250));
     for (int i = 0; i < 20; i++) { input_poll(); vTaskDelay(pdMS_TO_TICKS(5)); }   // forget the press that opened it

@@ -24,9 +24,9 @@
 #include "esp_system.h"
 
 
-extern const font_t font_VeraBold11, font_DejaVu12;
-#define F_PILL (&font_VeraBold11)
-#define F_TINY (&font_DejaVu12)
+extern const font_t font_bold_s, font_small;
+#define F_PILL (&font_bold_s)
+#define F_TINY (&font_small)
 
 #define BANNER_H 34
 #define PILL_H 18

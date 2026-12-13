@@ -746,7 +746,7 @@ void files_app(void)
                 gfx_text(64, y + 6, "ESP flash: files", F_BOLD, C_WHITE, 0);
                 fmt_size(b, sizeof(b), fl_total - fl_used);
                 fmt_size(c, sizeof(c), fl_total);
-                snprintf(a, sizeof(a), "%s free of %s  (wifi.txt, config.txt)", b, c);
+                snprintf(a, sizeof(a), "%s free of %s", b, c);
                 gfx_text(64, y + 26, a, F_SMALL, C_MUTED, 0);
                 usage_bar(64, y + 43, 230, fl_used, fl_total, C_GREEN);
             }

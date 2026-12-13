@@ -74,4 +74,5 @@ extern const char *const sys_theme_name[SYS_THEMES];
 // A joystick that isn't connected gives random values (the menus would scroll by themselves): every reading goes
 // through here, and counts as "in the middle" until a real stick was seen resting in the middle.
 int sys_joy_guard(bool y_axis, int v);
+void sys_joy_pull(bool on);             // true = loose wires read "all the way", to find out if there is a stick
 void sys_joy_seen(void);               // measured at the start: there is one

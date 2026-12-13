@@ -93,11 +93,7 @@ void ui_focus_frame(const ui_t *u, uint16_t color)
     gfx_frame(f->x - 2, f->y - 2, f->w + 4, f->h + 4, 2, color);
 }
 
-static void panel_box(int x, int y, int w, int h)
-{
-    gfx_round_rect(x - 3, y - 3, w + 6, h + 6, 12, th.accent);
-    gfx_round_rect(x, y, w, h, 10, th.bar);
-}
+static void panel_box(int x, int y, int w, int h) { gfx_popup(x, y, w, h, th.accent); }
 
 int ui_ask(const char *q, const char *q2, const char **answers, int n)
 {
@@ -121,8 +117,7 @@ int ui_ask(const char *q, const char *q2, const char **answers, int n)
         {
             bool s = ui_focus_id(&u) == i;
             ui_btn_t *b = &u.b[i];
-            gfx_round_rect(b->x, b->y, b->w, b->h, 7, s ? th.accent : th.card2);
-            gfx_text_center(b->x + b->w / 2, b->y + 7, answers[i], F_NORMAL, s ? th.on_accent : th.bright);
+            gfx_button(b->x, b->y, b->w, b->h, answers[i], s, th.accent);
         }
         lcd_flush();
         input_event_t ev = input_poll();

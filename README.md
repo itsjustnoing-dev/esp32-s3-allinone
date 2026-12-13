@@ -7,7 +7,7 @@ buttons, an ES7148 DAC + PAM8403 speaker amplifier and a second **ESP32-S3-CAM**
 **New main board (December 2026): Waveshare ESP32-P4-NANO.** The same programs, built from the same source in `p4/`.
 It has its own SD slot, microphone, sound chip and amplifier. Wiring: [pinning_p4.txt](pinning_p4.txt).
 Extra on this board: MP4 videos (H.264 "baseline" + AAC, made by the converter in `sd/`), M4A songs, Voice Recorder,
-Sound Show and Tuner. Not ported yet: DOOM, Wolfenstein 3D, Retro Games, the Bluetooth phone remote.
+Sound Show, Tuner, Loud Bird (steer with your voice) and Time-lapse. Not ported yet: DOOM, Wolfenstein 3D, Retro Games, the Bluetooth phone remote.
 
 ## Programs (each in its own flash partition)
 
@@ -36,5 +36,11 @@ The ESP32-P4-NANO needs ESP-IDF 5.5.6 (in `esp-idf-p4`):
 powershell -ExecutionPolicy Bypass -File p4\p4.ps1 build boot|games|station|player
 powershell -ExecutionPolicy Bypass -File p4\p4.ps1 flash COM25 boot|games|station|player|soundfont
 ```
+
+On Windows, for the P4: **`Check wires.bat`** shows live which wires are connected, and dragging songs / videos / pictures onto
+**`Send to SD.bat`** copies them to the SD card over the USB cable (about 120 KB/s, never overwrites).
+
+The look of all programs comes from `allinone/common/gfx.c` (smooth shapes + "glass"), `theme.c` (colors) and the Rubik font
+(`common/fonts`, SIL Open Font License).
 
 Not in this repository: ESP-IDF, build folders, videos / songs / WAD files (they go on the SD card).

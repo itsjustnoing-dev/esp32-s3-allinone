@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 #include "nvs.h"
+#include "esp_ota_ops.h"
+#include "esp_system.h"
 
 static void key_of(const char *name, char *k)
 {
@@ -101,4 +103,18 @@ void app_recent_add(const char *name)
     for (int i = 1; i <= n; i++)
         if (strcmp(names[i], name) && m < RECENT_MAX) memmove(names[m++], names[i], 28);
     recent_write(names, m);
+}
+
+// test mode over USB (common/devtest.c): start the Games program right in this app
+void devtest_open(const char *name)
+{
+    nvs_handle_t h;
+    const esp_partition_t *g = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, "games");
+    if (!g || nvs_open("bootmenu", NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_str(h, "gopen", name);
+    nvs_set_i32(h, "mode", 4);
+    nvs_commit(h);
+    nvs_close(h);
+    esp_ota_set_boot_partition(g);
+    esp_restart();
 }

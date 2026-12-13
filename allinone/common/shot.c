@@ -60,8 +60,8 @@ static void pill(const char *line1, const char *line2, uint16_t col)
     int x = (W - w) / 2, y = H - h - 14;
     gfx_round_rect(x - 2, y - 2, w + 4, h + 4, 14, HEX(0xFFFFFF));
     gfx_round_rect(x, y, w, h, 12, HEX(0x101826));
-    gfx_text_center(W / 2, y + 5, line1, &font_VeraBold11, col);
-    if (line2) gfx_text_center(W / 2, y + 21, line2, &font_DejaVu12, HEX(0xB8C6D8));
+    gfx_text_center(W / 2, y + 5, line1, &font_bold_s, col);
+    if (line2) gfx_text_center(W / 2, y + 21, line2, &font_small, HEX(0xB8C6D8));
 }
 
 bool shot_take(void)

@@ -63,9 +63,9 @@
 #define C_RED      HEX(0xFF6868)
 #define C_YELLOW   HEX(0xFFE066)
 #define C_BLACK    HEX(0x000000)
-#define F_SMALL  (&font_DejaVu12)
-#define F_NORMAL (&font_DejaVu15)
-#define F_BOLD   (&font_VeraBold14)
+#define F_SMALL  (&font_small)
+#define F_NORMAL (&font_normal)
+#define F_BOLD   (&font_bold)
 
 enum { T_UNKNOWN, T_JPG, T_PNG, T_GIF, T_BMP };
 static const char *TYPE_NAME[] = {"?", "JPG", "PNG", "GIF", "BMP"};
@@ -1144,7 +1144,7 @@ static void draw_grid(void)
 {
     gfx_clear(C_BG);
     gfx_rect(0, 0, SCREEN_W, 28, C_HEADER);
-    gfx_rect(0, 28, SCREEN_W, 2, C_ACCENT);
+    gfx_line_glow(28, C_ACCENT);
     icon_picture(8, 6, 20, 16, C_ACCENT, C_HEADER);
     gfx_text(34, 6, "Pictures", F_BOLD, C_WHITE, 0);
     char right[24];
@@ -1184,7 +1184,7 @@ static void draw_grid(void)
                 if (p->type == T_GIF) // little GIF badge
                 {
                     gfx_round_rect(x + TILE_W - 24, y + TILE_H - 13, 22, 11, 3, C_HEADER);
-                    gfx_text(x + TILE_W - 21, y + TILE_H - 14, "GIF", &font_VeraBold11, C_ACCENT, 0);
+                    gfx_text(x + TILE_W - 21, y + TILE_H - 14, "GIF", &font_bold_s, C_ACCENT, 0);
                 }
                 else // a little drawing (frame + sun + mountain) = a picture
                 {
@@ -1217,7 +1217,7 @@ static void draw_grid(void)
     gfx_text(SCREEN_W - 8 - gfx_text_width(info, F_SMALL), 215, info, F_SMALL, C_MUTED, 0);
     char hint[64];
     snprintf(hint, sizeof(hint), "Click: open  B: slideshow (%d s)  Hold: speed  C: back", SLIDE_SECONDS[slide_speed]);
-    gfx_text(8, 227, hint, &font_DejaVu12, C_DIM, 304);
+    gfx_text(8, 227, hint, &font_small, C_DIM, 304);
     draw_toast();
     lcd_flush();
 }

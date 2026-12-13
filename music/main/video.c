@@ -486,15 +486,15 @@ static void draw_overlay(const char *name, bool paused, int volume)
 
     // top: the name
     gfx_shade_fade(0, 0, SCREEN_W, 28, 70, 230);
-    gfx_text(10, 6, name, &font_VeraBold11, WHITE, 300);
+    gfx_text(10, 6, name, &font_bold_s, WHITE, 300);
 
     // bottom: times, the time bar, the buttons
     gfx_shade_fade(0, 176, SCREEN_W, 64, 210, 60);
     char t1[16], t2[16];
     fmt_time(t1, ov_preview >= 0 && tot ? (uint32_t)(ov_preview * tot) : pos);
     fmt_time(t2, tot);
-    gfx_text(OV_BAR_X, 186, t1, &font_DejaVu12, WHITE, 0);
-    gfx_text(OV_BAR_X + OV_BAR_W - gfx_text_width(t2, &font_DejaVu12), 186, t2, &font_DejaVu12, SOFT, 0);
+    gfx_text(OV_BAR_X, 186, t1, &font_small, WHITE, 0);
+    gfx_text(OV_BAR_X + OV_BAR_W - gfx_text_width(t2, &font_small), 186, t2, &font_small, SOFT, 0);
     float f = ov_preview >= 0 ? ov_preview : tot ? (float)(pos > tot ? tot : pos) / tot : 0;
     int fx = (int)(OV_BAR_W * f);
     gfx_round_rect(OV_BAR_X, OV_BAR_Y, OV_BAR_W, 4, 2, HEX(0x4A5466));
@@ -521,16 +521,16 @@ static void draw_overlay(const char *name, bool paused, int volume)
     if (volume > 0) gfx_round_rect(vx + 15, OV_ROW_Y - 1, 52 * volume / 100 < 3 ? 3 : 52 * volume / 100, 3, 1, WHITE);
     char v[8];
     snprintf(v, sizeof(v), "%d", volume);
-    gfx_text(vx + 72, OV_ROW_Y - 7, v, &font_DejaVu12, SOFT, 0);
+    gfx_text(vx + 72, OV_ROW_Y - 7, v, &font_small, SOFT, 0);
 
     // speed on the right (hold the click to change it)
     float sp = audio_get_speed();
     char s[12];
     snprintf(s, sizeof(s), "%gx", sp);
-    int pw = gfx_text_width(s, &font_VeraBold11) + 14;
+    int pw = gfx_text_width(s, &font_bold_s) + 14;
     bool fast = sp != 1.0f;
     gfx_round_rect(OV_BAR_X + OV_BAR_W - pw, OV_ROW_Y - 8, pw, 16, 8, fast ? th.accent : HEX(0x2A3340));
-    gfx_text_center(OV_BAR_X + OV_BAR_W - pw / 2, OV_ROW_Y - 7, s, &font_VeraBold11, fast ? th.on_accent : SOFT);
+    gfx_text_center(OV_BAR_X + OV_BAR_W - pw / 2, OV_ROW_Y - 7, s, &font_bold_s, fast ? th.on_accent : SOFT);
 
     // paused: a big play button in the middle of the picture
     if (paused)
@@ -921,7 +921,8 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
         int jlen = vfr.len;
         frame_no = vm ? vfr.no + 1 : frame_no + 1;
 #ifdef HAVE_MP4
-        if (vm && frame_no < target - 1)
+        static int64_t shown_at;            // (a too heavy video: still show a picture 8 times a second)
+        if (vm && frame_no < target - 1 && esp_timer_get_time() - shown_at < 120000)
         {
             // running late (or just jumped). Every picture builds on the one before, so it can't be skipped: decode it
             // but don't draw it. More than a second behind: go on from the next complete picture.
@@ -934,8 +935,9 @@ video_result_t video_play(int index, int *volume, void (*volume_changed)(int))
             if (k > frame_no + (int)uxQueueMessagesWaiting(frame_q)) { mp4_restart(k); frame_no = k; }
             continue;
         }
+        if (vm) shown_at = esp_timer_get_time();
 #endif
-        if (frame_no < target - 1) { dropped++; free(jpg); continue; } // running late: skip this frame
+        if (!vm && frame_no < target - 1) { dropped++; free(jpg); continue; } // running late: skip this frame
 
         stage = 3;
         xSemaphoreTake(free_bufs, portMAX_DELAY);

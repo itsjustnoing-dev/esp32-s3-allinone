@@ -22,7 +22,7 @@ static input_event_t tool_input(void)
 static void header(const char *title, uint16_t col, const char *right)
 {
     gfx_rect(0, 0, SCREEN_W, 24, th.bar);
-    gfx_rect(0, 24, SCREEN_W, 2, col);
+    gfx_line_glow(24, col);
     gfx_text(8, 4, title, F_BOLD, col, 0);
     if (right) gfx_text(SCREEN_W - 8 - gfx_text_width(right, F_SMALL), 6, right, F_SMALL, th.dim, 0);
 }
@@ -120,8 +120,8 @@ void app_todo(void)
             gfx_round_rect(16, y + 4, 17, 17, 5, todo[i].done ? HEX(0x3ACB7A) : th.line);
             if (todo[i].done)
             {
-                for (int q = 0; q < 4; q++) gfx_rect(19 + q, y + 11 + q, 2, 2, HEX(0xFFFFFF));
-                for (int q = 0; q < 7; q++) gfx_rect(23 + q, y + 14 - q, 2, 2, HEX(0xFFFFFF));
+                gfx_line(20, y + 12, 23, y + 15, 2, HEX(0xFFFFFF));
+                gfx_line(23, y + 15, 29, y + 9, 2, HEX(0xFFFFFF));
             }
             int ex = gfx_text(42, y + 5, todo[i].text, F_NORMAL, todo[i].done ? th.dim : th.bright, SCREEN_W - 60);
             if (todo[i].done) gfx_rect(42, y + 13, ex - 42, 1, th.dim);   // crossed out
@@ -564,11 +564,7 @@ void app_metronome(void)
         gfx_triangle(160 + 60, 200, 160 + 22, 40, 160 - 22, 40, HEX(0x8A4A22));
         gfx_rect(110, 170, 100, 6, HEX(0x5A2A10));
         int px = 160 + (int)(sinf(ang) * 120), py = 172 - (int)(cosf(ang) * 120);
-        for (int i = 0; i <= 20; i++)
-        {
-            int x = 160 + (px - 160) * i / 20, y = 172 + (py - 172) * i / 20;
-            gfx_rect(x - 1, y - 1, 3, 3, th.bright);
-        }
+        gfx_line(160, 172, px, py, 3, th.bright);
         gfx_round_rect(160 + (px - 160) * 2 / 3 - 7, 172 + (py - 172) * 2 / 3 - 5, 14, 10, 3, HEX(0xFFD040));
         // tempo and beats
         char s[24];

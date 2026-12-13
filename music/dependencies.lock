@@ -24,6 +24,6 @@ dependencies:
     version: 5.3.2
 direct_dependencies:
 - espressif/esp_new_jpeg
-manifest_hash: 13eb42e47939525e4aec735bf04109899d8879f940b29da9d4c79c5edf078a1d
+manifest_hash: 2b1c9ab150ce13f2b3ad14714267e851b81c808023fa8e243f4a36a7782cd37c
 target: esp32s3
 version: 2.0.0

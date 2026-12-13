@@ -291,7 +291,7 @@ static void draw(int running_block, const char *msg, uint16_t msg_col)
 {
     gfx_clear(C_BG);
     gfx_rect(0, 0, SCREEN_W, 20, C_HEADER);
-    gfx_rect(0, 20, SCREEN_W, 2, HEX(0x2E9E6B));
+    gfx_line_glow(20, HEX(0x2E9E6B));
     char t[64];
     if (turtle) snprintf(t, sizeof(t), "CODE LAB  -  Turtle drawing");
     else snprintf(t, sizeof(t), "CODE LAB  -  %d. %s", level + 1, LEVELS[level].name);

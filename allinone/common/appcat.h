@@ -31,10 +31,21 @@
     X("Retro Games", "Retro", "NES, Game Boy, Sega, SNES... from the SD card", NULL, NULL, NULL, 51, 0x5A2FA8, T_ACT | T_FUN, false)
 #endif
 
+#if CONFIG_IDF_TARGET_ESP32P4
+#define MICGAME_LIST(X) \
+    X("Loud Bird", NULL, "Your voice flies the bird: loud = up!", "loudbird", "Best: %d gates", game_loudbird, 68, 0xF09A18, T_ACT | T_FUN, true)
+#else
+#define MICGAME_LIST(X)
+#endif
+
 #define GAME_LIST(X) \
-    X("Life", NULL, "Draw cells and watch them live, grow and die", NULL, NULL, game_life, 59, 0x1F8A70, T_FUN | T_PUZ, true) \
-    X("Fractals", NULL, "Zoom forever into math pictures", NULL, NULL, app_fractal, 60, 0x2A2A8A, T_FUN, true) \
-    X("Chill", NULL, "Aquarium, fireworks, lava lamp, rain, stars", NULL, NULL, app_chill, 61, 0x1A5A8A, T_FUN, true) \
+    X("Star Flight", NULL, "3D space flight: rings, rocks and a laser", "flight", "Best: %d", game_flight, 67, 0x2A3A9A, T_ACT | T_TILT, true) \
+    X("Beat Stars", NULL, "Hit the arrows on the beat of the music", "beat", "Best: %d", game_beat, 72, 0xC23A80, T_ACT | T_FUN, true) \
+    X("Sand Lab", NULL, "Sand, water, fire, lava: mix and see!", NULL, NULL, game_sand, 66, 0xB8863B, T_FUN | T_PUZ, true) \
+    MICGAME_LIST(X) \
+    X("Life", NULL, "Draw cells and watch them live, grow and die", NULL, NULL, game_life, 59, 0x1F8A70, T_FUN | T_PUZ, false) \
+    X("Fractals", NULL, "Zoom forever into math pictures", NULL, NULL, app_fractal, 60, 0x2A2A8A, T_FUN, false) \
+    X("Chill", NULL, "Aquarium, fireworks, lava lamp, rain, stars", NULL, NULL, app_chill, 61, 0x1A5A8A, T_FUN, false) \
     X("Fizz Tap", NULL, "Pour drinks to the line: go for PERFECT!", "fizz", "Best: %d", game_fizz, 50, 0xE0458A, T_ACT | T_FUN, false) \
     X("Spin It!", "Spin It", "Yes or no? What to eat? The wheel decides", NULL, NULL, game_spin, 49, 0x7A3FD0, T_FUN, false) \
     X("Runner", NULL, "Jump, duck and run as far as you can", "runner", "Best: %d m", game_runner, 40, 0xFF8A3D, T_ACT, false) \
@@ -69,20 +80,23 @@
 #define MIC_LIST(X) \
     X("Voice Recorder", "Recorder", "Record your voice, play it as a robot or chipmunk", NULL, NULL, app_recorder, 63, 0xB02A3A, T_MUS | T_TOOL, true) \
     X("Sound Show", NULL, "Music becomes light: 6 looks, with the microphone", NULL, NULL, app_soundshow, 64, 0x3A1A7A, T_MUS, true) \
-    X("Tuner", NULL, "Tune a guitar, ukulele, bass or violin", NULL, NULL, app_tuner, 65, 0x1F5A9E, T_MUS | T_TOOL, true)
+    X("Tuner", NULL, "Tune a guitar, ukulele, bass or violin", NULL, NULL, app_tuner, 65, 0x1F5A9E, T_MUS | T_TOOL, true) \
+    X("Time-lapse", NULL, "Hours become a short film, or guard your room", NULL, NULL, app_timelapse, 69, 0x1A6A7A, T_CAM, true)
 #else
 #define MIC_LIST(X)
 #endif
 
 #define STUDIO_LIST(X) \
+    X("Room Monitor", "Room", "Temperature, humidity and noise, with graphs", NULL, NULL, app_room, 70, 0xD9603A, T_TOOL, true) \
+    X("Space Synth", "Synth", "Play music in the air: slide and it sings", NULL, NULL, app_synth, 71, 0x5A34C0, T_MUS, true) \
     MIC_LIST(X) \
-    X("Data Music", NULL, "Hear any file, the flash or the RAM: sound + colors", NULL, NULL, app_datamusic, 62, 0x0E7A9A, T_MUS | T_MAKE, true) \
-    X("Math Music", NULL, "Songs made from one line of math (bytebeat)", NULL, NULL, app_mathmusic, 53, 0x7A2AD0, T_MUS | T_MAKE, true) \
-    X("To-Do", NULL, "Your list of things to do, tick them off", NULL, NULL, app_todo, 55, 0x2A8A5A, T_TOOL, true) \
-    X("Converter", NULL, "Length, weight, temperature, speed, time...", NULL, NULL, app_convert, 56, 0x3A6AB0, T_TOOL, true) \
-    X("Flashlight", "Light", "A bright screen: lamp, colors, disco, SOS", NULL, NULL, app_light, 57, 0xC89A20, T_TOOL, true) \
-    X("Metronome", NULL, "Tick-tock for playing music in time", NULL, NULL, app_metronome, 54, 0x8A3A5A, T_MUS, true) \
-    X("Morse Code", "Morse", "Type a message, hear and see it in Morse", NULL, NULL, app_morse, 58, 0x3A4A5A, T_TOOL | T_MUS, true) \
+    X("Data Music", NULL, "Hear any file, the flash or the RAM: sound + colors", NULL, NULL, app_datamusic, 62, 0x0E7A9A, T_MUS | T_MAKE, false) \
+    X("Math Music", NULL, "Songs made from one line of math (bytebeat)", NULL, NULL, app_mathmusic, 53, 0x7A2AD0, T_MUS | T_MAKE, false) \
+    X("To-Do", NULL, "Your list of things to do, tick them off", NULL, NULL, app_todo, 55, 0x2A8A5A, T_TOOL, false) \
+    X("Converter", NULL, "Length, weight, temperature, speed, time...", NULL, NULL, app_convert, 56, 0x3A6AB0, T_TOOL, false) \
+    X("Flashlight", "Light", "A bright screen: lamp, colors, disco, SOS", NULL, NULL, app_light, 57, 0xC89A20, T_TOOL, false) \
+    X("Metronome", NULL, "Tick-tock for playing music in time", NULL, NULL, app_metronome, 54, 0x8A3A5A, T_MUS, false) \
+    X("Morse Code", "Morse", "Type a message, hear and see it in Morse", NULL, NULL, app_morse, 58, 0x3A4A5A, T_TOOL | T_MUS, false) \
     X("Pixel Art", NULL, "Draw pixel pictures, make your Runner hero", NULL, NULL, app_pixel, 46, 0xE0457B, T_MAKE, false) \
     X("Code Lab", NULL, "Blocks, a robot, turtle drawing and real Python", "codelab", "Levels done: %d", app_codelab, 48, 0x2E9E6B, T_MAKE, false) \
     X("Photo Booth", "Booth", "4 photos, cool filters, a photo strip", NULL, NULL, app_booth, 47, 0xD94A8C, T_CAM, false) \

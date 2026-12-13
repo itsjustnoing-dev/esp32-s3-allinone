@@ -1,5 +1,7 @@
 // Pause menu, game-over panel, high scores, switching programs.
 #include "games.h"
+#include <stdlib.h>
+#include <math.h>
 #include "theme.h"   // menus follow Dark / Light + accent (the games keep their colors)
 #include "link.h"
 #include "transition.h"
@@ -74,12 +76,6 @@ input_event_t game_input(void)
     return ev;
 }
 
-static void panel(int x, int y, int w, int h)
-{
-    gfx_round_rect(x - 3, y - 3, w + 6, h + 6, 12, th.accent);
-    gfx_round_rect(x, y, w, h, 10, th.bar);
-}
-
 const char *help_current;
 uint16_t help_color = C_ACCENT;
 
@@ -97,15 +93,15 @@ pause_result_t game_pause_menu(const char *title)
     {
         if (backup) memcpy(lcd_framebuffer(), backup, SCREEN_W * SCREEN_H * 2);
         int ph = 52 + n * 28, py = (SCREEN_H - ph) / 2;
-        panel(70, py, 180, ph);
-        gfx_text_center(SCREEN_W / 2, py + 8, title, F_BOLD, th.accent);
+        gfx_shade(0, 0, SCREEN_W, SCREEN_H, 130);
+        gfx_popup(70, py, 180, ph, help_color);
+        gfx_text_center(SCREEN_W / 2, py + 11, title, F_BOLD, th.bright);
         gfx_text_center(SCREEN_W / 2, py + 28, "PAUSED", F_SMALL, th.muted);
         for (int i = 0; i < n; i++)
         {
             int y = py + 48 + i * 28;
             bool s = i == sel;
-            gfx_round_rect(84, y, 152, 24, 12, s ? th.accent : th.card);
-            gfx_text_center(SCREEN_W / 2, y + 3, items[i], F_NORMAL, s ? th.on_accent : (i == 3 ? th.accent : th.bright));
+            gfx_button(84, y, 152, 23, items[i], s, th.accent);
         }
         lcd_flush();
         input_event_t ev = game_input();
@@ -129,27 +125,56 @@ bool game_over_panel(const char *title, const char *line1, const char *line2, bo
 {
     int sel = 0;
     int64_t shown = millis();
+    uint16_t gold = th.light ? HEX(0xB07800) : C_YELLOW;
+    uint16_t *keep = heap_caps_malloc(SCREEN_W * SCREEN_H * 2, MALLOC_CAP_SPIRAM);
+    gfx_shade(0, 0, SCREEN_W, SCREEN_H, 110);
+    if (keep) memcpy(keep, lcd_framebuffer(), SCREEN_W * SCREEN_H * 2);
     while (1)
     {
-        panel(50, 46, 220, 150);
-        gfx_text_center(SCREEN_W / 2, 56, title, F_BOLD, new_best ? (th.light ? HEX(0xB07800) : C_YELLOW) : th.bright);
-        if (line1) gfx_text_center(SCREEN_W / 2, 82, line1, F_NORMAL, th.bright);
-        if (line2) gfx_text_center(SCREEN_W / 2, 102, line2, F_SMALL, new_best ? (th.light ? HEX(0xB07800) : C_YELLOW) : th.muted);
-        static const char *items[] = {"Play again", "Quit to Games"};
-        for (int i = 0; i < 2; i++)
+        int64_t ms = millis() - shown;
+        if (keep) memcpy(lcd_framebuffer(), keep, SCREEN_W * SCREEN_H * 2);
+        int drop = ms < 220 ? (int)((220 - ms) * (220 - ms) / 600) : 0;          // it slides in
+        int y0 = 34 - drop;
+        if (new_best)                                                          // a new record: confetti
+            for (int i = 0; i < 46; i++)
+            {
+                static const uint16_t CC[5] = {HEX(0xFFD84D), HEX(0xFF6FB5), HEX(0x4DA3FF), HEX(0x4ADE80), HEX(0xA78BFA)};
+                int fall = (int)((ms / 9 + i * 53) % 270) - 15, sway = (int)(8 * sinf(ms / 260.0f + i));
+                gfx_rect((i * 71) % SCREEN_W + sway, fall, 3 + i % 3, 5 - i % 3, CC[i % 5]);
+            }
+        gfx_popup(46, y0, 228, 172, new_best ? gold : help_color);
+        // a cup for a record, otherwise a flag
+        gfx_circle(SCREEN_W / 2, y0 + 26, 15, gfx_mix(new_best ? gold : help_color, th.light ? 0xFFFF : 0, 150));
+        if (new_best)
         {
-            int y = 128 + i * 28;
-            bool s = i == sel;
-            if (s) gfx_round_rect(84, y, 152, 24, 7, th.accent);
-            else gfx_round_rect(84, y, 152, 24, 7, th.card2);
-            gfx_text_center(SCREEN_W / 2, y + 3, items[i], F_NORMAL, s ? th.on_accent : th.bright);
+            gfx_round_rect(SCREEN_W / 2 - 6, y0 + 17, 13, 11, 5, gold);
+            gfx_rect(SCREEN_W / 2 - 6, y0 + 17, 13, 5, gold);
+            gfx_ring(SCREEN_W / 2 - 7, y0 + 21, 3, 1, gold); gfx_ring(SCREEN_W / 2 + 7, y0 + 21, 3, 1, gold);
+            gfx_rect(SCREEN_W / 2 - 1, y0 + 27, 3, 4, gold); gfx_rect(SCREEN_W / 2 - 5, y0 + 31, 11, 3, gold);
         }
+        else
+        {
+            gfx_rect(SCREEN_W / 2 - 5, y0 + 17, 2, 18, help_color);
+            gfx_triangle(SCREEN_W / 2 - 3, y0 + 17, SCREEN_W / 2 + 8, y0 + 22, SCREEN_W / 2 - 3, y0 + 27, help_color);
+        }
+        gfx_text_center(SCREEN_W / 2, y0 + 45, title, F_BOLD, new_best ? gold : th.bright);
+        if (line1) gfx_text_center(SCREEN_W / 2, y0 + 65, line1, F_NORMAL, th.bright);
+        if (line2) gfx_text_center(SCREEN_W / 2, y0 + 85, line2, F_SMALL, new_best ? gold : th.muted);
+        gfx_button(66, y0 + 108, 188, 24, "Play again", sel == 0, th.accent);
+        gfx_button(66, y0 + 138, 188, 24, "Quit", sel == 1, th.accent);
         lcd_flush();
         input_event_t ev = game_input();
         if (millis() - shown < 400) ev = EV_NONE; // don't skip it by accident
         if (ev == EV_UP || ev == EV_DOWN) { sel ^= 1; SFX_MOVE(); }
-        else if (ev == EV_SELECT) { SFX_SELECT(); return sel == 0; }
-        else if (ev == EV_STOP) return false;
+        else if (ev == EV_SELECT) { SFX_SELECT(); free(keep); return sel == 0; }
+        else if (ev == EV_STOP) { free(keep); return false; }
+        int tx, ty;
+        if (touch_tap(&tx, &ty) && ms > 400 && tx >= 66 && tx < 254 && ty >= y0 + 104)
+        {
+            SFX_SELECT();
+            free(keep);
+            return ty < y0 + 135;
+        }
         vTaskDelay(pdMS_TO_TICKS(15));
     }
 }
@@ -242,9 +267,8 @@ int choose_opponent(const char *title, uint16_t color, int sel, bool two_players
     while (1)
     {
         gfx_clear(th.bg);
-        gfx_rect(0, 0, SCREEN_W, 26, th.bar);
-        gfx_rect(0, 26, SCREEN_W, 2, color);
-        gfx_text(10, 5, title, F_BOLD, color, 0);
+        gfx_bar(26, color);
+        gfx_text(12, 6, title, F_BOLD, th.bright, 0);
         gfx_text_center(SCREEN_W / 2, 36, "Who do you play against?", F_NORMAL, th.bright);
         int w = n == 4 ? 72 : 96, gap = 6, x0 = (SCREEN_W - n * w - (n - 1) * gap) / 2;
         for (int i = 0; i < n; i++)
@@ -252,8 +276,8 @@ int choose_opponent(const char *title, uint16_t color, int sel, bool two_players
             int x = x0 + i * (w + gap), y = 62;
             bool s = i == sel;
             int bob = s ? (int)((millis() - t0) / 120 % 4 == 0 ? -2 : 0) : 0;
-            if (s) gfx_round_rect(x - 3, y - 3, w + 6, 138, 12, color);
-            gfx_round_rect(x, y, w, 132, 10, s ? th.card2 : th.card);
+            if (s) gfx_round_rect(x - 2, y - 2, w + 4, 136, 14, color);
+            gfx_round_rect(x, y, w, 132, 12, s ? th.card2 : th.card);
             if (i < 3) robot(x + w / 2, y + 40 + bob, s ? th.bright : th.muted, i);
             else two_people(x + w / 2, y + 40 + bob, C_PINK, C_BLUE);
             // little difficulty bars
@@ -261,7 +285,7 @@ int choose_opponent(const char *title, uint16_t color, int sel, bool two_players
                 for (int k = 0; k < 3; k++)
                     gfx_round_rect(x + w / 2 - 16 + k * 12, y + 64, 9, 6, 2, k <= i ? (i == 2 ? C_RED : i == 1 ? C_ORANGE : C_GREEN) : th.line);
             gfx_text_center(x + w / 2, y + 80, name[i], F_BOLD_S, s ? th.bright : th.muted);
-            gfx_text_center(x + w / 2, y + 100, i < 3 ? "CPU" : "", F_SMALL, th.dim);
+            gfx_text_center(x + w / 2, y + 95, i < 3 ? "CPU" : "", F_SMALL, th.dim);
             if (w > 80 || s) gfx_text_center(x + w / 2, y + 112, sub[i], F_SMALL, s ? color : th.dim);
         }
         gfx_text_center(SCREEN_W / 2, 216, "Left / right: choose   click: start   C: back", F_SMALL, th.dim);
@@ -287,14 +311,13 @@ static int choose_long(const char *title, uint16_t color, const char *const *nam
         if (sel < top) top = sel;
         if (sel >= top + 7) top = sel - 6;
         gfx_clear(th.bg);
-        gfx_rect(0, 0, SCREEN_W, 26, th.bar);
-        gfx_rect(0, 26, SCREEN_W, 2, color);
-        gfx_text(10, 5, title, F_BOLD, color, 0);
+        gfx_bar(26, color);
+        gfx_text(12, 6, title, F_BOLD, th.bright, 0);
         for (int k = 0; k < 7 && top + k < n; k++)
         {
             int i = top + k, y = 34 + k * 25;
             bool s = i == sel;
-            gfx_round_rect(12, y, SCREEN_W - 30, 22, 9, s ? color : th.card);
+            gfx_round_rect(12, y, SCREEN_W - 30, 22, 8, s ? color : th.card);
             gfx_text(22, y + 4, names[i], F_BOLD_S, s ? th.on_accent : th.bright, SCREEN_W - 50);
         }
         if (n > 7)
@@ -328,18 +351,17 @@ int choose_level(const char *title, uint16_t color, const char *const *names, in
     while (1)
     {
         gfx_clear(th.bg);
-        gfx_rect(0, 0, SCREEN_W, 26, th.bar);
-        gfx_rect(0, 26, SCREEN_W, 2, color);
-        gfx_text(10, 5, title, F_BOLD, color, 0);
+        gfx_bar(26, color);
+        gfx_text(12, 6, title, F_BOLD, th.bright, 0);
         gfx_text_center(SCREEN_W / 2, 40, "Choose one", F_NORMAL, th.bright);
         for (int i = 0; i < n; i++)
         {
             int y = 70 + i * 40;
             bool s = i == sel;
-            if (s) gfx_round_rect(57, y - 3, 206, 36, 12, color);
-            gfx_round_rect(60, y, 200, 30, 10, s ? th.card2 : th.card);
-            for (int k = 0; k <= i && k < 4; k++) gfx_circle(80 + k * 12, y + 15, 4, s ? color : th.dim);
-            gfx_text(140, y + 6, names[i], F_BOLD, s ? th.bright : th.muted, 0);
+            if (s) gfx_round_rect(38, y - 2, 244, 36, 13, color);
+            gfx_round_rect(40, y, 240, 32, 11, s ? th.card2 : th.card);
+            for (int k = 0; k <= i && k < 4; k++) gfx_circle(62 + k * 12, y + 16, 4, s ? color : th.dim);
+            gfx_text(122, y + 8, names[i], F_BOLD, s ? th.bright : th.muted, 0);
         }
         gfx_text_center(SCREEN_W / 2, 216, "Up / down: choose   click: start   C: back", F_SMALL, th.dim);
         lcd_flush();

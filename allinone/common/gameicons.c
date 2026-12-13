@@ -5,9 +5,9 @@
 #include "gfx.h"
 #include <math.h>
 
-extern const font_t font_VeraBold11;
+extern const font_t font_bold_s;
 // the colors of the Games program (games.h), here too so the Boot Manager draws the same pictures
-#define C_BG       HEX(0x091321)
+#define C_BG       HEX(0x0C0D1C)
 #define C_ACCENT   HEX(0x39D6C2)
 #define C_WHITE    HEX(0xFFFFFF)
 #define C_DIM      HEX(0x4A6077)
@@ -18,8 +18,8 @@ extern const font_t font_VeraBold11;
 #define C_BLUE     HEX(0x5AA9FF)
 #define C_PURPLE   HEX(0xB98CFF)
 #define C_PINK     HEX(0xFF7EB6)
-#define C_SEL_TEXT HEX(0x091321)
-#define F_BOLD_S   (&font_VeraBold11)
+#define C_SEL_TEXT HEX(0x0C0D1C)
+#define F_BOLD_S   (&font_bold_s)
 
 void game_icon(int i, int cx, int cy, uint16_t fg, uint16_t bg)
 {
@@ -343,6 +343,46 @@ void game_icon(int i, int cx, int cy, uint16_t fg, uint16_t bg)
         gfx_rect(cx - 8, cy + 4, 2, 3, C_WHITE); gfx_rect(cx + 6, cy + 4, 2, 3, C_WHITE);
         gfx_rect(cx - 6, cy + 7, 12, 2, C_WHITE);
         gfx_rect(cx - 1, cy + 9, 2, 5, C_WHITE); gfx_rect(cx - 6, cy + 14, 12, 2, C_WHITE);
+        break;
+    case 72: // Beat Stars: an arrow in a ring and a note
+        gfx_ring(cx - 4, cy + 3, 11, 2, C_WHITE);
+        gfx_triangle(cx - 10, cy + 1, cx + 2, cy + 1, cx - 4, cy + 9, C_YELLOW); gfx_rect(cx - 6, cy - 4, 4, 6, C_YELLOW);
+        gfx_circle(cx + 9, cy - 4, 3, C_WHITE); gfx_line(cx + 11, cy - 4, cx + 11, cy - 15, 2, C_WHITE); gfx_line(cx + 11, cy - 15, cx + 15, cy - 11, 2, C_WHITE);
+        break;
+    case 66: // Sand Lab: sand falling on a heap, next to water
+        gfx_circle(cx - 6, cy + 13, 9, HEX(0xFFE08A)); gfx_rect(cx - 16, cy + 8, 32, 7, HEX(0x3A8CF0));
+        gfx_triangle(cx - 16, cy + 14, cx + 6, cy + 14, cx - 5, cy - 2, HEX(0xFFE08A));
+        for (int k = 0; k < 6; k++) gfx_rect(cx - 6 + (k * 3) % 4, cy - 15 + k * 2, 2, 2, HEX(0xFFF0B0));
+        gfx_triangle(cx + 6, cy - 2, cx + 14, cy - 2, cx + 10, cy - 14, HEX(0xFF6A20)); gfx_circle(cx + 10, cy - 3, 4, HEX(0xFF9A30)); gfx_circle(cx + 10, cy - 2, 2, HEX(0xFFE070));
+        break;
+    case 67: // Star Flight: a ring with a ship flying through
+        gfx_rect(cx - 14, cy - 12, 2, 2, C_WHITE); gfx_rect(cx + 13, cy - 8, 2, 2, C_WHITE); gfx_rect(cx - 15, cy + 8, 1, 1, C_WHITE); gfx_rect(cx + 12, cy + 12, 1, 1, C_WHITE);
+        gfx_ring(cx, cy, 14, 3, C_YELLOW);
+        gfx_triangle(cx - 12, cy + 10, cx + 12, cy + 10, cx, cy - 8, HEX(0xE8EEFF));
+        gfx_triangle(cx - 4, cy + 10, cx + 4, cy + 10, cx, cy - 8, HEX(0x9AB0FF));
+        gfx_circle(cx - 6, cy + 11, 2, C_ORANGE); gfx_circle(cx + 6, cy + 11, 2, C_ORANGE);
+        break;
+    case 68: // Loud Bird: the bird and its sound
+        gfx_circle(cx - 4, cy + 2, 11, HEX(0xFFF0B0)); gfx_circle(cx + 1, cy - 3, 4, C_WHITE); gfx_circle(cx + 2, cy - 3, 2, HEX(0x101010));
+        gfx_triangle(cx + 5, cy + 1, cx + 13, cy - 2, cx + 5, cy + 4, HEX(0xE0401A)); gfx_triangle(cx + 5, cy + 5, cx + 11, cy + 9, cx + 4, cy + 8, HEX(0xE0401A));
+        gfx_triangle(cx - 12, cy + 1, cx - 2, cy + 2, cx - 10, cy + 9, HEX(0xE8A030));
+        gfx_arc(cx + 4, cy + 1, 13, 2, 35, 85, C_WHITE); gfx_arc(cx + 4, cy - 2, 18, 2, 30, 65, C_WHITE);
+        break;
+    case 69: // Time-lapse: a clock in a film strip
+        gfx_round_rect(cx - 16, cy - 12, 32, 24, 3, HEX(0x0E2A34));
+        for (int k = 0; k < 5; k++) { gfx_rect(cx - 13 + k * 6, cy - 10, 3, 2, C_WHITE); gfx_rect(cx - 13 + k * 6, cy + 8, 3, 2, C_WHITE); }
+        gfx_circle(cx, cy, 7, C_WHITE); gfx_line(cx, cy, cx, cy - 4, 2, C_RED); gfx_line(cx, cy, cx + 3, cy + 1, 2, HEX(0x101010));
+        break;
+    case 70: // Room Monitor: a thermometer and a line
+        gfx_round_rect(cx - 12, cy - 15, 8, 22, 4, C_WHITE); gfx_circle(cx - 8, cy + 9, 6, C_WHITE);
+        gfx_circle(cx - 8, cy + 9, 4, HEX(0xFF3048)); gfx_rect(cx - 9, cy - 7, 3, 14, HEX(0xFF3048));
+        gfx_line(cx + 1, cy + 8, cx + 5, cy - 1, 2, C_YELLOW); gfx_line(cx + 5, cy - 1, cx + 9, cy + 3, 2, C_YELLOW); gfx_line(cx + 9, cy + 3, cx + 14, cy - 9, 2, C_YELLOW);
+        break;
+    case 71: // Space Synth: a planet with a ring and a note
+        gfx_circle(cx - 2, cy + 3, 9, HEX(0xFF8AD0)); gfx_circle(cx - 5, cy, 4, HEX(0xFFC0E8));
+        gfx_line(cx - 15, cy + 8, cx + 11, cy - 2, 2, HEX(0xFFE8A0));
+        gfx_circle(cx + 6, cy - 6, 2, C_WHITE); gfx_circle(cx + 13, cy - 8, 2, C_WHITE);
+        gfx_line(cx + 8, cy - 6, cx + 8, cy - 15, 2, C_WHITE); gfx_line(cx + 15, cy - 8, cx + 15, cy - 16, 2, C_WHITE); gfx_line(cx + 8, cy - 15, cx + 15, cy - 16, 2, C_WHITE);
         break;
     case 64: // Sound Show: colored bars
     {

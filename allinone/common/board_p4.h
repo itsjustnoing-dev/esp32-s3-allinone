@@ -6,12 +6,16 @@
 // GPIO46/47/48 get their 3.3 V from the SD card's power line: p4_board_init() switches that on first.
 #pragma once
 #include "driver/gpio.h"
+gpio_num_t p4_cs_pin(void);      // common/p4_pins.c
+gpio_num_t p4_a_pin(void);
 
 // ILI9341 screen (SPI2)
 #define PIN_LCD_SCK     GPIO_NUM_5
 #define PIN_LCD_MOSI    GPIO_NUM_4
 #define PIN_LCD_MISO    GPIO_NUM_23
-#define PIN_LCD_CS      GPIO_NUM_22
+// CS may be on GPIO24 or GPIO22 (neighbors on the board, easy to mix up): the program measures at every start which of
+// the two has the wire (p4_pins.c). Button A is the other one.
+#define PIN_LCD_CS      p4_cs_pin()
 #define PIN_LCD_DC      GPIO_NUM_32
 #define PIN_LCD_RST     GPIO_NUM_33
 #define LCD_SPI_HZ      (40 * 1000 * 1000)  // 80 MHz glitches on this panel
@@ -38,7 +42,7 @@
 #define PIN_JOY_SW      GPIO_NUM_26
 
 // buttons (each one to GND): the names used on the screen
-#define PIN_BTN_STOP    GPIO_NUM_24         // "A"
+#define PIN_BTN_STOP    p4_a_pin()          // "A"
 #define PIN_BTN_A       GPIO_NUM_25         // "B"
 #define PIN_BTN_B       GPIO_NUM_46         // "C"
 #define PIN_BTN_START   GPIO_NUM_47         // "MENU"

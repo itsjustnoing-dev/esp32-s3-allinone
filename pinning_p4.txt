@@ -5,7 +5,7 @@ Unplug USB while you connect wires. The numbers are the GPIO numbers printed nex
 SCREEN (ILI9341)          P4
   VCC                     3V3
   GND                     GND
-  CS                      22
+  CS                      24    (22 works too: the program finds out by itself)
   RESET                   33
   DC / RS                 32
   SDI (MOSI)              4
@@ -28,7 +28,7 @@ JOYSTICK                  P4
   SW                      26
 
 BUTTONS (the other leg of every button goes to GND)
-  A                       24
+  A                       22    (or 24, if the screen's CS is on 22)
   B                       25
   C                       46
   MENU                    47

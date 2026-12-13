@@ -5,32 +5,33 @@
 #include "board.h"
 #include "lcd.h"
 #include "gfx.h"
+#include "theme.h"
 #include "input.h"
 #include "sfx.h"
 
 // Colors (same palette as the media player)
-#define C_BG       HEX(0x091321)
-#define C_HEADER   HEX(0x111F32)
-#define C_CARD     HEX(0x172940)
-#define C_CARD2    HEX(0x1C3048)
-#define C_ACCENT   HEX(0x39D6C2)
+#define C_BG       HEX(TH_BG)
+#define C_HEADER   HEX(TH_BAR)
+#define C_CARD     HEX(TH_CARD)
+#define C_CARD2    HEX(TH_CARD2)
+#define C_ACCENT   HEX(0x2EE6C5)
 #define C_WHITE    HEX(0xFFFFFF)
-#define C_MUTED    HEX(0x91A9C2)
-#define C_DIM      HEX(0x4A6077)
-#define C_GREEN    HEX(0x55DB9A)
-#define C_RED      HEX(0xFF6868)
-#define C_ORANGE   HEX(0xFFB454)
-#define C_YELLOW   HEX(0xFFE066)
-#define C_BLUE     HEX(0x5AA9FF)
-#define C_PURPLE   HEX(0xB98CFF)
-#define C_PINK     HEX(0xFF7EB6)
-#define C_LINE     HEX(0x26364B)
-#define C_SEL_TEXT HEX(0x091321)
+#define C_MUTED    HEX(TH_MUTED)
+#define C_DIM      HEX(TH_DIM)
+#define C_GREEN    HEX(0x4ADE80)
+#define C_RED      HEX(0xFF5D73)
+#define C_ORANGE   HEX(0xFF9F43)
+#define C_YELLOW   HEX(0xFFD84D)
+#define C_BLUE     HEX(0x4DA3FF)
+#define C_PURPLE   HEX(0xA78BFA)
+#define C_PINK     HEX(0xFF6FB5)
+#define C_LINE     HEX(TH_LINE)
+#define C_SEL_TEXT HEX(TH_BG)
 
-#define F_SMALL  (&font_DejaVu12)
-#define F_NORMAL (&font_DejaVu15)
-#define F_BOLD   (&font_VeraBold14)
-#define F_BOLD_S (&font_VeraBold11)
+#define F_SMALL  (&font_small)
+#define F_NORMAL (&font_normal)
+#define F_BOLD   (&font_bold)
+#define F_BOLD_S (&font_bold_s)
 
 typedef enum { PAUSE_RESUME, PAUSE_RESTART, PAUSE_QUIT } pause_result_t;
 
@@ -109,5 +110,13 @@ void app_chill(void);
 void app_recorder(void);
 void app_soundshow(void);
 void app_tuner(void);
+void game_loudbird(void);
+void app_timelapse(void);
+// new apps (2026-12-13)
+void game_sand(void);
+void game_flight(void);
+void game_beat(void);
+void app_room(void);
+void app_synth(void);
 // "Joystick or tilt?" screen. Returns 1 = tilt, 0 = joystick, -1 = back. No sensor: 0 without asking.
 int control_choose(const char *title, const char *key, const char *tilt_text, const char *joy_text);                         // 3-step motion sensor setup (true = done)

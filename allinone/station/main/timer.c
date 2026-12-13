@@ -82,7 +82,7 @@ static void tabs(int tab)
 {
     gfx_clear(C_BG);   // start from an empty screen, otherwise old text stays under the new text
     gfx_rect(0, 0, SCREEN_W, 22, C_HEADER);
-    gfx_rect(0, 22, SCREEN_W, 2, TAB_COL[tab]);
+    gfx_line_glow(22, TAB_COL[tab]);
     gfx_text(6, 4, "TIMERS", F_BOLD_S, TAB_COL[tab], 0);
     static const char *names[TABS] = {"Stopwatch", "Timer", "Focus", "Alarm"};
     int x = 62;

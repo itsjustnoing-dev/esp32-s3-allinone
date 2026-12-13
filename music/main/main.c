@@ -31,8 +31,8 @@ void app_main(void)
     topbar_init();
     lcd_init();
     gfx_clear(HEX(0x091321));
-    gfx_text_center(SCREEN_W / 2, 100, "MEDIA PLAYER", &font_VeraBold14, HEX(0x39D6C2));
-    gfx_text_center(SCREEN_W / 2, 124, "Reading SD card...", &font_DejaVu12, HEX(0x91A9C2));
+    gfx_text_center(SCREEN_W / 2, 100, "MEDIA PLAYER", &font_bold, HEX(0x39D6C2));
+    gfx_text_center(SCREEN_W / 2, 124, "Reading SD card...", &font_small, HEX(0x91A9C2));
     lcd_flush();
 
     input_init();

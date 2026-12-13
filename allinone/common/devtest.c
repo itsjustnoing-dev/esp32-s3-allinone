@@ -82,10 +82,32 @@ static void put_run(int count, uint16_t px)
 }
 
 static void send_screen_inner(int step);
+extern void devtest_open(const char *name) __attribute__((weak));   // common/appcat.c (only in some programs)
 static void send_screen(int step)
 {
     bool bar = topbar_overlay_begin && topbar_overlay_begin();
+    // a full picture goes over the cable 13 x faster: the PC switches along when it reads this line
+    bool fast = step == 1 && uart_is_driver_installed(PORT) && CONFIG_ESP_CONSOLE_UART_NUM == 0;
+    if (fast)
+    {
+        printf("\n@BAUD 1500000\n");
+        fflush(stdout);
+        uart_wait_tx_idle_polling(PORT);
+        uart_set_baudrate(PORT, 1500000);
+        uart_flush_input(PORT);
+        uint8_t go;
+        uart_read_bytes(PORT, &go, 1, pdMS_TO_TICKS(1000));   // the PC sends a character when it has switched too
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
     send_screen_inner(step);
+    if (fast)
+    {
+        printf("@BAUD 115200\n");
+        fflush(stdout);
+        uart_wait_tx_idle_polling(PORT);
+        uart_set_baudrate(PORT, 115200);
+        vTaskDelay(pdMS_TO_TICKS(120));
+    }
     if (bar && topbar_overlay_end) topbar_overlay_end();
 }
 
@@ -179,6 +201,72 @@ static void send_recording(void)
     rec_ready = false;
 }
 
+// ------------------------------------------------------------------ a file from the PC ("+size|/sd/songs/x.mp3<enter>")
+// The PC sends blocks of 4096 bytes + a CRC32; every good one gets "@K", a damaged one "@R" (send it again).
+// Only new files: an existing file is never touched. (p4/send.py is the PC side.)
+#include <stdlib.h>
+#include <unistd.h>
+#include <sys/stat.h>
+#include "esp_rom_crc.h"
+#define BLOCK 4096
+static bool read_all(uint8_t *to, int n)
+{
+    int got = 0;
+    while (got < n)
+    {
+        int r = uart_read_bytes(PORT, to + got, n - got, pdMS_TO_TICKS(1500));
+        if (r <= 0) return false;
+        got += r;
+    }
+    return true;
+}
+
+static void get_file(char *cmd)
+{
+    char *path = strchr(cmd, '|');
+    int size = atoi(cmd);
+    struct stat st;
+    if (!path || size <= 0 || strncmp(path + 1, "/sd/", 4) || strstr(path, "..")) { printf("\n@NO wrong command\n"); return; }
+    path++;
+    if (stat(path, &st) == 0) { printf("\n@NO it is on the SD card already\n"); return; }
+    char part[200];
+    snprintf(part, sizeof(part), "%s.part", path);
+    char *slash = strrchr(part, '/');
+    if (slash > part + 3) { *slash = 0; mkdir(part, 0777); *slash = '/'; }
+    uint8_t *b = heap_caps_malloc(BLOCK + 4, MALLOC_CAP_8BIT);
+    FILE *f = b ? fopen(part, "wb") : NULL;
+    if (!f) { free(b); printf("\n@NO the SD card can't be written\n"); return; }
+    uart_driver_delete(PORT);                                  // a bigger mailbox for this job
+    uart_driver_install(PORT, BLOCK * 2, 0, 0, NULL, 0);
+    printf("\n@FILE\n");
+    fflush(stdout);
+    uart_wait_tx_idle_polling(PORT);
+    uart_set_baudrate(PORT, 1500000);
+    int pos = 0, bad = 0;
+    while (pos < size && bad < 25)
+    {
+        int n = size - pos > BLOCK ? BLOCK : size - pos;
+        uint32_t crc = 0;
+        bool ok = read_all(b, n + 4);
+        if (ok) { memcpy(&crc, b + n, 4); ok = crc == esp_rom_crc32_le(0, b, n); }
+        if (!ok) { bad++; vTaskDelay(pdMS_TO_TICKS(60)); uart_flush_input(PORT); printf("\n@R\n"); fflush(stdout); continue; }
+        if (fwrite(b, 1, n, f) != (size_t)n) { printf("\n@NO the SD card is full\n"); break; }
+        pos += n;
+        printf("\n@K\n");
+        fflush(stdout);
+    }
+    fflush(stdout);
+    uart_wait_tx_idle_polling(PORT);
+    uart_set_baudrate(PORT, 115200);
+    fclose(f);
+    if (pos == size) rename(part, path);
+    else unlink(part);                                         // (only our own unfinished piece)
+    uart_driver_delete(PORT);
+    uart_driver_install(PORT, 256, 0, 0, NULL, 0);
+    free(b);
+    printf("\ntest: file %s\n", pos == size ? "saved" : "not complete");
+}
+
 // ------------------------------------------------------------------ the buttons
 static void press(uint32_t buttons, int ms)
 {
@@ -190,6 +278,9 @@ uint32_t devtest_keys(void)
 {
     static bool ready;
     static int code = -1;
+    static char name[180];
+    static bool is_file;
+    static int name_n = -1;
     if (!ready)
     {
         ready = true;
@@ -209,6 +300,16 @@ uint32_t devtest_keys(void)
     )
     {
         active = true;
+        if (name_n < 0 && (c == '=' || c == '+')) { name_n = 0; is_file = c == '+'; continue; }            // =Life<enter> = open that game or Studio app
+        if (name_n >= 0)
+        {
+            if (c >= 32) { if (name_n < (int)sizeof(name) - 1) name[name_n++] = c; continue; }
+            name[name_n] = 0;
+            name_n = -1;
+            if (is_file) { get_file(name); continue; }
+            if (devtest_open) devtest_open(name);
+            continue;
+        }
         if (c == '#') { code = 0; continue; }
         if (code >= 0)
         {

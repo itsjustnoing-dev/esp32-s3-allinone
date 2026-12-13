@@ -121,7 +121,7 @@ static void draw(const char *msg, int anim_c, int anim_y, int anim_p, bool show_
 {
     gfx_clear(C_BG);
     gfx_rect(0, 0, SCREEN_W, 24, C_HEADER);
-    gfx_rect(0, 24, SCREEN_W, 2, C_YELLOW);
+    gfx_line_glow(24, C_YELLOW);
     gfx_text(10, 4, "FOUR IN A ROW", F_BOLD, C_YELLOW, 0);
     static const char *modes[] = {"vs CPU (easy)", "vs CPU (medium)", "vs CPU (hard)", "2 players"};
     gfx_text(310 - gfx_text_width(modes[mode], F_SMALL), 6, modes[mode], F_SMALL, C_MUTED, 0);

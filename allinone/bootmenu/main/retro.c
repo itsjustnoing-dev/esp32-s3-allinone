@@ -30,10 +30,10 @@
 #define C_TEXT   th.text
 #define C_BRIGHT th.bright
 #define C_DIM    th.dim
-#define F_SMALL  (&font_DejaVu12)
-#define F_TEXT   (&font_DejaVu15)
-#define F_BOLD   (&font_VeraBold14)
-#define F_BOLDS  (&font_VeraBold11)
+#define F_SMALL  (&font_small)
+#define F_TEXT   (&font_normal)
+#define F_BOLD   (&font_bold)
+#define F_BOLDS  (&font_bold_s)
 #define C_ORANGE_FIX HEX(0xF08A24)
 
 typedef struct {

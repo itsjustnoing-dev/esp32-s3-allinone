@@ -58,14 +58,18 @@ void input_init(void)
     adc_oneshot_config_channel(adc, JOY_ADC_Y, &ccfg);
     if (sys_on(SYS_JOY))
     {
-        int sx = 0, sy = 0, v;
+        int sx = 0, sy = 0, v, lx = 4095, ly = 4095;
+        sys_joy_pull(true);                                // is there a stick at all?
+        adc_oneshot_read(adc, JOY_ADC_X, &lx);
+        adc_oneshot_read(adc, JOY_ADC_Y, &ly);
+        sys_joy_pull(false);
         for (int i = 0; i < 16; i++)
         {
             v = 2048; adc_oneshot_read(adc, JOY_ADC_X, &v); sx += v;
             v = 2048; adc_oneshot_read(adc, JOY_ADC_Y, &v); sy += v;
         }
         sx /= 16; sy /= 16;
-        if (sx > 1500 && sx < 2600 && sy > 1500 && sy < 2600) { joy_cx = sx; joy_cy = sy; sys_joy_seen(); }   // (not held at the start)
+        if (lx < 3000 && ly < 3000 && sx > 1500 && sx < 2600 && sy > 1500 && sy < 2600) { joy_cx = sx; joy_cy = sy; sys_joy_seen(); }   // (not held at the start)
     }
 
     gpio_config_t io = {
@@ -170,6 +174,7 @@ static void test_poll(void)
     {
         adc_oneshot_read(adc, JOY_ADC_X, &x);
         adc_oneshot_read(adc, JOY_ADC_Y, &y);
+        x = sys_joy_guard(false, x); y = sys_joy_guard(true, y);
     }
     if (y < 1000) real |= TB_UP;
     if (y > 3100) real |= TB_DOWN;
@@ -306,7 +311,7 @@ int input_joy_x(void)
 
 bool input_btn(int b)
 {
-    static const gpio_num_t pins[6] = {PIN_BTN_STOP, PIN_BTN_A, PIN_BTN_B, PIN_BTN_START, PIN_BTN_SELECT, PIN_JOY_SW};
+    const gpio_num_t pins[6] = {PIN_BTN_STOP, PIN_BTN_A, PIN_BTN_B, PIN_BTN_START, PIN_BTN_SELECT, PIN_JOY_SW};
     return b >= 0 && b < 6 && pin_level(pins[b]) == 0;
 }
 

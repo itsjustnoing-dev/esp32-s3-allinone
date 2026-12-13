@@ -12,7 +12,7 @@
 #include "freertos/task.h"
 #include "esp_heap_caps.h"
 
-extern const font_t font_VeraBold14, font_DejaVu12;
+extern const font_t font_bold, font_small;
 
 // the screen pixels are RGB565 with the bytes swapped (SPI order)
 static inline uint16_t scale_px(uint16_t p, int k256)
@@ -51,7 +51,7 @@ void trans_home(void)
         if (step >= 4)
         {
             house(SCREEN_W / 2, SCREEN_H / 2 - 6, acc, card);
-            if (step == 6) gfx_text_center(SCREEN_W / 2, SCREEN_H / 2 + 14, "Home", &font_VeraBold14, th.bright);
+            if (step == 6) gfx_text_center(SCREEN_W / 2, SCREEN_H / 2 + 14, "Home", &font_bold, th.bright);
         }
         lcd_flush();
     }
@@ -74,7 +74,7 @@ void trans_launch(const char *name, uint32_t rgb, void (*glyph)(int cx, int cy))
     }
     gfx_clear(c);
     if (glyph) glyph(SCREEN_W / 2, SCREEN_H / 2 - 22);
-    gfx_text_center(SCREEN_W / 2, SCREEN_H / 2 + 8, name, &font_VeraBold14, HEX(0xFFFFFF));
+    gfx_text_center(SCREEN_W / 2, SCREEN_H / 2 + 8, name, &font_bold, HEX(0xFFFFFF));
     for (int i = 0; i < 3; i++) gfx_circle(SCREEN_W / 2 - 10 + i * 10, SCREEN_H / 2 + 36, 2, HEX(0xFFFFFF));
     lcd_flush();
 }

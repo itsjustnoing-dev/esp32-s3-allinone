@@ -6,6 +6,7 @@
 #include "tests.h"
 #include "board.h"
 #include "gfx.h"
+#include "theme.h"
 #include "input.h"
 #include "touch.h"
 #include "link.h"
@@ -42,20 +43,20 @@ void dht_start(void);
 bool dht_get(float *temp_c, float *hum);
 bool dht_missing(void);
 
-#define C_BG     HEX(0x0B0F17)
-#define C_BAR    HEX(0x141B27)
-#define C_CARD   HEX(0x1B2433)
-#define C_CARD2  HEX(0x24304A)
-#define C_TEXT   HEX(0xC9D3E0)
+#define C_BG     HEX(TH_BG)
+#define C_BAR    HEX(TH_BAR)
+#define C_CARD   HEX(TH_CARD)
+#define C_CARD2  HEX(TH_CARD2)
+#define C_TEXT   HEX(TH_TEXT)
 #define C_BRIGHT HEX(0xFFFFFF)
-#define C_DIM    HEX(0x6C7A8E)
+#define C_DIM    HEX(TH_DIM)
 #define C_GREEN  HEX(0x40D060)
 #define C_RED    HEX(0xFF5C5C)
 #define C_ORANGE HEX(0xFFB454)
-#define F_TEXT   (&font_DejaVu15)
-#define F_SMALL  (&font_DejaVu12)
-#define F_BOLD   (&font_VeraBold14)
-#define F_BOLDS  (&font_VeraBold11)
+#define F_TEXT   (&font_normal)
+#define F_SMALL  (&font_small)
+#define F_BOLD   (&font_bold)
+#define F_BOLDS  (&font_bold_s)
 
 static uint16_t acc;
 
@@ -1333,7 +1334,7 @@ static void test_temp(void)
 
 enum { PK_SCREEN, PK_WIRE, PK_BUTTON, PK_PULLUP, PK_ADC, PK_LINK, PK_TOUCH };
 typedef struct { int8_t pin; const char *part, *name; uint8_t kind; } pin_t;
-static const pin_t PINS[] = {
+static pin_t PINS[] = {
 #if CONFIG_IDF_TARGET_ESP32P4
     {-1, "Screen", "SCK MOSI CS DC RST", PK_SCREEN},
     {PIN_LCD_MISO, "Screen/touch", "MISO", PK_TOUCH},
@@ -1341,7 +1342,7 @@ static const pin_t PINS[] = {
     {20, "Joystick", "VRx", PK_ADC},
     {21, "Joystick", "VRy", PK_ADC},
     {PIN_JOY_SW, "Joystick", "SW (click)", PK_BUTTON},
-    {PIN_BTN_STOP, "Button", "A", PK_BUTTON},
+    {22, "Button", "A", PK_BUTTON},                 // (22 or 24: the one the screen's CS is not on)
     {PIN_BTN_A, "Button", "B", PK_BUTTON},
     {PIN_BTN_B, "Button", "C", PK_BUTTON},
     {PIN_BTN_START, "Button", "MENU", PK_BUTTON},
@@ -1484,6 +1485,9 @@ static void test_pins(void)
            link_ok, touch_v);
 #endif
 
+#if CONFIG_IDF_TARGET_ESP32P4
+    for (int i = 0; i < PIN_N; i++) if (PINS[i].kind == PK_BUTTON && !strcmp(PINS[i].name, "A")) PINS[i].pin = PIN_BTN_STOP;
+#endif
     for (int i = 0; i < PIN_N; i++)
     {
         const pin_t *p = &PINS[i];

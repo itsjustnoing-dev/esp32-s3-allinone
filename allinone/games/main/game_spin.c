@@ -165,7 +165,7 @@ static void draw_wheel(const wheel_t *w, float ang, int win_slice, bool flash, f
     for (int s = 0; s < m; s++)   // lines between the slices + the pegs on the rim
     {
         float a = ang + s * sa;
-        for (int r = 18; r < R; r += 2) gfx_rect(CX + (int)(cosf(a) * r), CY + (int)(sinf(a) * r), 2, 2, HEX(0xFFFFFF));
+        gfx_line(CX + cosf(a) * 18, CY + sinf(a) * 18, CX + cosf(a) * R, CY + sinf(a) * R, 2, HEX(0xFFFFFF));
         gfx_circle(CX + (int)(cosf(a) * (R + 3)), CY + (int)(sinf(a) * (R + 3)), 3, HEX(0xFFF3C4));
     }
     const font_t *f = m > 10 ? F_SMALL : F_BOLD_S;

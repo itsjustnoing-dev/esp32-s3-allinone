@@ -89,7 +89,7 @@ static void tilt_check(void)
 
         gfx_clear(C_BG);
         gfx_rect(0, 0, SCREEN_W, 24, C_HEADER);
-        gfx_rect(0, 24, SCREEN_W, 2, C_ACCENT);
+        gfx_line_glow(24, C_ACCENT);
         gfx_text(10, 5, "TILT SETUP  -  TEST", F_BOLD_S, C_ACCENT, 0);
         gfx_round_rect(20, 38, SCREEN_W - 40, 142, 10, HEX(0xD9B98C));
         gfx_circle((int)x + 1, (int)y + 2, 9, HEX(0x5C4630));
@@ -119,7 +119,7 @@ bool tilt_setup(void)
         {
             gfx_clear(C_BG);
             gfx_rect(0, 0, SCREEN_W, 24, C_HEADER);
-            gfx_rect(0, 24, SCREEN_W, 2, C_ACCENT);
+            gfx_line_glow(24, C_ACCENT);
             char t[32];
             snprintf(t, sizeof(t), "TILT SETUP  %d / 3", step + 1);
             gfx_text(10, 5, t, F_BOLD_S, C_ACCENT, 0);
@@ -197,7 +197,7 @@ int control_choose(const char *title, const char *key, const char *tilt_text, co
     {
         gfx_clear(C_BG);
         gfx_rect(0, 0, SCREEN_W, 24, C_HEADER);
-        gfx_rect(0, 24, SCREEN_W, 2, C_ACCENT);
+        gfx_line_glow(24, C_ACCENT);
         gfx_text(10, 5, title, F_BOLD_S, C_ACCENT, 0);
         gfx_text_center(SCREEN_W / 2, 36, "How do you want to play?", F_BOLD, C_WHITE);
         for (int i = 0; i < 2; i++)

@@ -5,6 +5,16 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+// the Dark colors (0xRRGGBB). Background, cards and bars are "glass": see gfx.h
+#define TH_BG     0x0C0D1C
+#define TH_BAR    0x15172B
+#define TH_CARD   0x1D203A
+#define TH_CARD2  0x2C3054
+#define TH_LINE   0x363B62
+#define TH_TEXT   0xD3D8EE
+#define TH_MUTED  0xA0A8CC
+#define TH_DIM    0x767EA6
+
 typedef struct {
     bool light;              // Light mode
     uint16_t bg;             // the background
