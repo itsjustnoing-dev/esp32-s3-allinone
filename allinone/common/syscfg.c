@@ -23,7 +23,7 @@ static const char *const keys[SYS_COUNT] = {
 };
 #if CONFIG_IDF_TARGET_ESP32P4
 #define FLIP_DEFAULT 1
-#define JOYDIR_DEFAULT 7      // (the stick is mounted a quarter turn around)
+#define JOYDIR_DEFAULT 1      // (the stick is mounted a quarter turn around: up/down and left/right swapped, not reversed)
 #else
 #define FLIP_DEFAULT 0
 #define JOYDIR_DEFAULT 0
