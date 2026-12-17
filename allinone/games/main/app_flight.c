@@ -18,9 +18,9 @@
 #define NST 130
 enum { K_ROCK, K_RING, K_GEM };
 typedef struct { float x, y, z, r; uint8_t kind, on, look; } obj_t;
-static obj_t ob[NOBJ];
-static struct { float x, y, z; } st3[NST];
-static struct { float x, y, vx, vy, life; uint16_t c; } bit3[60];
+static EXT_RAM_BSS_ATTR obj_t ob[NOBJ];
+static EXT_RAM_BSS_ATTR struct { float x, y, z; } st3[NST];
+static EXT_RAM_BSS_ATTR struct { float x, y, vx, vy, life; uint16_t c; } bit3[60];
 static float px, py, cam_cos, cam_sin;      // where the ship is, and how much it leans
 
 static void see(float x, float y, float z, float *ox, float *oy)
@@ -267,7 +267,7 @@ again:
         snprintf(s, sizeof(s), "%d", rings);
         gfx_ring(SCREEN_W - 46, 15, 7, 2, C_YELLOW);
         gfx_text(SCREEN_W - 34, 6, s, F_BOLD, C_YELLOW, 0);
-        if (dist < 400) gfx_text_center(160, 40, "Fly through the rings!   B = laser", F_BOLD_S, C_WHITE);
+        if (dist < 400) gfx_text_center(160, 40, "Fly through the rings!   A = laser", F_BOLD_S, C_WHITE);
         if (flash > 0.9f) gfx_tint(0, 0, SCREEN_W, SCREEN_H, HEX(0xFF2040), (int)((flash - 0.9f) * 400));
         game_frame();
         if (shield <= 0)

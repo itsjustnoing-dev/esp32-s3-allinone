@@ -65,7 +65,7 @@ static void load_text(const char *t)
 
 typedef struct { bool is_str; double n; char s[64]; } val_t;
 #define NVARS 40
-static struct { char name[16]; val_t v; } vars[NVARS];
+static EXT_RAM_BSS_ATTR struct { char name[16]; val_t v; } vars[NVARS];
 static int nvars;
 static char err[80];
 static int err_line;
@@ -625,7 +625,7 @@ static void draw_editor(const char *msg)
     gfx_rect(0, 0, SCREEN_W, 20, C_HEADER);
     gfx_text(6, 3, "PYTHON", F_BOLD_S, HEX(0xFFD23A), 0);
     gfx_text(64, 4, fname, F_SMALL, C_MUTED, 150);
-    gfx_text(SCREEN_W - 6 - gfx_text_width("MENU: run...", F_SMALL), 4, "MENU: run...", F_SMALL, C_DIM, 0);
+    gfx_text(SCREEN_W - 6 - gfx_text_width("#: run...", F_SMALL), 4, "#: run...", F_SMALL, C_DIM, 0);
     if (cur < top) top = cur;
     if (cur >= top + ROWS) top = cur - ROWS + 1;
     for (int r = 0; r < ROWS && top + r < nlines; r++)
@@ -642,7 +642,7 @@ static void draw_editor(const char *msg)
         draw_code(28 + sp / 4 * 18 + (sp % 4) * 4, y + 1, src[i] + sp, SCREEN_W - 34);
     }
     gfx_rect(0, 216, SCREEN_W, 24, C_HEADER);
-    gfx_text_center(SCREEN_W / 2, 221, msg ? msg : "click = change line   MENU = run, new line, indent, save", F_SMALL, msg ? C_YELLOW : C_MUTED);
+    gfx_text_center(SCREEN_W / 2, 221, msg ? msg : "click = change line   # = run, new line, indent, save", F_SMALL, msg ? C_YELLOW : C_MUTED);
     lcd_flush();
 }
 
@@ -664,7 +664,7 @@ static bool open_file(const char *name)
     snprintf(path, sizeof(path), CODE_DIR "/%s", name);
     FILE *f = fopen(path, "r");
     if (!f) return false;
-    static char text[MAXL * LW];
+    static EXT_RAM_BSS_ATTR char text[MAXL * LW];
     int n = fread(text, 1, sizeof(text) - 1, f);
     fclose(f);
     text[n > 0 ? n : 0] = 0;
@@ -676,7 +676,7 @@ static bool open_file(const char *name)
 // pick a program: the examples, then the .py files in /sd/code
 static bool open_menu(void)
 {
-    static char files[24][40];
+    static EXT_RAM_BSS_ATTR char files[24][40];
     static const char *names[NEX + 25];
     int nf = 0;
     if (sd_mount())
@@ -708,7 +708,7 @@ void app_pylab(void)
     if (!src) src = heap_caps_calloc(MAXL, LW, MALLOC_CAP_SPIRAM);
     if (!src) return;
     if (!open_menu()) return;
-    const char *msg = "Tip: MENU = run your program";
+    const char *msg = "Tip: # = run your program";
     int64_t msg_until = millis() + 2500;
     while (1)
     {

@@ -174,7 +174,7 @@ void app_room(void)
                               h < 33 ? "Dry air: a plant or a bowl of water helps." : mic && noise > 75 ? "It's loud here!" : "Nice and comfortable.";
             gfx_text_center(160, 192, say, F_BOLD_S, th.bright);
             if (save) snprintf(s, sizeof(s), "Saving every minute (%d)", saved);
-            gfx_button(60, 213, 200, 22, save ? s : save_bad ? "No SD card" : "Save to SD (MODE)", save, C_RED);
+            gfx_button(60, 213, 200, 22, save ? s : save_bad ? "No SD card" : "Save to SD (D)", save, C_RED);
             game_frame();
         }
         vTaskDelay(pdMS_TO_TICKS(15));
@@ -282,11 +282,11 @@ void app_synth(void)
     sy_scale = score_load("sy_scale", 0) % 5;
     sy_on = false;
     sfx_set_render(sy_render);
-    static struct { float x, y, r; uint16_t c; } tr[48];      // the glowing trail
+    static EXT_RAM_BSS_ATTR struct { float x, y, r; uint16_t c; } tr[48];      // the glowing trail
     memset(tr, 0, sizeof(tr));
     int tr_w = 0, tx, ty, last_note = -1;
     float cx = 160, cy = 110;
-    static struct { float x, y, v; } star[60];
+    static EXT_RAM_BSS_ATTR struct { float x, y, v; } star[60];
     for (int i = 0; i < 60; i++) { star[i].x = rnd(320); star[i].y = 26 + rnd(184); star[i].v = 4 + rnd(16); }
     while (touch_tap(&tx, &ty)) {}
     int64_t last = millis();
@@ -350,11 +350,11 @@ void app_synth(void)
         int glow = (int)(sy_level * 10);
         gfx_ring((int)cx, (int)cy, 17 + glow, 2, HEX(0xB08CFF));
         gfx_circle((int)cx, (int)cy, 11, HEX(0x8A5CFF)); gfx_circle((int)cx - 3, (int)cy - 3, 5, HEX(0xE0D0FF));
-        header("SPACE SYNTH", HEX(0xB08CFF), "hold B / touch = play");
+        header("SPACE SYNTH", HEX(0xB08CFF), "hold A / touch = play");
         char s[48];
-        snprintf(s, sizeof(s), "MENU: %s", V_NAME[sy_voice]);
+        snprintf(s, sizeof(s), "#: %s", V_NAME[sy_voice]);
         gfx_button(6, 214, 150, 22, s, false, HEX(0x8A5CFF));
-        snprintf(s, sizeof(s), "MODE: %s", S_NAME[scale]);
+        snprintf(s, sizeof(s), "D: %s", S_NAME[scale]);
         gfx_button(164, 214, 150, 22, s, false, HEX(0x8A5CFF));
         game_frame();
         vTaskDelay(1);
@@ -401,7 +401,7 @@ void app_timelapse(void)
     uint32_t num = 0;
     lk_frame_t fi;
     int64_t next = 0, begin = 0, note_until = 0, moved_at = -100000;
-    static float back[24 * 32];              // how bright every part of the picture normally is
+    static EXT_RAM_BSS_ATTR float back[24 * 32];              // how bright every part of the picture normally is
     int settle = 0;
     topbar_suppress(true);
     while (touch_tap(&tx, &ty)) {}
@@ -461,12 +461,12 @@ void app_timelapse(void)
         else if (n < 0) lost++;
 
         // the guard: which parts are a lot brighter or darker than normal?
-        static uint8_t hot[24 * 32];
+        static EXT_RAM_BSS_ATTR uint8_t hot[24 * 32];
         if (guard && fresh)
         {
             int changed = 0;
             float sum = 0;
-            static float nowb[24 * 32];
+            static EXT_RAM_BSS_ATTR float nowb[24 * 32];
             for (int y = 0; y < 24; y++)
                 for (int x = 0; x < 32; x++)
                 {
@@ -531,7 +531,7 @@ void app_timelapse(void)
         }
         gfx_shade(0, 198, SCREEN_W, 42, 110);
         gfx_button(8, 208, 100, 22, "", false, C_ACCENT);
-        gfx_text_center(58, 211, guard ? "MODE: film" : "MODE: guard", F_SMALL, th.bright);
+        gfx_text_center(58, 211, guard ? "D: film" : "D: guard", F_SMALL, th.bright);
         gfx_circle(160, 218, 17, C_WHITE); gfx_circle(160, 218, 14, HEX(0x101010));
         if (run) gfx_round_rect(153, 211, 14, 14, 3, C_RED); else gfx_circle(160, 218, 11, C_RED);
         if (run) { snprintf(s, sizeof(s), guard ? "%d photos" : "%d pictures", count); gfx_text_center(260, 211, s, F_BOLD_S, C_WHITE); }

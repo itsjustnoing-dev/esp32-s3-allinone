@@ -6,6 +6,7 @@
 // The camera board does the saving itself (the SD card is in it); we only show and steer.
 //
 // Buttons: LEFT / RIGHT = mode, A / click = shutter (start / stop), START or SELECT = settings, B = back.
+// Keypad:  1 = flash (off / photos / always on), 3 = microphone on / off.
 // Touch:   tap the round button = shutter, tap a mode name or swipe = mode, tap the gear = settings.
 #include "games.h"
 #include "touch.h"
@@ -19,21 +20,36 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include "board.h"
+#include "pad.h"
+
+#if CONFIG_IDF_TARGET_ESP32P4
+#define HAVE_MIC 1
+bool micrec_start(const char *path);      // app_mic.c: the sound of a video
+void micrec_poll(void);
+void micrec_stop(void);
+int micrec_level(void);
+#else
+#define HAVE_MIC 0
+#define micrec_poll()
+#define micrec_stop()
+#endif
 
 enum { M_TIMELAPSE, M_PHOTO, M_VIDEO, M_SLOWMO, M_COUNT };
 static const char *mode_name[M_COUNT] = {"TIME-LAPSE", "PHOTO", "VIDEO", "SLOW-MO"};
 static const int mode_x[M_COUNT] = {48, 124, 196, 270};
 
 // ---- settings (saved)
-enum { S_FLASH, S_EFFECT, S_BRIGHT, S_CONTRAST, S_SAT, S_MIRROR, S_FLIP, S_PSIZE, S_TL, S_TIMER, S_GRID, S_COUNT };
-static const char *set_name[S_COUNT] = {"Flash light", "Effect", "Brightness", "Contrast", "Colors", "Mirror", "Upside down",
-                                        "Photo size", "Time-lapse: 1 picture every", "Self-timer", "Grid lines"};
-static const char *set_key[S_COUNT] = {"cam_fls", "cam_eff", "cam_bri", "cam_con", "cam_sat", "cam_mir", "cam_flp",
-                                       "cam_psz", "cam_tl", "cam_tmr", "cam_grd"};
-static const int set_min[S_COUNT] = {0, 0, -2, -2, -2, 0, 0, 0, 0, 0, 0};
-static const int set_max[S_COUNT] = {2, 6, 2, 2, 2, 1, 1, 3, 9, 2, 1};
-static const int set_def[S_COUNT] = {0, 0, 0, 0, 0, 0, 0, 2, 2, 0, 0};
-static int set_val[S_COUNT];
+enum { S_FLASH, S_EFFECT, S_BRIGHT, S_CONTRAST, S_SAT, S_MIRROR, S_FLIP, S_PSIZE, S_TL, S_TIMER, S_GRID, S_MIC, S_COUNT_ };
+#define S_COUNT (HAVE_MIC ? S_COUNT_ : S_MIC)
+static const char *set_name[S_COUNT_] = {"Flash light", "Effect", "Brightness", "Contrast", "Colors", "Mirror", "Upside down",
+                                        "Photo size", "Time-lapse: 1 picture every", "Self-timer", "Grid lines", "Microphone (videos)"};
+static const char *set_key[S_COUNT_] = {"cam_fls", "cam_eff", "cam_bri", "cam_con", "cam_sat", "cam_mir", "cam_flp",
+                                       "cam_psz", "cam_tl", "cam_tmr", "cam_grd", "cam_mic"};
+static const int set_min[S_COUNT_] = {0, 0, -2, -2, -2, 0, 0, 0, 0, 0, 0, 0};
+static const int set_max[S_COUNT_] = {2, 6, 2, 2, 2, 1, 1, 3, 9, 2, 1, 1};
+static const int set_def[S_COUNT_] = {0, 0, 0, 0, 0, 0, 0, 2, 2, 0, 0, 1};
+static int set_val[S_COUNT_];
 
 static const char *flash_txt[] = {"Off", "For photos", "Always on"};
 static const char *effect_txt[] = {"Normal", "Negative", "Black & white", "Red", "Green", "Blue", "Old photo"};
@@ -85,7 +101,7 @@ static void value_text(int i, char *out, int size)
     {
     case S_FLASH: snprintf(out, size, "%s", flash_txt[v]); break;
     case S_EFFECT: snprintf(out, size, "%s", effect_txt[v]); break;
-    case S_MIRROR: case S_FLIP: case S_GRID: snprintf(out, size, "%s", v ? "On" : "Off"); break;
+    case S_MIRROR: case S_FLIP: case S_GRID: case S_MIC: snprintf(out, size, "%s", v ? "On" : "Off"); break;
     case S_PSIZE: snprintf(out, size, "%s", psize_txt[v]); break;
     case S_TL: snprintf(out, size, "%s", tl_txt[v]); break;
     case S_TIMER: snprintf(out, size, v ? "%d seconds" : "Off", timer_s[v]); break;
@@ -127,6 +143,30 @@ static void draw_shutter(bool recording, bool blink)
     else gfx_circle(cx, cy, 15, C_RED);
 }
 
+// left of the shutter: the flash (key 1). Right: the microphone (key 3)
+#define SIDE_X 54
+static void side_buttons(bool recording)
+{
+    int fx = SCREEN_W / 2 - SIDE_X, y = 218, v = set_val[S_FLASH];
+    gfx_circle(fx, y, 17, v ? C_YELLOW : HEX(0x2A3038));
+    uint16_t c = v ? HEX(0x000000) : C_WHITE;
+    gfx_triangle(fx + 2, y - 11, fx - 6, y + 2, fx + 1, y + 1, c);
+    gfx_triangle(fx - 1, y + 11, fx + 7, y - 2, fx, y - 1, c);
+    if (!v) gfx_line(fx - 10, y - 9, fx + 10, y + 9, 2, C_RED);
+    if (v == 1) gfx_text(fx + 6, y + 2, "A", F_BOLD_S, c, 0);          // by itself, for photos
+#if HAVE_MIC
+    int mx = SCREEN_W / 2 + SIDE_X;
+    bool on = set_val[S_MIC];
+    gfx_circle(mx, y, 17, on ? C_WHITE : HEX(0x2A3038));
+    c = on ? HEX(0x000000) : C_WHITE;
+    if (on && recording && mode == M_VIDEO) { int h = micrec_level() * 11 / 100; gfx_rect(mx - 12, y + 6 - h, 3, h + 1, C_GREEN); gfx_rect(mx + 10, y + 6 - h, 3, h + 1, C_GREEN); }
+    gfx_round_rect(mx - 4, y - 11, 8, 14, 4, c);
+    gfx_arc(mx, y - 3, 8, 2, 95, 265, c);
+    gfx_rect(mx - 1, y + 5, 2, 5, c);
+    if (!on) gfx_line(mx - 10, y - 10, mx + 10, y + 10, 2, C_RED);
+#endif
+}
+
 static void fmt_time(char *out, int size, uint32_t ms)
 {
     uint32_t s = ms / 1000;
@@ -148,15 +188,7 @@ static void draw_overlay(const lk_rec_t *rec, const lk_frame_t *fi, bool have_pi
     gfx_circle(16, 16, 13, HEX(0x000000));
     gfx_triangle(20, 9, 20, 23, 10, 16, C_WHITE);
     draw_gear(SCREEN_W - 16, 16, C_WHITE);
-    {
-        int fx = SCREEN_W - 46, v = set_val[S_FLASH];
-        gfx_circle(fx, 16, 13, HEX(0x000000));
-        uint16_t c = v ? C_YELLOW : C_MUTED;
-        gfx_triangle(fx + 2, 6, fx - 5, 18, fx + 1, 17, c);
-        gfx_triangle(fx - 1, 26, fx + 6, 14, fx, 15, c);
-        if (v == 2) gfx_circle(fx + 8, 23, 3, C_YELLOW);           // "always on"
-        if (!v) { for (int i = 0; i < 18; i++) gfx_rect(fx - 9 + i, 7 + i, 2, 2, C_RED); }
-    }
+    // (the flash and microphone buttons: next to the shutter, see below)
     char t[64], tt[24];
     if (recording)
     {
@@ -190,17 +222,19 @@ static void draw_overlay(const lk_rec_t *rec, const lk_frame_t *fi, bool have_pi
         else gfx_text_center(x, 187, mode_name[m], F_BOLD_S, C_MUTED);
     }
     draw_shutter(recording, blink);
+    side_buttons(recording);
     // a hint left and right of the shutter
     const char *l = "", *r = "";
     char lb[40] = "";
     if (mode == M_PHOTO) { l = psize_txt[set_val[S_PSIZE]]; r = set_val[S_TIMER] ? "self-timer" : ""; }
-    else if (mode == M_TIMELAPSE) { snprintf(lb, sizeof(lb), "every %s", tl_txt[set_val[S_TL]]); l = lb; r = "plays fast"; }
+    else if (mode == M_TIMELAPSE) { snprintf(lb, sizeof(lb), "%s", tl_txt[set_val[S_TL]]); r = "plays fast"; }
     else if (mode == M_SLOWMO) { l = "~28 fps"; r = "plays 3x slower"; }
-    else { l = "320x240"; r = "24 fps, no sound"; }
-    gfx_text_center(68, 212, l, F_SMALL, C_MUTED);
-    gfx_text_center(252, 212, r, F_SMALL, C_MUTED);
-    if (effect_txt[set_val[S_EFFECT]] && set_val[S_EFFECT])
-        gfx_text_center(68, 226, effect_txt[set_val[S_EFFECT]], F_SMALL, C_PURPLE);
+    else { l = "320x240"; r = HAVE_MIC && set_val[S_MIC] ? "with sound" : "no sound"; }
+    if (*lb) { gfx_text_center(43, 204, "every", F_SMALL, C_MUTED); gfx_text_center(43, 218, lb, F_SMALL, C_MUTED); }   // (two lines)
+    else gfx_text_center(42, 209, l, F_SMALL, C_MUTED);
+    gfx_text_center(278, 209, r, F_SMALL, C_MUTED);
+    if (!*lb && effect_txt[set_val[S_EFFECT]] && set_val[S_EFFECT])
+        gfx_text_center(42, 223, effect_txt[set_val[S_EFFECT]], F_SMALL, C_PURPLE);
     if (!have_pic) gfx_text_center(SCREEN_W / 2, 90, "waiting for the camera...", F_NORMAL, C_MUTED);
     if (now < toast_until)
     {
@@ -212,6 +246,7 @@ static void draw_overlay(const lk_rec_t *rec, const lk_frame_t *fi, bool have_pi
 
 // ------------------------------------------------------------------ settings screen
 
+#define ROW_H 17
 static void settings_screen(void)
 {
     int sel = 0;
@@ -226,17 +261,17 @@ static void settings_screen(void)
         gfx_text(SCREEN_W - 8 - gfx_text_width("< > change", F_SMALL), 6, "< > change", F_SMALL, C_DIM, 0);
         for (int i = 0; i < S_COUNT; i++)
         {
-            int y = 26 + i * 19;
+            int y = 25 + i * ROW_H;
             bool hl = i == sel;
-            if (hl) gfx_round_rect(4, y, SCREEN_W - 8, 18, 6, C_CARD2);
+            if (hl) gfx_round_rect(4, y, SCREEN_W - 8, ROW_H, 6, C_CARD2);
             const char *n = set_name[i];
             if (i == S_TL) n = "Time-lapse every";
-            gfx_text(12, y + 2, n, F_SMALL, hl ? C_WHITE : C_MUTED, 0);
+            gfx_text(12, y + 1, n, F_SMALL, hl ? C_WHITE : C_MUTED, 0);
             char v[40];
             value_text(i, v, sizeof(v));
             int vw = gfx_text_width(v, F_BOLD_S);
             int vx = SCREEN_W - 26 - vw;
-            gfx_text(vx, y + 3, v, F_BOLD_S, hl ? C_YELLOW : C_WHITE, 0);
+            gfx_text(vx, y + 2, v, F_BOLD_S, hl ? C_YELLOW : C_WHITE, 0);
             if (hl)
             {
                 gfx_triangle(vx - 6, y + 4, vx - 6, y + 14, vx - 12, y + 9, C_ACCENT);
@@ -255,8 +290,8 @@ static void settings_screen(void)
         if (touch_tap(&tx, &ty))
         {
             if (ty < 24 && tx < 80) break;
-            int row = (ty - 26) / 19;
-            if (ty >= 26 && row >= 0 && row < S_COUNT)
+            int row = (ty - 25) / ROW_H;
+            if (ty >= 25 && row >= 0 && row < S_COUNT)
             {
                 if (row != sel) sel = row;
                 else change = tx < SCREEN_W / 2 ? -1 : 1;
@@ -295,7 +330,7 @@ static bool wait_for_board(void)
 #endif
         for (int i = 0; i < 5; i++) gfx_text_center(SCREEN_W / 2, 88 + i * 18, w[i], F_SMALL, C_MUTED);
         gfx_text_center(SCREEN_W / 2, 190, "and that the ESP-CAM has power (USB).", F_SMALL, C_WHITE);
-        gfx_text_center(SCREEN_W / 2, 220, "C = back", F_SMALL, C_DIM);
+        gfx_text_center(SCREEN_W / 2, 220, "B = back", F_SMALL, C_DIM);
         lcd_flush();
         for (int i = 0; i < 50; i++)
         {
@@ -405,14 +440,18 @@ void app_camera(void)
     while (1)
     {
         bool recording = rec.mode != LKR_NONE;
+        if (!recording) micrec_stop();                // (it stopped by itself: the card is full)
         int action = 0;          // 1 shutter, 2 mode left, 3 mode right, 4 settings, 5 back, 10+m = pick mode m
         input_event_t ev = game_input();
-        if (ev == EV_EXIT) { if (recording) link_rec_stop(&rec); break; }
+        if (ev == EV_EXIT) { if (recording) { micrec_stop(); link_rec_stop(&rec); } break; }
         if (ev == EV_STOP) action = 5;
         if (ev == EV_SELECT) action = 1;
         if (ev == EV_LEFT) action = 2;
         if (ev == EV_RIGHT) action = 3;
         if (ev == EV_SELECT_LONG || ev == EV_OPTION) action = 4;
+
+        for (int c; (c = pad_char());) { if (c == '1') action = 6; if (c == '3') action = 7; }
+        micrec_poll();                                // (the sound of a running video goes to the card)
 
         // touch: tap or swipe
         int tx, ty;
@@ -425,8 +464,9 @@ void app_camera(void)
             if (abs(dx) > 60 && abs(dx) > abs(dy) * 2) action = dx < 0 ? 3 : 2;           // swipe
             else if (t0y < 34 && t0x < 40) action = 5;
             else if (t0y < 34 && t0x > SCREEN_W - 32) action = 4;
-            else if (t0y < 34 && t0x > SCREEN_W - 62) action = 6;
-            else if (t0y > 194 && abs(t0x - SCREEN_W / 2) < 30) action = 1;
+            else if (t0y > 198 && abs(t0x - SCREEN_W / 2) < 30) action = 1;
+            else if (t0y > 198 && abs(t0x - SCREEN_W / 2 + SIDE_X) < 24) action = 6;
+            else if (t0y > 198 && abs(t0x - SCREEN_W / 2 - SIDE_X) < 24) action = 7;
             else if (t0y >= 184 && t0y < 204)
             {
                 for (int m = 0; m < M_COUNT; m++) if (abs(t0x - mode_x[m]) < 36) action = 10 + m;
@@ -435,7 +475,7 @@ void app_camera(void)
 
         if (action == 5)
         {
-            if (recording) { link_rec_stop(&rec); say("Stopped", C_ORANGE, 1200); rec.mode = LKR_NONE; }
+            if (recording) { micrec_stop(); link_rec_stop(&rec); say("Stopped", C_ORANGE, 1200); rec.mode = LKR_NONE; }
             else break;
         }
         if (!recording && (action == 2 || action == 3 || action >= 10))
@@ -454,6 +494,17 @@ void app_camera(void)
             say(t, C_YELLOW, 1200);
             sfx_tone(1200, 25);
         }
+        if (action == 7 && HAVE_MIC)
+        {
+            if (recording && mode == M_VIDEO) say("First stop the video", C_ORANGE, 1200);
+            else
+            {
+                set_val[S_MIC] = !set_val[S_MIC];
+                score_save(set_key[S_MIC], set_val[S_MIC]);
+                say(set_val[S_MIC] ? "Microphone on (for videos)" : "Microphone off", C_WHITE, 1200);
+                sfx_tone(set_val[S_MIC] ? 1200 : 700, 25);
+            }
+        }
         if (action == 1)
         {
             if (mode == M_PHOTO) take_photo(&rec, &fi, have);
@@ -461,9 +512,18 @@ void app_camera(void)
             {
                 int lkm = mode == M_VIDEO ? LKR_VIDEO : mode == M_SLOWMO ? LKR_SLOWMO : LKR_TIMELAPSE;
                 char path[96];
+                sfx_play((const int[]){880, 50, 1320, 70, 0});
+                if (mode == M_VIDEO && HAVE_MIC && set_val[S_MIC]) vTaskDelay(pdMS_TO_TICKS(180));   // (the beep isn't part of the film)
                 if (link_rec_start(lkm, tl_ms[set_val[S_TL]], path, sizeof(path)))
                 {
-                    sfx_play((const int[]){880, 50, 1320, 70, 0});
+#if HAVE_MIC
+                    char *dot = strrchr(path, '.');
+                    if (mode == M_VIDEO && set_val[S_MIC] && dot)
+                    {
+                        strcpy(dot, ".wav");
+                        if (!micrec_start(path)) say("No sound: the microphone doesn't answer", C_ORANGE, 2000);
+                    }
+#endif
                     link_rec_status(&rec);
                 }
                 else { say("Can't record (SD card?)", C_RED, 2500); sfx_tone(220, 200); }
@@ -471,6 +531,7 @@ void app_camera(void)
             else
             {
                 lk_rec_t r;
+                micrec_stop();
                 if (link_rec_stop(&r))
                 {
                     const char *name = strrchr(r.path, '/');
@@ -490,6 +551,7 @@ void app_camera(void)
         {
             if (++fails > 25)
             {
+                micrec_stop();
                 if (!wait_for_board()) break;
                 fails = 0;
             }
@@ -506,6 +568,7 @@ void app_camera(void)
         else vTaskDelay(pdMS_TO_TICKS(4));
     }
 out:
+    micrec_stop();
     topbar_suppress(false);
     if (set_val[S_FLASH] == 2) link_cam_set(LKC_FLASH, 0);   // don't leave the flashlight on
     if (dec) jpeg_dec_close(dec);

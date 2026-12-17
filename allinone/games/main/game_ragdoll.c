@@ -35,10 +35,10 @@ enum { O_RAGDOLL, O_BOX, O_BRICK, O_PLANK, O_BALL, O_DUCK, O_MELON, O_BALLOON, O
 typedef struct { bool on, frozen; int type, p0, np, s0, ns; uint16_t col; float hp, timer, ouch; } obj_t;
 typedef struct { float x, y, vx, vy, life; uint16_t c; } par_t;
 
-static pt_t pt[MAXPT];
-static stk_t st[MAXST];
-static obj_t ob[MAXOBJ];
-static par_t par[MAXPAR];
+static EXT_RAM_BSS_ATTR pt_t pt[MAXPT];
+static EXT_RAM_BSS_ATTR stk_t st[MAXST];
+static EXT_RAM_BSS_ATTR obj_t ob[MAXOBJ];
+static EXT_RAM_BSS_ATTR par_t par[MAXPAR];
 static int npt, nst;
 static float hx = W / 2, hy = H / 2, shake, boom_r, boom_x, boom_y, thud_cool, hurt_cool;
 static int grab = -1, colour_i;
@@ -560,7 +560,7 @@ static void draw(void)
     int x = 30 + gfx_text_width(entry_name[tool], F_BOLD_S);
     if (world_frozen) { gfx_text(x, 3, "FROZEN", F_BOLD_S, HEX(0x9FE0FF), 0); x += 56; }
     if (use_tilt) gfx_text(x, 4, "shake me!", F_SMALL, C_YELLOW, 0);
-    const char *help = "MODE: things  C: freeze";
+    const char *help = "D: things  B: freeze";
     gfx_text(W - 6 - gfx_text_width(help, F_SMALL), 4, help, F_SMALL, C_DIM, 0);
 }
 
@@ -604,7 +604,7 @@ static void settings_screen(void)
                 gfx_text(W - 18 - gfx_text_width(v, F_BOLD_S), y + 4, v, F_BOLD_S, s ? C_SEL_TEXT : C_YELLOW, 0);
             }
         }
-        gfx_text_center(W / 2, 226, use_tilt ? "Left/Right: change   C: done" : "Shake + tilt need the motion sensor", F_SMALL, C_DIM);
+        gfx_text_center(W / 2, 226, use_tilt ? "Left/Right: change   B: done" : "Shake + tilt need the motion sensor", F_SMALL, C_DIM);
         lcd_flush();
         input_event_t ev = game_input();
         int tx, ty;
@@ -642,7 +642,7 @@ static void settings_screen(void)
 
 // ---------------------------------------------------------------- the game
 
-static bool key(gpio_num_t p) { return gpio_get_level(p) == 0; }
+static bool key(gpio_num_t p) { return input_pin(p); }
 
 static int nearest_pt(float x, float y, float maxd)
 {

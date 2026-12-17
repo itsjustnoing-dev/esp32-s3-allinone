@@ -3,6 +3,7 @@
 #include "syscfg.h"
 #include "board.h"
 #include <string.h>
+#include "devtest.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
@@ -15,6 +16,7 @@ typedef struct { int freq, ms; } tone_t;
 
 static QueueHandle_t q;
 static i2s_chan_handle_t tx;
+static volatile int stream_rate;       // the radio plays at this rate (0 = no)
 static volatile bool enabled = true;   // (and Settings > Sound must be on: sfx_enabled)
 
 const int SFX_WIN[] = {523, 90, 659, 90, 784, 90, 1046, 220, 0};
@@ -39,7 +41,7 @@ static void sfx_task(void *arg)
             for (int i = 0; i < n; i++)
             {
                 int pos = done + i;
-                int env = 3500 * (total - pos) / total + 500;   // fade out to avoid clicks
+                int env = 7000 * (total - pos) / total + 1000;   // fade out to avoid clicks
                 int16_t s = ((pos % period) < period / 2) ? env : -env;
                 buf[i * 2] = buf[i * 2 + 1] = s;
             }
@@ -72,9 +74,28 @@ void sfx_init(void)
 
 void sfx_tone(int freq_hz, int ms)
 {
-    if (!enabled || !q || !sys_on(SYS_SOUND)) return;
+    if (!enabled || !q || stream_rate || !sys_on(SYS_SOUND)) return;
     tone_t t = {freq_hz, ms};
     xQueueSend(q, &t, 0);
+}
+
+void sfx_stream(int rate)
+{
+    if (!tx || rate == stream_rate) return;
+    if (rate) { stream_rate = rate; xQueueReset(q); }
+    i2s_std_clk_config_t ck = I2S_STD_CLK_DEFAULT_CONFIG(rate ? rate : RATE);
+    ck.mclk_multiple = I2S_MCLK_MULTIPLE_256;
+    i2s_channel_disable(tx);
+    i2s_channel_reconfig_std_clock(tx, &ck);
+    i2s_channel_enable(tx);
+    stream_rate = rate;
+}
+
+void sfx_stream_write(const int16_t *stereo, int frames)
+{
+    size_t w;
+    devtest_audio(stereo, frames, stream_rate);
+    i2s_channel_write(tx, stereo, frames * 4, &w, pdMS_TO_TICKS(500));
 }
 
 void sfx_play(const int *notes)

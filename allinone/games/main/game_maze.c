@@ -10,7 +10,7 @@
 #define TOP 24
 
 // walls: bit 0 = right wall, bit 1 = bottom wall; visited for generation, trail for the path you walked
-static uint8_t walls[MAXH][MAXW], trail[MAXH][MAXW];
+static EXT_RAM_BSS_ATTR uint8_t walls[MAXH][MAXW], trail[MAXH][MAXW];
 static int W, H, CS, ox, oy, px, py, level, best, steps;
 static int64_t level_start;
 
@@ -26,8 +26,8 @@ static void generate(void)
     oy = TOP + (240 - TOP - H * CS) / 2;
     memset(walls, 3, sizeof(walls));
     memset(trail, 0, sizeof(trail));
-    static uint8_t seen[MAXH][MAXW];
-    static int16_t stack[MAXW * MAXH][2];
+    static EXT_RAM_BSS_ATTR uint8_t seen[MAXH][MAXW];
+    static EXT_RAM_BSS_ATTR int16_t stack[MAXW * MAXH][2];
     memset(seen, 0, sizeof(seen));
     int sp = 0;
     stack[sp][0] = 0; stack[sp][1] = 0; sp++;

@@ -209,7 +209,7 @@ static void fill(int x, int y, uint16_t nc)
 
 // ------------------------------------------------------------------ PNG files
 
-static uint32_t crc_table[256];
+static EXT_RAM_BSS_ATTR uint32_t crc_table[256];
 
 static uint32_t crc32_png(uint32_t crc, const uint8_t *p, size_t n)
 {
@@ -491,7 +491,7 @@ static void do_open(void)
             gfx_round_rect(8, y, SCREEN_W - 16, 21, 6, s ? C_WHITE : C_CARD);
             gfx_text(18, y + 3, names[top + i], F_NORMAL, s ? C_SEL_TEXT : C_WHITE, SCREEN_W - 40);
         }
-        gfx_text_center(SCREEN_W / 2, 222, "Click / tap: open      C: back", F_SMALL, C_DIM);
+        gfx_text_center(SCREEN_W / 2, 222, "Click / tap: open      B: back", F_SMALL, C_DIM);
         lcd_flush();
         int pick = -1;
         input_event_t ev = input_poll();
@@ -584,7 +584,7 @@ enum { P_TOOL = 0, P_SIZE = 100, P_COLOR = 200, P_UNDO = 300, P_CLEAR, P_SAVE, P
 // returns P_EXIT when the user wants to leave Paint, else 0
 static int tools_panel(void)
 {
-    static ui_t u;
+    static EXT_RAM_BSS_ATTR ui_t u;
     ui_clear(&u);
     for (int i = 0; i < TOOL_COUNT; i++) ui_add(&u, 8 + (i % 6) * 51, 24 + (i / 6) * 38, 48, 34, P_TOOL + i);
     for (int i = 0; i < 5; i++) ui_add(&u, 8 + i * 42, 104, 38, 24, P_SIZE + i);
@@ -630,7 +630,7 @@ static int tools_panel(void)
             }
         }
         ui_focus_frame(&u, C_YELLOW);
-        gfx_text_center(SCREEN_W / 2, 224, "Click/tap: choose    MENU or C: back to drawing", F_SMALL, C_DIM);
+        gfx_text_center(SCREEN_W / 2, 224, "Click/tap: choose    # or B: back to drawing", F_SMALL, C_DIM);
         lcd_flush();
 
         int act = -1;
@@ -723,9 +723,9 @@ void app_paint(void)
     clear_picture();
     undo_count = 0;
     changed = false;
-    say(touch_enabled() ? "Draw with your finger!" : "Hold click / B to draw");
+    say(touch_enabled() ? "Draw with your finger!" : "Hold click / A to draw");
 
-    static ui_t bar;
+    static EXT_RAM_BSS_ATTR ui_t bar;
     float cx = SCREEN_W / 2, cy = TB + PIC_H / 2;
     bool down = false, touch_mode = false, touch_in_bar = false, touch_was = false;
     int lx = 0, ly = 0, sx = 0, sy = 0;   // last point, shape start

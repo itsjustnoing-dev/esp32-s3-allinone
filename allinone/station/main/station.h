@@ -1,11 +1,14 @@
 // Weather Station: clock, weather + forecast (over WiFi), and the room temperature / humidity from a DHT11.
 #pragma once
 #include <stdbool.h>
+#include "esp_attr.h"      // EXT_RAM_BSS_ATTR = this table lives in the big memory (PSRAM)
 #include <stdint.h>
 #include "board.h"
 #include "lcd.h"
 #include "gfx.h"
 #include "input.h"
+#include "touch.h"
+#include "wlan.h"
 
 // ---------------------------------------------------------------- look
 #include "theme.h"
@@ -36,6 +39,7 @@
 // ---------------------------------------------------------------- main.c helpers
 int64_t now_ms(void);
 input_event_t get_input(void);              // input_poll() + GPIO3+click = back to the Boot Manager
+extern bool key_c_own;                      // true: the key C comes as EV_C (normally it goes back, like B)
 void exit_to_bootmenu(void);
 void draw_header(const char *title, uint16_t accent);
 void draw_footer(const char *hint);
@@ -44,6 +48,7 @@ void toast(const char *msg);
 void draw_toast(void);
 void draw_spinner(int cx, int cy, int r, uint16_t color);
 void fmt_temp(char *out, int len, float celsius, bool unit, bool decimal);
+void draw_wifi(int x, int y);               // the WiFi bars of this moment
 void wifi_bars(int x, int y, int rssi, uint16_t on, uint16_t off);   // 18 x 14 px
 
 // ---------------------------------------------------------------- config.c  (/flash = SPIFFS on the ESP)
@@ -61,6 +66,8 @@ typedef struct {
     bool clock12;
     bool sound;
     bool chime;      // cuckoo every hour (not at night)
+    char town[40];   // the weather of this town ("" = the capital)
+    float lat, lon;  // the place of the weather
 } config_t;
 extern config_t cfg;
 
@@ -79,34 +86,34 @@ bool dht_get(float *temp_c, float *hum);    // false = no reading yet
 bool dht_missing(void);                     // several reads failed: probably not wired
 
 // ---------------------------------------------------------------- net.c
-typedef struct { char ssid[33]; int rssi; bool secure; } ap_t;
-
-typedef enum { CONN_IDLE, CONN_BUSY, CONN_OK, CONN_WRONG_PASSWORD, CONN_NOT_FOUND, CONN_FAILED } conn_state_t;
-
-#define WX_DAYS 6
+#define WX_DAYS 7
+#define WX_HOURS 25
 typedef struct {
     bool valid;
     int64_t fetched_ms;
-    float temp, feels, wind;
-    int hum, code;
+    float temp, feels, wind, gusts, pressure, rain_mm;
+    int hum, code, wind_dir, cloud;
     bool is_day;
     int days;
     char date[WX_DAYS][11];   // "2026-11-23"
     int dcode[WX_DAYS];
-    float tmax[WX_DAYS], tmin[WX_DAYS];
+    float tmax[WX_DAYS], tmin[WX_DAYS], uv[WX_DAYS];
     int rain[WX_DAYS];        // chance of rain in %, -1 = unknown
+    int sunrise[WX_DAYS], sunset[WX_DAYS];   // minutes after midnight, -1 = unknown
+    // the next 24 hours (the first one is this hour)
+    int hours, h0;            // h0 = the hour on the clock of the first one
+    float htemp[WX_HOURS];
+    int8_t hcode[WX_HOURS], hrain[WX_HOURS];
+    bool hday[WX_HOURS];
+    int aqi;                  // European air quality index (0 = clean .. 100+), -1 = unknown
 } weather_t;
 
-void net_init(void);
-bool net_ready(void);                       // false in the Timer / File Explorer (no WiFi there)
-bool net_connected(void);
-const char *net_ssid(void);
-int net_rssi(void);
-const char *net_ip(void);
-int net_scan(ap_t *out, int max);           // blocks ~3 s, sorted strongest first
-void net_connect(const char *ssid, const char *pass);
-conn_state_t net_conn_state(void);
-void net_forget(void);
+#define TAP_BACK -2                         // tap_x after a tap on the back arrow
+typedef struct { char name[40], where[48]; float lat, lon; } place_t;
+int place_search(const char *text, place_t *out, int max);   // towns with this name (needs WiFi), -1 = no answer
+
+char *net_fetch(const char *url, int cap);   // a web page / JSON as text (free() it), NULL = no answer
+void net_init(bool weather);                // WiFi on (see wlan.h); weather = keep the weather fresh too
 bool time_valid(void);
 bool weather_get(weather_t *out);
 void weather_refresh(void);
@@ -145,7 +152,7 @@ void snd_key(void);
 void snd_delete(void);
 
 // ---------------------------------------------------------------- pages.c / screens.c / keyboard.c
-#define PAGE_COUNT 3
+#define PAGE_COUNT 5
 void draw_page(int page);                   // draws into the current target
 bool page_link_active(void);                // the "click here" link is on screen
 void settings_screen(void);
@@ -157,7 +164,8 @@ void wifi_link(int y);                      // "Not connected to WiFi, click her
 bool wait_for_wifi(const char *title);      // "Connecting to ..." until online (no click needed); false = B
 
 // ---------------------------------------------------------------- the extra tools (opened from the Boot Manager)
-enum { MODE_WEATHER = 0, MODE_AI = 1, MODE_TIMER = 2, MODE_FILES = 3, MODE_BROWSER = 4, MODE_TERMINAL = 5, MODE_CALENDAR = 6, MODE_UPLOAD = 7 };
+enum { MODE_WEATHER = 0, MODE_AI = 1, MODE_TIMER = 2, MODE_FILES = 3, MODE_BROWSER = 4, MODE_TERMINAL = 5, MODE_CALENDAR = 6, MODE_UPLOAD = 7,
+       MODE_WIFI = 8, MODE_RADIO = 9, MODE_WORLD = 10, MODE_MONEY = 11 };
 bool sd_mount(void);
 bool sd_ok(void);
 void ai_app(void);
@@ -167,3 +175,6 @@ void browser_app(void);
 void terminal_app(void);
 void calendar_app(void);
 void upload_app(void);
+void radio_app(void);
+void world_app(void);
+void money_app(void);

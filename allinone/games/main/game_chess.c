@@ -281,7 +281,7 @@ static int eval(void)   // + = good for white
 static int nodes;
 static int64_t deadline;
 static bool stop;
-static move_t mls[MAXPLY][MAXMOVES];
+static EXT_RAM_BSS_ATTR move_t mls[MAXPLY][MAXMOVES];
 
 static void tick(void)
 {
@@ -473,10 +473,10 @@ static void draw_piece(int p, int cx, int cy)
 }
 
 static int mode = OPP_MEDIUM, cur = 52, sel_sq = -1, last_from = -1, last_to = -1;
-static move_t legal[MAXMOVES];
+static EXT_RAM_BSS_ATTR move_t legal[MAXMOVES];
 static int nlegal;
-static move_t hist[600];
-static undo_t hundo[600];
+static EXT_RAM_BSS_ATTR move_t hist[600];
+static EXT_RAM_BSS_ATTR undo_t hundo[600];
 static int hn;
 static const char *note;
 
@@ -539,7 +539,7 @@ static void draw(bool thinking)
     }
     if (note) gfx_text(px, 130, note, F_BOLD_S, C_ORANGE, pw);
     gfx_text(px, 178, "click: pick", F_SMALL, C_DIM, pw);
-    gfx_text(px, 192, "C: undo", F_SMALL, C_DIM, pw);
+    gfx_text(px, 192, "B: undo", F_SMALL, C_DIM, pw);
     gfx_text(px, 206, "hold: menu", F_SMALL, C_DIM, pw);
     game_frame();
 }

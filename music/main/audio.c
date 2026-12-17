@@ -417,8 +417,8 @@ void audio_set_volume(int volume)
 {
     if (volume < 0) volume = 0;
     if (volume > 100) volume = 100;
-    // squared curve feels more natural to the ear
-    volume_q15 = (volume * volume * 32768) / 10000;
+    sys_volume_set(volume);                              // one volume for the whole device
+    volume_q15 = (int)(32768 * sys_volume_gain());
 }
 
 void audio_get_status(audio_status_t *out)

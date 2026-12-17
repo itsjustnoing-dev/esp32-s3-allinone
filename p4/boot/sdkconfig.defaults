@@ -1,1 +1,20 @@
-# settings only this program needs
+# settings only this program needs: WiFi (through the ESP32-C6 on the board)
+CONFIG_SLAVE_IDF_TARGET_ESP32C6=y
+CONFIG_ESP_HOSTED_P4_DEV_BOARD_FUNC_BOARD=y
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+
+CONFIG_LWIP_TCP_WND_DEFAULT=32768
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=64
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=32768
+# the home screen has the smallest place in the flash (1.6 MB): small code, and no HTTPS (it only asks the weather)
+CONFIG_COMPILER_OPTIMIZATION_PERF=n
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=n
+CONFIG_ESP_HTTP_CLIENT_ENABLE_HTTPS=n
+# the fast memory inside the chip is small and the WiFi wires need it: keep the rest in the big memory (PSRAM)
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=2048
+CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=65536
+CONFIG_ESP_HOSTED_HOST_SDIO_RX_STAGING_SLOTS=1
+# HTTPS: the AES chip wants fast memory for every packet, the processor doesn't
+CONFIG_MBEDTLS_HARDWARE_AES=n

@@ -28,3 +28,5 @@ extern const font_t font_small;    // small text
 extern const font_t font_normal;   // normal text
 extern const font_t font_bold_s;   // small, bold
 extern const font_t font_bold;     // titles
+extern const font_t font_bold_x2; // font_bold, 2x and 3x as big (gfx_text_big uses them by itself)
+extern const font_t font_bold_x3;

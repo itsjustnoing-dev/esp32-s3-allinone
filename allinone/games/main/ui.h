@@ -19,6 +19,6 @@ void ui_focus_frame(const ui_t *u, uint16_t color);       // draw a frame around
 int ui_ask(const char *q, const char *q2, const char **answers, int n);
 void ui_message(const char *a, const char *b, uint16_t col);   // a box with 1-2 lines (doesn't wait)
 // Type one line with an on-screen keyboard (joystick or touch). buf keeps what is typed. false = cancelled.
-//   B / click = key, C = delete (empty: cancel), MODE = shift, MENU = OK
+//   the digits of the keypad = letters (2 2 = b), B = delete (empty: cancel), * or D = shift, # = OK, stick + click = a key
 bool ui_type(const char *title, char *buf, int max);
 extern bool ui_type_math;                                 // true: the emoji page has math keys (t x y >> & | ^ ...)

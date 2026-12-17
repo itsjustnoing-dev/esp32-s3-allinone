@@ -1,0 +1,108 @@
+<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1,viewport-fit=cover'>
+<title>ESP Remote</title><style>
+:root{--bg:#0b1220;--card:#16243a;--card2:#1f3352;--t:#e2eaf5;--m:#91a9c2;--a:#39d6c2;--r:#ff6868}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--t);font:15px system-ui,sans-serif}
+header{display:flex;align-items:center;gap:8px;padding:10px 14px;background:#111c2e;border-bottom:2px solid var(--a)}
+h1{margin:0;font-size:17px;flex:1}header button{background:var(--card2);color:var(--t);border:0;border-radius:99px;padding:7px 14px;font-size:14px;cursor:pointer}
+header button.on{background:var(--a);color:#06231f}
+main{max-width:900px;margin:auto;padding:12px}
+#dev{display:flex;gap:14px;flex-wrap:wrap;justify-content:center;align-items:flex-start}
+#scr{width:min(100%,560px);aspect-ratio:4/3;background:#000;border-radius:12px;touch-action:none;user-select:none;-webkit-user-select:none;cursor:pointer;object-fit:contain}
+#pad{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;width:min(100%,270px)}
+#pad button{aspect-ratio:1.15;border:0;border-radius:13px;background:var(--card2);color:var(--t);font-size:21px;font-weight:700;cursor:pointer;line-height:1;touch-action:none;user-select:none;-webkit-user-select:none}
+#pad button small{display:block;font-size:10px;font-weight:400;color:var(--m);margin-top:3px}
+#pad button.l{background:#16556a}#pad button:active,#pad button.dn{background:var(--a);color:#06231f}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.chip{background:var(--card2);border:0;color:var(--t);padding:8px 13px;border-radius:99px;cursor:pointer;font-size:14px}
+#hint{color:var(--m);font-size:13px;text-align:center}
+#drop{border:2px dashed var(--a);border-radius:16px;padding:24px;text-align:center;background:var(--card);cursor:pointer}
+#drop.on{background:#123b3a}#drop b{font-size:18px}#drop small{display:block;color:var(--m);margin-top:6px}
+#path{color:var(--m);margin:10px 2px}#list{background:var(--card);border-radius:14px;overflow:hidden}
+.f{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid #26364b}
+.f:last-child{border:0}.f .n{flex:1;word-break:break-all;cursor:pointer}.f .s{color:var(--m);font-size:13px}
+.f a,.f button{background:none;border:0;color:var(--m);cursor:pointer;font-size:16px;text-decoration:none}
+.f button:hover{color:var(--r)}#q div{background:var(--card);border-radius:10px;padding:8px 12px;margin:6px 0}
+progress{width:100%;height:8px;accent-color:var(--a)}label{color:var(--m);font-size:14px}[hidden]{display:none!important}
+</style></head><body><header><h1>ESP Remote</h1><button id=t0 class=on onclick=tab(0)>Screen</button><button id=t1 onclick=tab(1)>Files</button><button id=t2 onclick=tab(2)>AI</button></header><main>
+<section id=p0><div id=dev><img id=scr draggable=false><div id=pad></div></div>
+<div class=row id=apps style=justify-content:center></div>
+<p id=hint>Tap and swipe on the picture. On a computer: arrow keys, Enter = A, Esc = B, 0-9, * and #.</p></section>
+<section id=p1 hidden><div id=drop><b>Drop files here</b><small>or click to choose. Songs, videos, pictures, texts... they go onto the SD card</small></div>
+<input type=file id=pick multiple hidden>
+<div class=row><label><input type=checkbox id=auto checked> In Home, files go into the right folder by themselves</label></div>
+<div id=q></div><div class=row id=sc></div><div id=path></div><div class=row><button class=chip onclick=mk()>+ New folder</button>
+<button class=chip onclick=up()>&#8593; Up</button></div><div id=list></div></section>
+<section id=p2 hidden><div id=chat style=min-height:140px></div><div id=aif style=color:#91a9c2></div>
+<div class=row><input id=aiq placeholder="Ask Sparky..." autocomplete=off style="flex:1;min-width:0;font:inherit;border-radius:12px;border:1px solid #39d6c2;background:#16243a;color:#fff;padding:10px"><button class=chip onclick=aisend()>Send</button></div>
+<div class=row><button class=chip onclick="$('aip').click()">+ Picture or file</button></div>
+<input type=file id=aip multiple hidden></section></main><script>
+const $=i=>document.getElementById(i);let which=0;
+function tab(n){which=n;for(let i=0;i<3;i++){$('p'+i).hidden=i!=n;$('t'+i).classList.toggle('on',i==n)}if(n==1)go(cur);if(n==2)aiw();if(n==0)$('hint').textContent=$('hint').textContent}
+function gone(){$('hint').textContent='No answer... the device is switching to another program (or it is off). One moment.'}
+const T=$('hint').textContent;let seq=0,old='';
+async function live(){while(1){if(which||document.hidden){await new Promise(r=>setTimeout(r,300));continue}
+try{const c=new AbortController(),k=setTimeout(()=>c.abort(),4000),r=await fetch('/s?n='+seq,{signal:c.signal});
+if(r.status==401){location.reload();return}
+if(r.status==200){seq=r.headers.get('X-N');const u=URL.createObjectURL(await r.blob());$('scr').src=u;if(old)URL.revokeObjectURL(old);old=u;if($('hint').textContent!=T)$('hint').textContent=T}
+clearTimeout(k);await new Promise(r=>setTimeout(r,r.status==200?15:60))}catch(e){gone();seq=0;await new Promise(r=>setTimeout(r,900))}}}
+$('scr').onload=e=>{const i=e.target;i.style.aspectRatio=i.naturalWidth+'/'+i.naturalHeight;i.style.maxWidth=i.naturalWidth<i.naturalHeight?'330px':''};
+let s0=null;function at(e){const i=$('scr'),b=i.getBoundingClientRect();return[Math.round((e.clientX-b.left)*(i.naturalWidth||320)/b.width),Math.round((e.clientY-b.top)*(i.naturalHeight||240)/b.height)]}
+const post=u=>fetch(u,{method:'POST'}).catch(gone);
+$('scr').onpointerdown=e=>{e.preventDefault();s0=[...at(e),Date.now()]};
+window.onpointerup=e=>{if(!s0)return;const p=at(e),d=Math.abs(p[0]-s0[0])+Math.abs(p[1]-s0[1])>14,ms=Math.max(120,Math.min(1500,Date.now()-s0[2]));
+post(`/t?a=${s0[0]},${s0[1]},${d?p[0]:s0[0]},${d?p[1]:s0[1]},${ms}`);s0=null};
+const K=[['1'],['2','&#9650;'],['3'],['A','OK','l'],['4','&#9664;'],['5','click'],['6','&#9654;'],['B','back','l'],['7'],['8','&#9660;'],['9'],['C','','l'],['*','light'],['0'],['#','menu'],['D','','l']];
+$('pad').innerHTML=K.map(k=>`<button data-k="${k[0]}" class="${k[2]||''}">${k[0]}<small>${k[1]||'&nbsp;'}</small></button>`).join('');
+const key=(k,ms)=>post('/k?k='+encodeURIComponent(k)+'&ms='+(ms||140));
+$('pad').querySelectorAll('button').forEach(b=>{let t=0,h=0;b.onpointerdown=e=>{e.preventDefault();t=Date.now();b.classList.add('dn');key(b.dataset.k,140);h=setInterval(()=>key(b.dataset.k,400),300)};
+b.onpointerup=b.onpointerleave=b.onpointercancel=()=>{clearInterval(h);b.classList.remove('dn')}});
+document.onkeydown=e=>{if(which||e.ctrlKey||e.metaKey||e.altKey)return;const m={ArrowUp:'2',ArrowDown:'8',ArrowLeft:'4',ArrowRight:'6',Enter:'A',Escape:'B',Backspace:'B','*':'*','#':'#'}[e.key]||(/^[0-9]$/.test(e.key)?e.key:0);if(m){e.preventDefault();key(m)}};
+$('apps').innerHTML=['Home','Radio','Weather','World Clock','Money','Media','Games','Studio','Camera','AI Chat','Browser','Settings'].map(a=>`<button class=chip onclick="post('/open?a=${a}')">${a}</button>`).join('');
+let cur='/sd';
+const SC=[['Home','/sd'],['Songs','/sd/songs'],['Videos','/sd/videos'],['Pictures','/sd/pictures'],['Texts','/sd/texts'],['Flashcards','/sd/flashcards'],['Wallpapers','/sd/wallpapers']];
+$('sc').innerHTML=SC.map(s=>`<button class=chip onclick="go('${s[1]}')">${s[0]}</button>`).join('');
+let batch=[];function has(n){return batch.some(f=>f.name.toLowerCase()==n.toLowerCase())}
+function where(n){const e=n.split('.').pop().toLowerCase();
+if(['mp3','wav','mid','midi','ogg','flac','aac','m4a'].includes(e))return e=='mp3'&&has(n.replace(/\.mp3$/i,'.mjpeg'))?'/sd/videos':'/sd/songs';
+if(['mp4','mjpeg','mjpg','fps'].includes(e))return'/sd/videos';if(['jpg','jpeg','png','gif','bmp'].includes(e))return'/sd/pictures';
+if(['wad','deh'].includes(e))return'/sd/roms/doom';if(e=='txt')return'/sd/texts';return cur}
+function size(b){return b>1e6?(b/1e6).toFixed(1)+' MB':b>1e3?(b/1e3).toFixed(0)+' KB':b+' B'}
+function icon(n,d){if(d)return'&#128193;';const e=n.split('.').pop().toLowerCase();
+return['mp3','wav','mid','midi','flac','m4a'].includes(e)?'&#127925;':['mp4','mjpeg','mjpg'].includes(e)?'&#127916;':['jpg','jpeg','png','gif','bmp'].includes(e)?'&#128444;':'&#128196;'}
+let L=[];function esc(s){return s.replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')}
+async function go(p){cur=p;$('path').textContent=p;let r=await fetch('/api/ls?p='+encodeURIComponent(p));if(r.status==401){location.reload();return}
+if(!r.ok){$('list').innerHTML='<div class=f><span class=n>No SD card in the device</span></div>';return}L=await r.json();
+L.sort((a,b)=>b.d-a.d||a.n.localeCompare(b.n));$('list').innerHTML=L.length?L.map((f,i)=>`<div class=f><span>${icon(f.n,f.d)}</span>
+<span class=n onclick=op(${i})>${esc(f.n)}</span><span class=s>${f.d?'':size(f.s)}</span>
+${f.d?'':`<a href="/api/get?p=${encodeURIComponent(p+'/'+f.n)}" download="${esc(f.n)}">&#8595;</a>`}
+<button onclick=rm(${i})>&#10005;</button></div>`).join(''):'<div class=f><span class=n>Empty folder</span></div>'}
+function op(i){if(L[i].d)go(cur+'/'+L[i].n)}
+function up(){if(cur!='/sd')go(cur.substring(0,cur.lastIndexOf('/'))||'/sd')}
+async function mk(){let n=prompt('Folder name');if(n){await post('/api/mkdir?p='+encodeURIComponent(cur+'/'+n));go(cur)}}
+async function rm(i){const p=cur+'/'+L[i].n;if(confirm('Delete '+L[i].n+'?')){let r=await post('/api/rm?p='+encodeURIComponent(p));
+if(!r||!r.ok)alert('Could not delete (a folder must be empty)');go(cur)}}
+function send(f){return new Promise(ok=>{const dir=$('auto').checked&&cur=='/sd'?where(f.name):cur;const d=document.createElement('div');
+d.innerHTML=`${esc(f.name)} &rarr; ${esc(dir)}<progress max=1 value=0></progress>`;$('q').prepend(d);const x=new XMLHttpRequest();
+x.open('POST','/api/up?p='+encodeURIComponent(dir+'/'+f.name));x.upload.onprogress=e=>d.querySelector('progress').value=e.loaded/e.total;
+x.onload=()=>{d.querySelector('progress').value=1;if(x.status!=200)d.innerHTML+=' <b style=color:var(--r)>failed</b>';ok()};
+x.onerror=()=>{d.innerHTML+=' <b style=color:var(--r)>failed</b>';ok()};x.send(f)})}
+async function files(l){batch=[...l];for(const f of batch){if(/\.(mov|mkv|avi|webm)$/i.test(f.name)&&!confirm(f.name+' is a video the device can\'t play: make an MP4 of it first. Send it anyway?'))continue;await send(f)}go(cur)}
+const dr=$('drop');dr.onclick=()=>$('pick').click();$('pick').onchange=e=>files(e.target.files);
+dr.ondragover=e=>{e.preventDefault();dr.classList.add('on')};dr.ondragleave=()=>dr.classList.remove('on');
+dr.ondrop=e=>{e.preventDefault();dr.classList.remove('on');files(e.dataTransfer.files)};
+let ain=-1,aib=null,air=0;function say(t,me){const d=document.createElement('div');d.textContent=t;d.style.cssText='white-space:pre-wrap;margin:8px 0;padding:10px 14px;border-radius:16px;max-width:85%;width:fit-content;'+(me?'margin-left:auto;background:#39d6c2;color:#06231f':'background:#16243a');$('chat').append(d);d.scrollIntoView();return d}
+async function aiw(){if(air)return;air=1;while(which==2){try{const a=await(await fetch('/api/ai')).json();
+if(!a.open)$('aif').innerHTML='The AI Chat is closed. <button class=chip onclick="post(`/open?a=AI Chat`)">Open it on the device</button>';
+else{$('aif').textContent=!a.brain?'Pictures and files work when the AI Brain runs on the computer.':a.files?a.files+' file(s) go with your question':'';
+if(aib&&a.text&&(a.busy||a.n!=ain))aib.textContent=a.text;if(!a.busy&&(!aib||a.n!=ain)){aib=null;ain=a.n}}}catch(e){}
+await new Promise(r=>setTimeout(r,aib?350:1200))}air=0}
+async function aisend(){const q=$('aiq').value.trim()||'Tell me about this.';if(aib)return;const r=await fetch('/api/ai/ask',{method:'POST',body:q}).catch(()=>0);
+if(!r||!r.ok){$('aif').textContent='Not now: is the AI Chat open on the device?';return}$('aiq').value='';say(q,1);aib=say('...')}
+$('aiq').onkeydown=e=>{if(e.key=='Enter')aisend()};
+async function small(f){if(!/^image\//.test(f.type))return f;try{const b=await createImageBitmap(f),k=Math.min(1,1280/Math.max(b.width,b.height)),c=document.createElement('canvas');
+c.width=b.width*k;c.height=b.height*k;c.getContext('2d').drawImage(b,0,0,c.width,c.height);return await new Promise(r=>c.toBlob(r,'image/jpeg',.88))}catch(e){return f}}
+$('aip').onchange=async e=>{for(const f of e.target.files){$('aif').textContent='Sending '+f.name+'...';const b=await small(f);
+const r=await fetch('/api/ai/file?n='+encodeURIComponent(f.name.slice(-50)),{method:'POST',body:b}).catch(()=>0);
+if(r&&r.ok)say('[file] '+f.name,1);else $('aif').textContent='That file did not work (8 MB at most, and the AI Brain must run).'}e.target.value=''};
+if(location.hash=='#files')tab(1);live();
+</script></body></html>

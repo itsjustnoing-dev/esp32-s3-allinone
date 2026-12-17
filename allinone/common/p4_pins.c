@@ -59,5 +59,4 @@ gpio_num_t p4_cs_pin(void)
     return cs;
 }
 
-gpio_num_t p4_a_pin(void) { return p4_cs_pin() == 24 ? 22 : 24; }
 #endif

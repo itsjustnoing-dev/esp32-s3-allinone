@@ -221,7 +221,7 @@ static int spin_screen(int k)
     float ang = -(float)M_PI / 2 - (float)M_PI / slices_of(w), vel = 0, flap = 0;
     int last_tick = 0, result = -1, win_slice = -1;
     int64_t result_at = 0, last = millis();
-    static bit_t bits[BITS];
+    static EXT_RAM_BSS_ATTR bit_t bits[BITS];
     int nbits = 0;
     char history[3][ALEN] = {"", "", ""};
     int tx, ty;
@@ -342,7 +342,7 @@ static int spin_screen(int k)
             }
         }
         gfx_rect(0, SCREEN_H - 14, SCREEN_W, 14, HEX(0x1A1030));
-        gfx_text_center(CX, SCREEN_H - 14, vel > 0 ? "spinning..." : "click: SPIN   up: ask   </>: wheels   MODE: change   C: back",
+        gfx_text_center(CX, SCREEN_H - 14, vel > 0 ? "spinning..." : "click: SPIN   up: ask   </>: wheels   D: change   B: back",
                         F_SMALL, HEX(0xB8A8E0));
         game_frame();
         vTaskDelay(pdMS_TO_TICKS(vel > 0 ? 5 : 12));
@@ -385,7 +385,7 @@ static void edit_wheel(int k)
             else gfx_text(14, y + 2, "Done", F_BOLD_S, s ? fg : HEX(0xFFD45A), 0);
         }
         gfx_rect(0, SCREEN_H - 14, SCREEN_W, 14, HEX(0x140C26));
-        gfx_text_center(CX, SCREEN_H - 14, sel >= 1 && sel <= w->n ? "click: change   MODE: remove it   C: done" : "click: choose   C: done",
+        gfx_text_center(CX, SCREEN_H - 14, sel >= 1 && sel <= w->n ? "click: change   D: remove it   B: done" : "click: choose   B: done",
                         F_SMALL, HEX(0xB8A8E0));
         game_frame();
 
@@ -473,7 +473,7 @@ static void new_wheel(void)
     while (w->n < MAX_ANS)
     {
         char a[ALEN] = "", title[40];
-        snprintf(title, sizeof(title), w->n < 2 ? "ANSWER %d (C: stop)" : "ANSWER %d (empty: done)", w->n + 1);
+        snprintf(title, sizeof(title), w->n < 2 ? "ANSWER %d (B: stop)" : "ANSWER %d (empty: done)", w->n + 1);
         if (!ui_type(title, a, ALEN) || !a[0]) break;
         strlcpy(w->a[w->n++], a, ALEN);
     }
@@ -527,7 +527,7 @@ void game_spin(void)
             }
         }
         gfx_rect(0, SCREEN_H - 14, SCREEN_W, 14, HEX(0x1A1030));
-        gfx_text_center(CX, SCREEN_H - 14, "click: open   MODE: change   C: back", F_SMALL, HEX(0xB8A8E0));
+        gfx_text_center(CX, SCREEN_H - 14, "click: open   D: change   B: back", F_SMALL, HEX(0xB8A8E0));
         game_frame();
 
         input_event_t ev = game_input();

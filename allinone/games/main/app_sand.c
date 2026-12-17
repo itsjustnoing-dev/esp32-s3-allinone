@@ -276,7 +276,7 @@ void game_sand(void)
 
         // paint: two lines of the screen for every row of squares
         uint16_t *fb = lcd_framebuffer();
-        static uint16_t line[GW * 2];
+        static EXT_RAM_BSS_ATTR uint16_t line[GW * 2];
         for (int y = 0; y < GH; y++)
         {
             const uint8_t *c = cell + y * GW, *l = life + y * GW;
@@ -298,7 +298,7 @@ void game_sand(void)
             gfx_round_rect(x, y, w - 4, 14, 4, TOOL[k] == E_AIR ? C_CARD2 : HEX(E_RGB[TOOL[k]]));
             if (TOOL[k] == E_AIR) { gfx_line(x + 8, y + 3, x + 15, y + 10, 2, C_WHITE); gfx_line(x + 15, y + 3, x + 8, y + 10, 2, C_WHITE); }
         }
-        const char *hint = "C / MODE: choose   MENU: more";
+        const char *hint = "B / D: choose   #: more";
         gfx_text(8, BAR_Y, E_NAME[TOOL[tool]], F_BOLD_S, C_WHITE, 0);
         gfx_text(SCREEN_W - 8 - gfx_text_width(hint, F_SMALL), BAR_Y, hint, F_SMALL, C_DIM, 0);
         game_frame();

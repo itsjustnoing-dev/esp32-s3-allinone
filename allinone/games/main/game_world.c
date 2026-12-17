@@ -55,7 +55,7 @@ static float tnt_t[MAXT];
 
 typedef struct { float x, y, vx, vy, life; uint16_t c; } bit_t;
 #define MAXB 80
-static bit_t bits[MAXB];
+static EXT_RAM_BSS_ATTR bit_t bits[MAXB];
 
 static uint16_t *tex;     // [NTILE][4 light levels][100]
 static uint16_t *wall;    // cave back wall [4][100]
@@ -463,7 +463,7 @@ static void craft_screen(void)
             snprintf(s, sizeof(s), "%d %s", r->nm, tname[r->make]);
             gfx_text(x + 46, y + 7, s, F_NORMAL, tc, 0);
         }
-        gfx_text_center(W / 2, 222, "Click: make it     C: back", F_SMALL, C_DIM);
+        gfx_text_center(W / 2, 222, "Click: make it     B: back", F_SMALL, C_DIM);
         lcd_flush();
         input_event_t ev = game_input();
         int tx, ty;
@@ -522,7 +522,7 @@ static void draw(int mine_cx, int mine_cy, float mine_frac)
     int tx0 = (int)floorf(cam_x / (float)TSZ), ty0 = (int)floorf(cam_y / (float)TSZ);
     int ox = cam_x - tx0 * TSZ, oy = cam_y - ty0 * TSZ;
     // light: sunlight comes down each column, torches glow around them
-    static uint8_t light[26][34];
+    static EXT_RAM_BSS_ATTR uint8_t light[26][34];
     int topy[34];
     for (int c = 0; c < 34; c++)
     {
@@ -656,7 +656,7 @@ static void draw(int mine_cx, int mine_cy, float mine_frac)
         snprintf(s, sizeof(s), "%d", inv[t]);
         gfx_text(x + 25 - gfx_text_width(s, F_SMALL), H - 14, s, F_SMALL, t == sel_item ? C_SEL_TEXT : C_WHITE, 0);
     }
-    if (!n) gfx_text(8, H - 21, "Dig blocks to collect them (hold A)", F_SMALL, C_MUTED, 0);
+    if (!n) gfx_text(8, H - 21, "Dig blocks to collect them (hold C)", F_SMALL, C_MUTED, 0);
     // top: day and block name
     char s[40];
     snprintf(s, sizeof(s), "Day %d  %s", day, sunh > 0 ? "" : "(night)");
@@ -666,7 +666,7 @@ static void draw(int mine_cx, int mine_cy, float mine_frac)
 
 // ---------------------------------------------------------------- the game
 
-static bool key(gpio_num_t p) { return gpio_get_level(p) == 0; }
+static bool key(gpio_num_t p) { return input_pin(p); }
 
 void game_world(void)
 {

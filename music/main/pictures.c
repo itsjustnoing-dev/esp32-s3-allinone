@@ -1035,12 +1035,12 @@ static view_result_t viewer(int index, bool slideshow)
             const song_t *song = library_get(a.song_index);
             char bottom[96];
             if (slideshow)
-                snprintf(bottom, sizeof(bottom), "%s  %d s    B: %s   A: next   C: back", paused ? "Slideshow paused" : "Slideshow",
+                snprintf(bottom, sizeof(bottom), "%s  %d s    A: %s   C: next   B: back", paused ? "Slideshow paused" : "Slideshow",
                          SLIDE_SECONDS[slide_speed], paused ? "play" : "pause");
             else if (zoom)
-                snprintf(bottom, sizeof(bottom), "Stick: move   Click: zoom   C: back");
+                snprintf(bottom, sizeof(bottom), "Stick: move   Click: zoom   B: back");
             else
-                snprintf(bottom, sizeof(bottom), "<> or A: next  Click: zoom  Hold: turn  C: back");
+                snprintf(bottom, sizeof(bottom), "<> or C: next  Click: zoom  Hold: turn  B: back");
             int x = 6;
             if (song && a.state == PLAYER_PLAYING)
             {
@@ -1157,7 +1157,7 @@ static void draw_grid(void)
         gfx_text_center(SCREEN_W / 2, 116, "No pictures found", F_BOLD, C_WHITE);
         gfx_text_center(SCREEN_W / 2, 140, "Put JPG / PNG / GIF / BMP files in", F_SMALL, C_MUTED);
         gfx_text_center(SCREEN_W / 2, 156, "the \"pictures\" folder on the SD card", F_SMALL, C_MUTED);
-        gfx_text_center(SCREEN_W / 2, 222, "C: back", F_SMALL, C_DIM);
+        gfx_text_center(SCREEN_W / 2, 222, "B: back", F_SMALL, C_DIM);
         draw_toast();
         lcd_flush();
         return;
@@ -1216,7 +1216,7 @@ static void draw_grid(void)
         snprintf(info, sizeof(info), "%dx%d", pics[grid_sel].src_w, pics[grid_sel].src_h);
     gfx_text(SCREEN_W - 8 - gfx_text_width(info, F_SMALL), 215, info, F_SMALL, C_MUTED, 0);
     char hint[64];
-    snprintf(hint, sizeof(hint), "Click: open  B: slideshow (%d s)  Hold: speed  C: back", SLIDE_SECONDS[slide_speed]);
+    snprintf(hint, sizeof(hint), "Click: open  A: slideshow (%d s)  Hold: speed  B: back", SLIDE_SECONDS[slide_speed]);
     gfx_text(8, 227, hint, &font_small, C_DIM, 304);
     draw_toast();
     lcd_flush();

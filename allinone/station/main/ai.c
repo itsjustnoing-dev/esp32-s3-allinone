@@ -1,4 +1,6 @@
 // AI Assistant "Sparky": a chat over WiFi.
+//  - The AI Brain (esp/brain, a program on the computer): no waiting time, looks at photos of the camera and at files,
+//    reads its answers out loud. Used whenever the computer is on and the program runs.
 //  - No ai.txt: the FREE AI from Pollinations (https://pollinations.ai) - no key, no account,
 //    but only one question every 45 seconds and no guarantee it's always online.
 //  - ai.txt with a Claude key: Claude (Anthropic Messages API), fast and without waiting:
@@ -18,6 +20,15 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "cJSON.h"
+#include "brain.h"
+#include "link.h"
+#include "webui.h"
+#include "syscfg.h"
+#include "nvs.h"
+#include "esp_jpeg_dec.h"
+#include "freertos/semphr.h"
+#include <dirent.h>
+#include <sys/stat.h>
 
 static const char *TAG = "ai";
 #define DEFAULT_MODEL "claude-opus-5-5"
@@ -28,7 +39,9 @@ static const char *TAG = "ai";
 #define FREE_GAP_MS 46000    // the free AI allows one question every 45 seconds
 static int64_t free_last_ms = -FREE_GAP_MS;
 static bool use_free(void);
+static bool use_brain(void) { return brain_chat(); }
 #define CHAT_TOP 26
+#define ON_YELLOW HEX(0x101826)    // letters on a yellow bar
 #define CHAT_BOTTOM 198
 
 typedef struct { bool user; char *text; } msg_t;
@@ -132,7 +145,7 @@ static volatile bool orphan;        // the user cancelled: throw the answer away
 static char *answer;                // malloc'd result (or error text)
 static volatile bool answer_is_error;
 
-static char *build_request(void)
+static char *build_request(bool brain)
 {
     // a little bit about "now", so Sparky knows the time, place and weather
     char now[200] = "";
@@ -152,19 +165,34 @@ static char *build_request(void)
                  weather_text(w.code), w.temp, w.tmax[0], w.tmin[0]);
         strlcat(now, x, sizeof(now));
     }
-    static char system[1200];
+    static EXT_RAM_BSS_ATTR char system[1200];
     snprintf(system, sizeof(system),
              "You are Sparky, a friendly AI helper living inside a homemade ESP32 gadget with a tiny 320x240 screen "
              "and a joystick, built by a young student who lives in %s. "
              "Answer in the same language the user writes in (often English, Dutch or French). "
-             "Keep every answer short - at most about 70 words - because the screen is tiny and the user types with a joystick. "
+             "Keep every answer short - at most about %d words - because the screen is tiny and the user types with a joystick. "
              "Write plain text only: no markdown, no lists with symbols, no tables. You may add one or two fitting emoji. "
              "Be kind, encouraging and a little funny, and keep everything suitable for kids. "
              "For homework, explain simply with an example instead of only giving the answer. "
              "For French words, give the word with le/la/l' and a short example sentence. %s",
-             c->name, now);
+             c->name, use_brain() ? 110 : 70, now);
 
     cJSON *root = cJSON_CreateObject();
+    if (brain)
+    {
+        cJSON_AddStringToObject(root, "system", system);
+        cJSON *arr = cJSON_AddArrayToObject(root, "messages");
+        for (int i = 0; i < nmsg; i++)
+        {
+            cJSON *m = cJSON_CreateObject();
+            cJSON_AddStringToObject(m, "role", msgs[i].user ? "user" : "assistant");
+            cJSON_AddStringToObject(m, "content", msgs[i].text);
+            cJSON_AddItemToArray(arr, m);
+        }
+        char *body = cJSON_PrintUnformatted(root);
+        cJSON_Delete(root);
+        return body;
+    }
     if (use_free())
     {
         // Pollinations: OpenAI-style messages, the system prompt is the first message
@@ -287,9 +315,81 @@ static char *parse_free_answer(const char *text, int status, bool *is_error)
     return strdup(text);
 }
 
+// ---------------------------------------------------------------- files for the question (only the AI Brain takes them)
+
+#define ATT_MAX 4
+static brain_file_t att[ATT_MAX];
+static volatile int natt;
+static void att_clear(void)
+{
+    for (int i = 0; i < natt; i++) free(att[i].data);
+    natt = 0;
+}
+static bool att_add(const char *name, uint8_t *data, int len)    // (data is ours now)
+{
+    if (natt == ATT_MAX || !data || len <= 0) { free(data); return false; }
+    strlcpy(att[natt].name, name, sizeof(att[0].name));
+    att[natt].data = data;
+    att[natt].len = len;
+    natt++;
+    return true;
+}
+
+static SemaphoreHandle_t live_mx;
+static char *live;                  // the answer so far, while it is being written
+static char *live_copy(void)
+{
+    xSemaphoreTake(live_mx, portMAX_DELAY);
+    char *t = live ? strdup(live) : NULL;
+    xSemaphoreGive(live_mx);
+    return t;
+}
+static void live_set(char *t)
+{
+    xSemaphoreTake(live_mx, portMAX_DELAY);
+    free(live);
+    live = t;
+    xSemaphoreGive(live_mx);
+}
+
+static void ask_brain(char *body)
+{
+    bool ok = brain_ask(body, att, natt);
+    free(body);
+    char *t = NULL;
+    int st = -1;
+    int64_t last = now_ms();
+    size_t had = 0;
+    while (ok && !orphan)
+    {
+        st = brain_answer(&t);
+        if (st) break;
+        if (strlen(t) != had) { had = strlen(t); last = now_ms(); }
+        clean_text(t);
+        live_set(t);
+        t = NULL;
+        if (now_ms() - last > 240000) { st = -1; break; }        // (the first answer loads the model: that takes a while)
+        vTaskDelay(pdMS_TO_TICKS(80));
+    }
+    if (orphan) { brain_cancel(); free(t); orphan = false; }
+    else
+    {
+        if (!t || !*t) { free(t); t = strdup("The computer gave no answer. Look at its window."); st = -1; }
+        clean_text(t);
+        answer = t;
+        answer_is_error = st < 0;
+    }
+    live_set(NULL);
+    busy = false;
+    task_running = false;
+    vTaskDelete(NULL);
+}
+
 static void ask_task(void *arg)
 {
-    char *body = build_request();
+    bool brain = use_brain();
+    char *body = build_request(brain);
+    if (brain) ask_brain(body);      // (doesn't come back)
     bool free_ai = use_free();
     esp_http_client_config_t hc = {
         .url = free_ai ? FREE_URL : "https://api.anthropic.com/v1/messages",
@@ -395,6 +495,9 @@ static int chat_height(void)
 {
     int h = 6;
     for (int i = 0; i < nmsg; i++) h += msg_height(i) + 6;
+    char *lv = live_copy();
+    if (lv && *lv) h += wrap(lv, BUBBLE_W_AI - 16, NULL, NULL) * LINE_H + 10 - 28;
+    free(lv);
     return h;
 }
 
@@ -412,8 +515,16 @@ static void draw_chat(int scroll, bool thinking, const char *think_line)
         gfx_text(96, 78, "Ask me anything:", F_NORMAL, C_TEXT, 0);
         gfx_text(96, 98, "jokes, facts, homework,", F_SMALL, C_MUTED, 0);
         gfx_text(96, 113, "French words, stories...", F_SMALL, C_MUTED, 0);
-        gfx_text(20, 150, "Click Ask to type, or pick one of my Ideas.", F_SMALL, C_YELLOW, 0);
-        if (use_free()) gfx_text(20, 170, "Free AI: one question every 45 seconds.", F_SMALL, C_DIM, 0);
+        gfx_text(20, 146, use_brain() ? "Add = show me a photo or a file!" : "Click Ask to type, or pick one of my Ideas.", F_SMALL, C_YELLOW, 0);
+        char t[90];
+        if (use_brain()) { snprintf(t, sizeof(t), "AI Brain on %s: no waiting time", brain_pc()); gfx_text(20, 164, t, F_SMALL, C_GREEN, 290); }
+        else if (brain_online()) gfx_text(20, 164, "The AI Brain needs the key of LM Studio: see its window.", F_SMALL, C_ORANGE, 290);
+        else if (brain_refused()) gfx_text(20, 164, "Another computer wants to be my brain: see More.", F_SMALL, C_ORANGE, 290);
+        else if (use_free())
+        {
+            gfx_text(20, 164, "Free AI: one question every 45 seconds.", F_SMALL, C_DIM, 0);
+            gfx_text(20, 180, "No waiting: start the AI Brain on your computer.", F_SMALL, C_DIM, 0);
+        }
     }
     for (int i = 0; i < nmsg; i++)
     {
@@ -435,6 +546,16 @@ static void draw_chat(int scroll, bool thinking, const char *think_line)
         }
         y += h + 6;
     }
+    char *lv = thinking ? live_copy() : NULL;
+    if (lv && *lv)
+    {
+        int h = wrap(lv, BUBBLE_W_AI - 16, NULL, NULL) * LINE_H + 10;
+        gfx_round_rect(8, y, BUBBLE_W_AI, h, 10, C_CARD);
+        draw_ctx_t d = {16, y + 5, C_TEXT};
+        wrap(lv, BUBBLE_W_AI - 16, draw_line_cb, &d);
+        thinking = false;
+    }
+    free(lv);
     if (thinking)
     {
         gfx_round_rect(8, y, 200, 26, 10, C_CARD);
@@ -443,10 +564,11 @@ static void draw_chat(int scroll, bool thinking, const char *think_line)
     }
 }
 
+enum { BTN_ASK, BTN_ADD, BTN_IDEAS, BTN_MORE, BTN_N };
 static void draw_bar(int focus, int scroll, int max_scroll)
 {
     // header on top of the chat
-    draw_header(use_free() ? "SPARKY  -  free AI" : "SPARKY  -  Claude", C_ACCENT);
+    draw_header(use_brain() ? "SPARKY: AI Brain" : use_free() ? "SPARKY: free AI" : "SPARKY: Claude", C_ACCENT);
     if (max_scroll > 0)
     {
         int track = CHAT_BOTTOM - CHAT_TOP - 8, bh = track * (CHAT_BOTTOM - CHAT_TOP) / (CHAT_BOTTOM - CHAT_TOP + max_scroll);
@@ -455,17 +577,22 @@ static void draw_bar(int focus, int scroll, int max_scroll)
         gfx_round_rect(SCREEN_W - 4, CHAT_TOP + 4 + (track - bh) * scroll / max_scroll, 3, bh, 1, C_ACCENT);
     }
     gfx_rect(0, CHAT_BOTTOM, SCREEN_W, SCREEN_H - CHAT_BOTTOM, C_HEADER);
-    static const char *labels[3] = {"Ask", "Ideas", "New chat"};
-    int x = 6;
-    for (int i = 0; i < 3; i++)
+    static const char *labels[BTN_N] = {"Ask", "Add", "Ideas", "More"};
+    for (int i = 0; i < BTN_N; i++)
     {
-        int w = i == 0 ? 100 : i == 1 ? 90 : 110;
         bool hl = i == focus;
-        gfx_round_rect(x, CHAT_BOTTOM + 4, w, 22, 8, hl ? C_ACCENT : C_CARD2);
-        gfx_text_center(x + w / 2, CHAT_BOTTOM + 7, labels[i], F_BOLD_S, hl ? C_SEL_TEXT : C_TEXT);
-        x += w + 6;
+        int x = 5 + i * 79;
+        gfx_round_rect(x, CHAT_BOTTOM + 3, 73, 22, 9, hl ? C_ACCENT : C_CARD2);
+        gfx_text_center(x + 36, CHAT_BOTTOM + 6, labels[i], F_BOLD_S, hl ? C_SEL_TEXT : C_TEXT);
     }
-    gfx_text_center(SCREEN_W / 2, SCREEN_H - 13, "Up/Down: scroll   Left/Right: choose   C: back", F_SMALL, C_DIM);
+    char st[110];
+    if (natt)
+    {
+        snprintf(st, sizeof(st), "With your question: %s%s", att[natt - 1].name, natt > 1 ? " and more" : "");
+        gfx_text(8, SCREEN_H - 15, st, F_SMALL, C_YELLOW, SCREEN_W - 16);
+    }
+    else if (brain_status(st, sizeof(st))) gfx_text_center(SCREEN_W / 2, SCREEN_H - 15, st, F_SMALL, C_MUTED);
+    else gfx_text_center(SCREEN_W / 2, SCREEN_H - 15, "Up/Down: scroll   Left/Right: choose   B: back", F_SMALL, C_DIM);
 }
 
 // ---------------------------------------------------------------- screens
@@ -493,12 +620,13 @@ static bool ideas(char *out, int len)
             int y = 30 + i * 24;
             bool hl = i == sel;
             if (hl) gfx_round_rect(6, y, SCREEN_W - 12, 22, 8, C_YELLOW);
-            gfx_text(16, y + 3, items[i], F_NORMAL, hl ? C_SEL_TEXT : C_TEXT, 0);
+            gfx_text(16, y + 3, items[i], F_NORMAL, hl ? ON_YELLOW : C_TEXT, 0);
         }
-        draw_footer("Click: ask Sparky   C: back");
+        draw_footer("Click: ask Sparky   B: back");
         lcd_flush();
         input_event_t ev;
         while ((ev = get_input()) == EV_NONE) vTaskDelay(pdMS_TO_TICKS(10));
+        if (ev == EV_TAP && tap_y >= 30 && tap_y < 30 + n * 24) { sel = (tap_y - 30) / 24; ev = EV_SELECT; }
         if (ev == EV_UP) { sel = (sel + n - 1) % n; snd_move(); }
         else if (ev == EV_DOWN) { sel = (sel + 1) % n; snd_move(); }
         else if (ev == EV_STOP) { snd_back(); return false; }
@@ -526,9 +654,315 @@ static const char *thinking_line(int slot)
     return L[(unsigned)slot % 6];
 }
 
+// a small list to choose from; -1 = back
+static int choose(const char *title, const char *const *items, int n, int sel)
+{
+    while (1)
+    {
+        gfx_clear(C_BG);
+        draw_header(title, C_YELLOW);
+        for (int i = 0; i < n; i++)
+        {
+            int y = 34 + i * 32;
+            gfx_round_rect(8, y, SCREEN_W - 16, 28, 10, i == sel ? C_YELLOW : C_CARD);
+            gfx_text(20, y + 6, items[i], F_NORMAL, i == sel ? ON_YELLOW : C_TEXT, SCREEN_W - 40);
+        }
+        draw_footer("Click: choose   B: back");
+        lcd_flush();
+        input_event_t ev;
+        while ((ev = get_input()) == EV_NONE) vTaskDelay(pdMS_TO_TICKS(10));
+        if (ev == EV_TAP) { int i = (tap_y - 34) / 32; if (tap_y < 34 || i >= n) continue; sel = i; ev = EV_SELECT; }
+        if (ev == EV_UP) { sel = (sel + n - 1) % n; snd_move(); }
+        if (ev == EV_DOWN) { sel = (sel + 1) % n; snd_move(); }
+        if (ev == EV_STOP) { snd_back(); return -1; }
+        if (ev == EV_SELECT || ev == EV_START) { snd_select(); return sel; }
+    }
+}
+
+// look through the camera, A = take the photo (it goes to the question, not onto the SD card)
+static bool take_photo(void)
+{
+    if (!link_start(1200) && !link_ping(NULL))
+    {
+        show_message("No camera board", "It doesn't answer.", "Check its 4 wires (TX, RX, 5V, GND).", C_ORANGE, 2500);
+        return false;
+    }
+    const int MAX = 96 * 1024;
+    uint8_t *jpg = heap_caps_malloc(MAX, MALLOC_CAP_SPIRAM);
+    uint8_t *pic = jpeg_calloc_align(SCREEN_W * SCREEN_H * 2, 16);
+    jpeg_dec_config_t cfg = DEFAULT_JPEG_DEC_CONFIG();
+    cfg.output_type = JPEG_PIXEL_FORMAT_RGB565_BE;
+    jpeg_dec_handle_t dec = NULL;
+    bool ok = false;
+    uint32_t num = 0;
+    if (jpg && pic && jpeg_dec_open(&cfg, &dec) == JPEG_ERR_OK)
+        while (1)
+        {
+            input_event_t ev = get_input();
+            if (ev == EV_STOP) break;
+            if (ev == EV_SELECT || ev == EV_START || ev == EV_TAP)
+            {
+                snd_select();
+                lk_frame_t fi;
+                int n = 0;
+                gfx_round_rect(90, 100, 140, 36, 14, C_ACCENT);
+                gfx_text_center(160, 110, "Hold still...", F_BOLD_S, C_SEL_TEXT);
+                lcd_flush();
+                // a photo of 800x600: sharp enough for the AI, quick to send
+                if (link_call(LK_PHOTO_RAM, LKP_MEDIUM, NULL, 0, &fi, sizeof(fi), &n, NULL, 8000) == 0 && n == sizeof(fi) && fi.size && fi.size < 2000000)
+                {
+                    uint8_t *d = heap_caps_malloc(fi.size, MALLOC_CAP_SPIRAM);
+                    uint32_t got = 0;
+                    while (d && got < fi.size)
+                    {
+                        int part = 0, want = fi.size - got > LK_MAX_DATA ? LK_MAX_DATA : fi.size - got;
+                        if (link_call(LK_CAM_CHUNK, got, NULL, 0, d + got, want, &part, NULL, 1000) != 0 || part <= 0) break;
+                        got += part;
+                    }
+                    if (d && got == fi.size) { char nm[24]; snprintf(nm, sizeof(nm), "photo%d.jpg", natt + 1); ok = att_add(nm, d, got); }
+                    else free(d);
+                }
+                if (!ok) show_message("That didn't work", "The camera gave no photo. Try again.", NULL, C_ORANGE, 1800);
+                break;
+            }
+            int n = link_cam_frame(jpg, MAX, &num, NULL);
+            if (n > 0)
+            {
+                jpeg_dec_io_t io = {.inbuf = jpg, .inbuf_len = n, .outbuf = pic};
+                jpeg_dec_header_info_t hi;
+                if (jpeg_dec_parse_header(dec, &io, &hi) == JPEG_ERR_OK && hi.width == SCREEN_W && hi.height == SCREEN_H) jpeg_dec_process(dec, &io);
+                memcpy(lcd_framebuffer(), pic, SCREEN_W * SCREEN_H * 2);
+                gfx_round_rect(40, 208, 240, 26, 13, HEX(0x000000));
+                gfx_text_center(160, 213, "A or tap = take the photo   B = back", F_SMALL, HEX(0xFFFFFF));
+                lcd_flush();
+            }
+            vTaskDelay(pdMS_TO_TICKS(5));
+        }
+    if (dec) jpeg_dec_close(dec);
+    if (pic) jpeg_free_align(pic);
+    free(jpg);
+    return ok;
+}
+
+// choose a file on the SD card
+typedef struct { char name[128]; bool dir; } pick_t;
+static int pick_cmp(const void *a, const void *b)
+{
+    const pick_t *x = a, *y = b;
+    return x->dir != y->dir ? y->dir - x->dir : strcasecmp(x->name, y->name);
+}
+static bool pick_file(void)
+{
+    const int MAX = 300, ROWS = 8;
+    if (!sd_mount()) { show_message("No SD card", "Send a file from your phone or PC instead:", "Add > From my phone or computer.", C_ORANGE, 3000); return false; }
+    pick_t *l = heap_caps_malloc(MAX * sizeof(pick_t), MALLOC_CAP_SPIRAM);
+    char dir[300] = "/sd";
+    bool ok = false, leave = false;
+    while (l && !leave)
+    {
+        int n = 0, sel = 0, top = 0;
+        DIR *d = opendir(dir);
+        struct dirent *e;
+        while (d && (e = readdir(d)) && n < MAX)
+            if (e->d_name[0] != '.') { strlcpy(l[n].name, e->d_name, sizeof(l[0].name)); l[n++].dir = e->d_type == DT_DIR; }
+        if (d) closedir(d);
+        qsort(l, n, sizeof(pick_t), pick_cmp);
+        while (1)
+        {
+            if (sel < top) top = sel;
+            if (sel >= top + ROWS) top = sel - ROWS + 1;
+            gfx_clear(C_BG);
+            draw_header(dir + 1, C_YELLOW);
+            if (!n) gfx_text_center(160, 100, "Nothing in this folder", F_NORMAL, C_MUTED);
+            for (int i = top; i < n && i < top + ROWS; i++)
+            {
+                int y = 28 + (i - top) * 24;
+                if (i == sel) gfx_round_rect(6, y, SCREEN_W - 12, 23, 8, C_YELLOW);
+                char t[136];
+                snprintf(t, sizeof(t), "%s%s", l[i].name, l[i].dir ? "/" : "");
+                gfx_text(16, y + 4, t, F_NORMAL, i == sel ? ON_YELLOW : l[i].dir ? C_ACCENT : C_TEXT, SCREEN_W - 32);
+            }
+            draw_footer("Pictures, texts, PDF, Word");
+            lcd_flush();
+            input_event_t ev;
+            while ((ev = get_input()) == EV_NONE) vTaskDelay(pdMS_TO_TICKS(10));
+            if (ev == EV_TAP && tap_y >= 28 && (tap_y - 28) / 24 < ROWS && top + (tap_y - 28) / 24 < n) { sel = top + (tap_y - 28) / 24; ev = EV_SELECT; }
+            if (ev == EV_UP && n) { sel = (sel + n - 1) % n; snd_move(); }
+            if (ev == EV_DOWN && n) { sel = (sel + 1) % n; snd_move(); }
+            if (ev == EV_STOP)
+            {
+                snd_back();
+                char *sl = strrchr(dir, '/');
+                if (sl > dir) *sl = 0; else leave = true;
+                break;
+            }
+            if ((ev == EV_SELECT || ev == EV_START) && n)
+            {
+                snd_select();
+                char full[440];
+                snprintf(full, sizeof(full), "%s/%s", dir, l[sel].name);
+                if (l[sel].dir) { strlcpy(dir, full, sizeof(dir)); break; }
+                struct stat st;
+                if (stat(full, &st) || st.st_size == 0 || st.st_size > 8000000) { show_message("Too big", "A file for the AI can have 8 MB.", NULL, C_ORANGE, 1800); continue; }
+                uint8_t *b = heap_caps_malloc(st.st_size, MALLOC_CAP_SPIRAM);
+                FILE *f = b ? fopen(full, "rb") : NULL;
+                int got = f ? fread(b, 1, st.st_size, f) : 0;
+                if (f) fclose(f);
+                if (got == st.st_size) ok = att_add(l[sel].name, b, got);
+                else { free(b); show_message("Can't read it", l[sel].name, NULL, C_ORANGE, 1800); }
+                leave = true;
+                break;
+            }
+        }
+    }
+    free(l);
+    return ok;
+}
+
+// ---------------------------------------------------------------- from the web page (tab "AI"): questions and files
+
+static SemaphoreHandle_t web_mx;
+static char *web_q;                                  // a question that waits
+static brain_file_t web_f[ATT_MAX];
+static volatile int web_nf;
+bool webui_ai_file(const char *name, uint8_t *data, int len)     // (task of the web server)
+{
+    if (!web_mx || !brain_chat()) return false;
+    xSemaphoreTake(web_mx, portMAX_DELAY);
+    bool ok = web_nf < ATT_MAX;
+    if (ok) { strlcpy(web_f[web_nf].name, name, sizeof(web_f[0].name)); web_f[web_nf].data = data; web_f[web_nf].len = len; web_nf++; }
+    xSemaphoreGive(web_mx);
+    return ok;
+}
+bool webui_ai_ask(const char *q)
+{
+    if (!web_mx || busy || web_q) return false;
+    xSemaphoreTake(web_mx, portMAX_DELAY);
+    web_q = strdup(q);
+    xSemaphoreGive(web_mx);
+    return true;
+}
+static char *web_last;                               // the last answer, for the page
+static uint32_t web_n;
+bool webui_ai_state(webui_ai_t *o)
+{
+    if (!web_mx) return false;
+    o->brain = brain_chat();
+    o->busy = busy || web_q;
+    char *l = live_copy();
+    xSemaphoreTake(web_mx, portMAX_DELAY);
+    o->text = strdup(o->busy ? (l ? l : "") : web_last ? web_last : "");
+    o->n = web_n;
+    o->files = web_nf + natt;
+    xSemaphoreGive(web_mx);
+    free(l);
+    return o->text != NULL;
+}
+static void web_answer(const char *t)
+{
+    xSemaphoreTake(web_mx, portMAX_DELAY);
+    free(web_last);
+    web_last = strdup(t);
+    web_n++;
+    xSemaphoreGive(web_mx);
+}
+static bool web_take(char *q, int len)               // files: into the question; true = there is a question too
+{
+    if (!web_q && !web_nf) return false;
+    bool r = false;
+    xSemaphoreTake(web_mx, portMAX_DELAY);
+    for (int i = 0; i < web_nf; i++) att_add(web_f[i].name, web_f[i].data, web_f[i].len);
+    web_nf = 0;
+    if (web_q) { strlcpy(q, web_q, len); free(web_q); web_q = NULL; r = true; }
+    xSemaphoreGive(web_mx);
+    return r;
+}
+
+// ---------------------------------------------------------------- reading the answer out loud
+
+static bool voice_on;
+static volatile bool voice_stop, voice_busy;
+static void voice_task(void *arg)
+{
+    int16_t *pcm = NULL, buf[512];
+    int n = 0;
+    for (int i = 0; i < 150 && !voice_stop && !(n = brain_voice(&pcm)); i++) vTaskDelay(pdMS_TO_TICKS(100));
+    if (n && !voice_stop && sys_on(SYS_SOUND))
+    {
+        sfx_stream(22050);
+        for (int i = 0; i < n && !voice_stop; i += 256)
+        {
+            for (int k = 0; k < 256; k++) buf[k * 2] = buf[k * 2 + 1] = i + k < n ? pcm[i + k] : 0;
+            sfx_stream_write(buf, 256);
+        }
+        sfx_stream(0);
+    }
+    free(pcm);
+    voice_busy = false;
+    vTaskDelete(NULL);
+}
+static void voice_quiet(void)
+{
+    voice_stop = true;
+    while (voice_busy) vTaskDelay(pdMS_TO_TICKS(10));
+    voice_stop = false;
+}
+static void voice_say(const char *t)
+{
+    voice_quiet();
+    int16_t *old = NULL;
+    if (brain_voice(&old)) free(old);
+    if (!voice_on || !brain_say(t)) return;
+    voice_busy = true;
+    if (xTaskCreatePinnedToCore(voice_task, "voice", 5120, NULL, 6, NULL, 1) != pdPASS) voice_busy = false;
+}
+static void voice_setting(bool save)
+{
+    nvs_handle_t h;
+    uint8_t v = 1;
+    if (nvs_open("brain", NVS_READWRITE, &h) != ESP_OK) return;
+    if (save) { nvs_set_u8(h, "voice", voice_on); nvs_commit(h); }
+    else { nvs_get_u8(h, "voice", &v); voice_on = v; }
+    nvs_close(h);
+}
+
+static void add_menu(void)
+{
+    if (!use_brain())
+    {
+        if (brain_online()) show_message("LM Studio needs its key", "The window of the AI Brain on the", "computer tells you how.", C_ORANGE, 3500);
+        else show_message("The computer does this", "Start \"Start AI Brain\" in the folder", "esp\\brain on your computer.", C_ORANGE, 3500);
+        return;
+    }
+    static const char *const M[] = {"Take a photo", "A file of the SD card", "From my phone or computer", "Take the files away"};
+    int c = choose("SHOW ME...", M, natt ? 4 : 3, 0);
+    if (c == 0) take_photo();
+    else if (c == 1) pick_file();
+    else if (c == 2)
+    {
+        char u[64];
+        snprintf(u, sizeof(u), "Open http://%s and choose \"AI\".", net_ip());
+        show_message("On your phone or PC", u, "(the same WiFi; the code is in the app Remote)", C_ACCENT, 6000);
+    }
+    else if (c == 3) att_clear();
+}
+
+static void more_menu(void)
+{
+    const char *m[] = {"New chat", voice_on ? "Read answers out loud: ON" : "Read answers out loud: OFF", "Forget the computer (AI Brain)"};
+    int c = choose("MORE", m, 3, 0);
+    if (c == 0) { clear_chat(); att_clear(); tune_hello(); }
+    else if (c == 1) { voice_on = !voice_on; voice_setting(true); }
+    else if (c == 2) { brain_forget(); show_message("OK", "The next computer that runs the AI Brain", "will be remembered.", C_GREEN, 2500); }
+}
+
 void ai_app(void)
 {
     load_key();   // no key = the free AI
+    live_mx = xSemaphoreCreateMutex();
+    web_mx = xSemaphoreCreateMutex();
+    voice_setting(false);
+    brain_start();
     int focus = 0, scroll = 0;
     bool stick_bottom = true;
     char q[MAX_Q + 1];
@@ -542,27 +976,44 @@ void ai_app(void)
         draw_bar(focus, scroll, max_scroll);
         lcd_flush();
 
+        // a key, a tap, or something from the web page
         input_event_t ev;
-        while ((ev = get_input()) == EV_NONE) vTaskDelay(pdMS_TO_TICKS(10));
-        if (ev == EV_STOP) { snd_back(); vTaskDelay(pdMS_TO_TICKS(60)); exit_to_bootmenu(); }
-        if (ev == EV_LEFT) { focus = (focus + 2) % 3; snd_move(); continue; }
-        if (ev == EV_RIGHT) { focus = (focus + 1) % 3; snd_move(); continue; }
-        if (ev == EV_UP) { scroll -= LINE_H * 2; if (scroll < 0) scroll = 0; stick_bottom = false; continue; }
-        if (ev == EV_DOWN) { scroll += LINE_H * 2; stick_bottom = scroll >= max_scroll; continue; }
-        if (ev != EV_SELECT && ev != EV_START) continue;
-        snd_select();
-
-        bool send = false;
-        q[0] = 0;
-        if (focus == 0) send = keyboard_input("ASK SPARKY", "Type your question, MENU = send", q, MAX_Q, "type your question...", false) && q[0];
-        else if (focus == 1) send = ideas(q, sizeof(q)) && q[0];
-        else
+        bool was_online = brain_chat(), was_here = brain_online(), send = false;
+        int had = natt;
+        char st0[64], st1[64];
+        brain_status(st0, sizeof(st0));
+        while ((ev = get_input()) == EV_NONE && !(send = web_take(q, sizeof(q))) && natt == had && brain_chat() == was_online && brain_online() == was_here)
         {
-            clear_chat();
-            tune_hello();
-            continue;
+            brain_status(st1, sizeof(st1));
+            if (strcmp(st0, st1)) break;
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+        if (ev == EV_NONE && !send) continue;
+        if (!send)
+        {
+            if (ev == EV_STOP) { voice_quiet(); snd_back(); vTaskDelay(pdMS_TO_TICKS(60)); exit_to_bootmenu(); }
+            if (ev == EV_LEFT) { focus = (focus + BTN_N - 1) % BTN_N; snd_move(); continue; }
+            if (ev == EV_RIGHT) { focus = (focus + 1) % BTN_N; snd_move(); continue; }
+            if (ev == EV_UP) { scroll -= LINE_H * 2; if (scroll < 0) scroll = 0; stick_bottom = false; continue; }
+            if (ev == EV_DOWN) { scroll += LINE_H * 2; stick_bottom = scroll >= max_scroll; continue; }
+            if (ev == EV_TAP)
+            {
+                if (tap_y < CHAT_BOTTOM) { voice_quiet(); continue; }
+                focus = tap_x / 80 < BTN_N ? tap_x / 80 : BTN_N - 1;
+                ev = EV_SELECT;
+            }
+            if (ev != EV_SELECT && ev != EV_START) continue;
+            voice_quiet();
+            snd_select();
+            q[0] = 0;
+            if (focus == BTN_ASK)
+                send = keyboard_input("ASK SPARKY", "Type your question, # = send", q, MAX_Q, natt ? "what about it? (empty = tell me)" : "type your question...", false) && (q[0] || natt);
+            else if (focus == BTN_IDEAS) send = ideas(q, sizeof(q)) && q[0];
+            else if (focus == BTN_ADD) { add_menu(); if (natt > had) focus = BTN_ASK; }
+            else more_menu();
         }
         if (!send) continue;
+        if (!q[0]) strlcpy(q, "Tell me about this.", sizeof(q));
 
         if (task_running)
         {
@@ -570,11 +1021,18 @@ void ai_app(void)
             continue;
         }
         // ask!
-        add_msg(true, q);
+        if (natt && use_brain())                     // (the names of the files are part of the question)
+        {
+            char full[MAX_Q + 300] = "";
+            for (int i = 0; i < natt; i++) { strlcat(full, "[", sizeof(full)); strlcat(full, att[i].name, sizeof(full)); strlcat(full, "] ", sizeof(full)); }
+            strlcat(full, q, sizeof(full));
+            add_msg(true, full);
+        }
+        else add_msg(true, q);
         stick_bottom = true;
         // the free AI wants 45 seconds between questions: count down (B = cancel)
         bool gave_up = false;
-        while (use_free() && now_ms() - free_last_ms < FREE_GAP_MS)
+        while (!use_brain() && use_free() && now_ms() - free_last_ms < FREE_GAP_MS)
         {
             char line[48];
             int left = (int)((FREE_GAP_MS - (now_ms() - free_last_ms) + 999) / 1000);
@@ -603,7 +1061,8 @@ void ai_app(void)
         while (busy)
         {
             int ms = chat_height() + 34 - (CHAT_BOTTOM - CHAT_TOP);
-            draw_chat(ms > 0 ? ms : 0, true, thinking_line((int)((now_ms() - start) / 2500)));
+            char bs[64];
+            draw_chat(ms > 0 ? ms : 0, true, brain_status(bs, sizeof(bs)) ? bs : thinking_line((int)((now_ms() - start) / 2500)));
             draw_bar(-1, 0, 0);
             lcd_flush();
             for (int i = 0; i < 6; i++)
@@ -626,12 +1085,16 @@ void ai_app(void)
         {
             // errors are shown, but not remembered as part of the chat
             free(msgs[--nmsg].text);
+            web_answer(answer);
             tune_wrong();
             show_message("Oops!", "Sparky couldn't answer", answer, C_ORANGE, 3500);
             free(answer);
             continue;
         }
         add_msg(false, answer);
+        web_answer(answer);
+        att_clear();
+        voice_say(answer);
         free(answer);
         sfx_play((const int[]){880, 50, 1175, 70, 0});
     }

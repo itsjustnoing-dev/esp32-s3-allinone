@@ -55,21 +55,21 @@ static uint8_t *head_of;        // for every character: ST_ bits (bold, web addr
 #define MAX_IMGS 72             // (a page uses up to 32, the picture search up to 72)
 #define PAGE_IMGS 32
 typedef struct { char *url; char alt[40]; volatile int state; webimg_t im; int16_t mw, mh; } pimg_t;   // mw x mh: the biggest size it gets   // state 0 wait, 1 loading, 2 ok, 3 failed
-static pimg_t imgs[MAX_IMGS];
+static EXT_RAM_BSS_ATTR pimg_t imgs[MAX_IMGS];
 static int img_count;
 static volatile int img_gen;           // a new page: pictures still loading for the old one are thrown away
 static volatile bool img_new;          // a picture arrived: lay the page out again
 static volatile bool page_loading;     // the picture task waits while a page loads
 static SemaphoreHandle_t img_mx;
-static link_t links[MAX_LINKS];
-static int16_t link_line[MAX_LINKS];   // the line where each link starts
+static EXT_RAM_BSS_ATTR link_t links[MAX_LINKS];
+static EXT_RAM_BSS_ATTR int16_t link_line[MAX_LINKS];   // the line where each link starts
 static int link_count;
 static bool at_home;
-static line_t lines[MAX_LINES];
+static EXT_RAM_BSS_ATTR line_t lines[MAX_LINES];
 static int line_count;
 static char title[96];
 static char page_url[512];
-static char history[HISTORY][512];
+static EXT_RAM_BSS_ATTR char history[HISTORY][512];
 static int hist_n;
 static char status[96];
 
@@ -80,7 +80,7 @@ static bool tab_focus;                 // the tabs are chosen (up at the top of 
 static int tab_sel;
 static enum { V_PAGE, V_GRID, V_PHOTO } view;   // a page / the picture grid / one picture big
 typedef struct { char *thumb, *page; char title[80]; char site[40]; int16_t w, h; } gres_t;   // a picture result
-static gres_t gres[MAX_IMGS];
+static EXT_RAM_BSS_ATTR gres_t gres[MAX_IMGS];
 static int gres_n;
 
 // ------------------------------------------------------------------ downloading
@@ -704,7 +704,7 @@ static void draw_top(void)
     int tab = search_tab_of(page_url, q, sizeof(q));
     gfx_rect(0, 0, SCREEN_W, 40, C_HEADER);
     logo_mark(12, 10, 7);
-    if (net_connected()) wifi_bars(SCREEN_W - 24, 2, net_rssi(), C_ACCENT, C_LINE);
+    draw_wifi(SCREEN_W - 24, 1);
     if (tab < 0)
     {
         gfx_text(24, 2, title[0] ? title : "Browser", F_BOLD_S, C_WHITE, 264);
@@ -794,7 +794,7 @@ static void draw_browser(bool loading)
     }
     if (tab_focus) draw_footer(TAB_HINT);
     else if (top_line == 0 && search_tab_of(page_url, NULL, 0) >= 0) draw_footer("^: Images / News tabs   v: move   click: open");
-    else draw_footer(sel_link >= 0 ? "^v: move   click: open   C: back   MENU: menu" : "^v: move   </>: page   C: back   MENU: menu");
+    else draw_footer(sel_link >= 0 ? "^v: move   click: open   B: back   #: menu" : "^v: move   </>: page   B: back   #: menu");
 }
 
 // ------------------------------------------------------------------ home: logo + search box (like a search engine)
@@ -860,8 +860,8 @@ static int recent_chips(int *xs, int *ws)
 static void draw_home(void)
 {
     gfx_clear(C_BG);
-    if (net_connected()) wifi_bars(SCREEN_W - 24, 4, net_rssi(), C_ACCENT, C_LINE);
-    gfx_text(8, 3, "MENU: menu", F_SMALL, C_DIM, 0);
+    draw_wifi(SCREEN_W - 24, 3);
+    gfx_text(8, 3, "#: menu", F_SMALL, C_DIM, 0);
 
     // our logo, big in the middle
     logo_draw(SCREEN_W / 2, 28, true);
@@ -917,7 +917,7 @@ static void draw_home(void)
             gfx_text(xs[i] + 8, 203, recent[i], F_SMALL, s ? C_SEL_TEXT : C_TEXT, ws[i] - 14);
         }
     }
-    draw_footer(home_row == 0 ? "click: type a search   ^v: move   C: exit" : "</>: choose   click: open   C: exit");
+    draw_footer(home_row == 0 ? "click: type a search   ^v: move   B: exit" : "</>: choose   click: open   B: exit");
 }
 
 // ------------------------------------------------------------------ pages
@@ -1106,7 +1106,7 @@ static void open_url(const char *url, bool remember)
     else
     {
         // a friendly page with buttons: try the simple version (FrogFind cleans the page up) / home
-        static char msg[1600];
+        static EXT_RAM_BSS_ATTR char msg[1600];
         char simple[700] = "";
         if (st != 200 && !strstr(url, "frogfind.com"))
             snprintf(simple, sizeof(simple), "<a href='http://frogfind.com/read.php?a=%s'>Try the simple version</a><br>", url);
@@ -1341,7 +1341,7 @@ static void images_open(void)
     bool ok = grid_fetch();
     if (!gres_n)
     {
-        static char msg[600];
+        static EXT_RAM_BSS_ATTR char msg[600];
         snprintf(msg, sizeof(msg), "<title>Images</title><h2>%s</h2><p>%s</p><a href='about:home'>Home</a>",
                  ok ? "No pictures found" : "Can't reach the picture search",
                  ok ? "Try other words, or fewer words." : "Is the WiFi working? Try again in a moment.");
@@ -1398,7 +1398,7 @@ static void draw_grid(void)
         gfx_rect(SCREEN_W - 3, TOP_Y, 2, track, C_LINE);
         gfx_rect(SCREEN_W - 3, by, 2, bh, C_ACCENT);
     }
-    draw_footer(tab_focus ? TAB_HINT : "move: choose   click: see it big   C: back   MENU: menu");
+    draw_footer(tab_focus ? TAB_HINT : "move: choose   click: see it big   B: back   #: menu");
 }
 
 // the big picture: Bing makes it just the right size too (the real one can be huge, or WEBP)
@@ -1445,7 +1445,7 @@ static void draw_photo(void)
     if (g->w) snprintf(n, sizeof(n), "%dx%d  %d/%d", g->w, g->h, ph_k + 1, gres_n);
     else snprintf(n, sizeof(n), "%d/%d", ph_k + 1, gres_n);
     gfx_text(SCREEN_W - 6 - gfx_text_width(n, F_SMALL), y + 15, n, F_SMALL, HEX(0x8A93A6), 0);
-    draw_footer("</>: next   click: website   MODE: save   C: back");
+    draw_footer("</>: next   click: website   D: save   B: back");
 }
 
 // MODE: keep the picture (a bigger one, up to 1024 x 768) in /sd/pictures/web for the Media Player

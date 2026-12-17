@@ -1,12 +1,19 @@
-// On-screen keyboard for the joystick: move to a key, click to type it.
-// B / GPIO3 = delete, START = OK (connect), SELECT = show / hide the password, hold click = cancel.
+// On-screen keyboard: tap the letters, or move with the joystick and click.
+// The 16-key pad types like an old phone: 2 twice = b, 0 = space. Tap "123" (or the key C) and the digits are digits.
+// B = delete, # = OK, * = capitals, D = show / hide the password, hold the click = cancel.
 #include "station.h"
 #include <stdio.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "sfx.h"
+#include "pad.h"
 
+#ifdef HAVE_PAD
+#define HAVE_KEYS 1
+#else
+#define HAVE_KEYS 0
+#endif
 enum { K_CHAR, K_SHIFT, K_SYM, K_SPACE, K_DEL, K_CANCEL, K_OK };
 
 typedef struct { int x, y, w, h; char ch; int kind; const char *label; } key_t_;
@@ -74,8 +81,13 @@ bool keyboard_input(const char *title, const char *subtitle, char *buf, int maxl
     int len = strlen(buf);
     int64_t flash_until = 0;
     int flash_key = -1;
+    int mode = password ? 1 : 0;      // the keypad: 0 = letters (like an old phone), 1 = digits
+    bool caps = false;
+    key_c_own = true;
+#define LEAVE(v) do { key_c_own = false; return v; } while (0)
     while (1)
     {
+        pad_typing();
         int n = build_keys(keys, page, rows_of);
         if (sel >= n) sel = n - 1;
         int blink = (int)(now_ms() / 500) % 2 + (now_ms() < flash_until ? 2 : 0);
@@ -99,10 +111,12 @@ bool keyboard_input(const char *title, const char *subtitle, char *buf, int maxl
         if (blink & 1) gfx_rect(cx + 1, 50, 2, 17, C_ACCENT);   // blinking cursor
         if (!len) gfx_text(24, 50, placeholder, F_NORMAL, C_DIM, 0);
         char cnt[40];
-        if (password) snprintf(cnt, sizeof(cnt), "%d letters   MODE: %s", len, hidden ? "show" : "hide");
+        if (password) snprintf(cnt, sizeof(cnt), "%d letters   D: %s", len, hidden ? "show" : "hide");
         else snprintf(cnt, sizeof(cnt), "%d / %d letters", len, maxlen);
         gfx_text(10, 76, cnt, F_SMALL, C_DIM, 0);
-        gfx_text(SCREEN_W - 10 - gfx_text_width("MENU: OK", F_SMALL), 76, "MENU: OK", F_SMALL, C_DIM, 0);
+        char hint[48];
+        snprintf(hint, sizeof(hint), HAVE_KEYS ? "keypad: %s (C)   *: %s   #: OK" : "MENU: OK", mode ? "123" : caps ? "ABC" : "abc", caps ? "small" : "BIG");
+        gfx_text(SCREEN_W - 10 - gfx_text_width(hint, F_SMALL), 76, hint, F_SMALL, C_DIM, 0);
 
         for (int i = 0; i < n; i++)
         {
@@ -124,7 +138,25 @@ bool keyboard_input(const char *title, const char *subtitle, char *buf, int maxl
         }
 
         input_event_t ev = get_input();
-        if (ev != EV_NONE) redraw = true;
+        int pk = pad_char();
+        if (ev != EV_NONE || pk) redraw = true;
+        if (pk == '*') { caps = !caps; page = caps ? 1 : 0; snd_key(); }
+        if (pk >= '0' && pk <= '9')
+        {
+            bool again = false;
+            char ch = mode ? pk : pad_t9(pk, caps, &again);
+            if (again && len) buf[len - 1] = ch;
+            else if (len < maxlen) { buf[len++] = ch; buf[len] = 0; }
+            snd_key();
+        }
+        if (ev == EV_C) { mode = !mode; snd_select(); }
+        if (ev == EV_STOP && tap_x == TAP_BACK) { snd_back(); LEAVE(false); }   // the arrow at the top left
+        if (ev == EV_TAP)
+        {
+            if (password && tap_in(0, 40, SCREEN_W, 48)) ev = EV_OPTION;          // tap the password: show / hide it
+            for (int i = 0; i < n; i++)
+                if (tap_in(keys[i].x - 1, keys[i].y - 1, keys[i].w + 2, KEY_H + 3)) { sel = i; ev = EV_SELECT; break; }
+        }
         int x = keys[sel].x + keys[sel].w / 2;
         if (ev == EV_LEFT || ev == EV_RIGHT)
         {
@@ -141,11 +173,11 @@ bool keyboard_input(const char *title, const char *subtitle, char *buf, int maxl
         else if (ev == EV_STOP)   // B / GPIO3: delete (or leave when there's nothing to delete)
         {
             if (len) { buf[--len] = 0; snd_delete(); }
-            else { snd_back(); return false; }
+            else { snd_back(); LEAVE(false); }
         }
-        else if (ev == EV_SELECT_LONG) { snd_back(); return false; }
+        else if (ev == EV_SELECT_LONG) { snd_back(); LEAVE(false); }
         else if (ev == EV_OPTION && password) { hidden = !hidden; snd_select(); }
-        else if (ev == EV_START) { snd_select(); return true; }
+        else if (ev == EV_START) { snd_select(); LEAVE(true); }
         else if (ev == EV_SELECT)
         {
             key_t_ *k = &keys[sel];
@@ -168,8 +200,8 @@ bool keyboard_input(const char *title, const char *subtitle, char *buf, int maxl
                 break;
             case K_SHIFT: page = page == 1 ? 0 : 1; break;
             case K_SYM: page = page == 2 ? 0 : 2; break;
-            case K_CANCEL: return false;
-            case K_OK: return true;
+            case K_CANCEL: LEAVE(false);
+            case K_OK: LEAVE(true);
             }
         }
         vTaskDelay(pdMS_TO_TICKS(10));

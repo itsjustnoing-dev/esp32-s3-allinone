@@ -1,0 +1,7 @@
+venv/
+models/
+brain_id.txt
+log.txt
+
+device.txt
+lmstudio_key.txt

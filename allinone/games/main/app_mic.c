@@ -16,6 +16,9 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "pad.h"
+#include "board.h"
 
 #define RATE SFX_RATE        // 22050 samples a second, for the microphone too (it shares the speaker's clock)
 
@@ -37,6 +40,47 @@ static void header(const char *title, uint16_t col, const char *right)
 // ================================================================== the microphone
 // A helper task keeps the last 3 seconds in a ring, so a slow screen or SD card never loses sound.
 
+// ---- the amplifier (Voice Recorder, sound of the camera videos): quiet voices come up, loud ones don't crackle
+enum { AMP_AUTO, AMP_OFF, AMP_2, AMP_4, AMP_8, AMP_N };
+static const char *const AMP[AMP_N] = {"Auto", "Off", "x2", "x4", "x8"};
+static volatile int amp = AMP_AUTO;
+static volatile bool amp_on;         // (Sound Show and the Tuner want the bare sound)
+static volatile float amp_gain = 1;  // what "Auto" does now
+
+static float soft_top(float v)       // the last bit before "too loud" gets squeezed instead of cut off
+{
+    float a = fabsf(v);
+    if (a < 22000) return v;
+    a = 22000 + 10700 * (1 - expf(-(a - 22000) / 10700));
+    return v < 0 ? -a : a;
+}
+
+static volatile int amp_warm;        // samples to go until the microphone has settled
+static volatile float amp_hiss;      // how loud the room is when nobody talks
+static float amplify(float v)
+{
+    static float env, g = 4, low, hiss = 600;
+    low += (v - low) * 0.027f;                       // take away the rumble under ~95 Hz (a little speaker can't play it)
+    v -= low;
+    if (amp == AMP_OFF) return soft_top(v);
+    if (amp != AMP_AUTO) return soft_top(v * (1 << (amp - AMP_OFF)));
+    float a = fabsf(v);
+    env += (a - env) * (a > env ? 0.02f : 0.00007f);  // how loud is it: quick up, slowly down (~0.7 s)
+    // the hiss of the room = the quietest it has been (it follows quickly down, very slowly up)
+    hiss += (env - hiss) * (env < hiss ? 0.0004f : 0.000004f);
+    if (amp_warm > 0) { amp_warm--; hiss = env; g = g > 4 ? 4 : g; }
+    hiss = hiss < 20 ? 20 : hiss;
+    bool talk = env > hiss * 2.2f && env > 60;
+    float want = talk ? 15000 / env : 1000 / hiss;    // nobody talks: only so much that the hiss stays soft
+    want = want > 24 ? 24 : want < 0.7f ? 0.7f : want;
+    if (!talk && want > g) want = g;
+    g += (want - g) * (want < g ? (talk ? 0.004f : 0.0002f) : 0.0003f);
+    if (g < 1.5f && !talk) g = 1.5f;
+    amp_gain = g;
+    amp_hiss = hiss;
+    return soft_top(v * g);
+}
+
 #define RING (RATE * 3)
 static int16_t *ring;
 static volatile uint32_t ring_w;     // how many samples were ever put in
@@ -44,7 +88,7 @@ static volatile bool mic_run, mic_idle = true;
 
 static void mic_task(void *arg)
 {
-    static int16_t b[256 * 2];
+    static EXT_RAM_BSS_ATTR int16_t b[256 * 2];
     float dc = 0;
     int skip = RATE / 8;   // the first bit is a "pop" of the microphone switching on
     while (mic_run)
@@ -57,6 +101,7 @@ static void mic_task(void *arg)
             float v = b[i * 2];              // the left side (the microphone is mono)
             dc += (v - dc) * 0.005f;         // take away everything slower than ~17 Hz
             v = (v - dc) * 2.0f;
+            if (amp_on) v = amplify(v);
             if (skip > 0) { skip--; v = 0; }
             ring[w % RING] = v > 32767 ? 32767 : v < -32768 ? -32768 : (int16_t)v;
             w++;
@@ -72,6 +117,7 @@ static bool mic_start(void)
     if (!ring) ring = heap_caps_calloc(RING, 2, MALLOC_CAP_SPIRAM);
     if (!ring || !sfx_mic_on(true)) return false;
     ring_w = 0;
+    amp_warm = RATE * 3 / 4;
     mic_run = true;
     mic_idle = false;
     if (xTaskCreatePinnedToCore(mic_task, "mic", 4096, NULL, 9, NULL, 1) != pdPASS)
@@ -100,6 +146,62 @@ static bool mic_latest(int16_t *out, int n)
     return true;
 }
 
+// ---- the sound of a camera video: NAME.wav next to NAME.mjpeg (the Media Player plays them together)
+static void wav_header(FILE *f, uint32_t samples);
+static FILE *cam_f;
+static uint32_t cam_from, cam_n;
+bool micrec_start(const char *path)
+{
+    if (cam_f) return false;
+    amp = score_load("rec_amp", AMP_AUTO);
+    if (amp < 0 || amp >= AMP_N) amp = AMP_AUTO;
+    amp_on = true;
+    if (!mic_run && !mic_start()) return false;
+    cam_f = fopen(path, "wb");
+    if (!cam_f) { mic_stop(); return false; }
+    setvbuf(cam_f, NULL, _IOFBF, 16 * 1024);
+    wav_header(cam_f, 0);
+    cam_from = ring_w;
+    cam_n = 0;
+    return true;
+}
+void micrec_poll(void)
+{
+    static EXT_RAM_BSS_ATTR int16_t b[1024];
+    if (!cam_f) return;
+    if (ring_w - cam_from > RING)                    // (too late: silence for what is gone, so the sound stays with the picture)
+    {
+        uint32_t lost = ring_w - cam_from - RING + 2048;
+        memset(b, 0, sizeof(b));
+        for (uint32_t k = 0; k < lost; k += 1024) { uint32_t m = lost - k > 1024 ? 1024 : lost - k; fwrite(b, 2, m, cam_f); cam_n += m; }
+        cam_from += lost;
+    }
+    while (ring_w - cam_from >= 1024)
+    {
+        for (int i = 0; i < 1024; i++) b[i] = ring[(cam_from + i) % RING];
+        fwrite(b, 2, 1024, cam_f);
+        cam_from += 1024;
+        cam_n += 1024;
+    }
+}
+void micrec_stop(void)
+{
+    if (!cam_f) return;
+    micrec_poll();
+    wav_header(cam_f, cam_n);
+    fclose(cam_f);
+    cam_f = NULL;
+    mic_stop();
+    amp_on = false;
+}
+int micrec_level(void)                               // 0..100, for the little meter
+{
+    int pk = 0;
+    uint32_t w = ring_w;
+    for (int i = 1; i < RATE / 20 && w > (uint32_t)i; i++) { int v = abs(ring[(w - i) % RING]); if (v > pk) pk = v; }
+    return pk / 328;
+}
+
 static void no_mic(void)
 {
     ui_message("The microphone doesn't answer", "Restart the device and try again", HEX(0xFF6868));
@@ -111,6 +213,20 @@ static void no_mic(void)
 #define REC_DIR "/sd/recordings"
 #define REC_MAX 200
 #define REC_SECONDS 1800             // 30 minutes (about 80 MB)
+// no SD card: one recording of 2 minutes in the memory (gone when you leave the app)
+#define MEM_SECONDS 120
+#define MEM_NAME "In the memory (no SD card)"
+static bool mem_only;
+static uint8_t *mem;
+static size_t mem_len;
+static FILE *rec_open(const char *path, bool write)
+{
+    if (!mem_only) return fopen(path, write ? "wb" : "rb");
+    size_t max = 44 + MEM_SECONDS * RATE * 2 + 8192;
+    if (!mem) mem = heap_caps_calloc(max, 1, MALLOC_CAP_SPIRAM);
+    if (!mem || (!write && mem_len < 46)) return NULL;
+    return fmemopen(mem, write ? max : mem_len, write ? "wb+" : "rb");
+}
 static char (*rec_names)[40];
 static int rec_n;
 
@@ -120,6 +236,7 @@ static void rec_scan(void)
 {
     if (!rec_names) rec_names = heap_caps_malloc(REC_MAX * 40, MALLOC_CAP_SPIRAM);
     rec_n = 0;
+    if (mem_only) { if (rec_names && mem_len > 46) strcpy(rec_names[rec_n++], MEM_NAME); return; }
     DIR *d = rec_names ? opendir(REC_DIR) : NULL;
     struct dirent *e;
     while (d && rec_n < REC_MAX && (e = readdir(d)))
@@ -155,6 +272,7 @@ static volatile uint32_t p_w;        // samples read from the file so far
 static volatile uint32_t p_r;        // samples played so far
 static volatile bool p_eof;
 static volatile int p_fx, p_level;
+static float p_gain = 1;             // old or quiet recordings are played louder
 static float p_frac;
 
 static void play_render(int16_t *buf, int frames)
@@ -171,7 +289,7 @@ static void play_render(int16_t *buf, int frames)
         if (r + 2 < p_w)
         {
             float a = pring[r % PLAY_RING], b = pring[(r + 1) % PLAY_RING];
-            s = a + (b - a) * p_frac;
+            s = soft_top((a + (b - a) * p_frac) * p_gain);
             p_frac += step;
             while (p_frac >= 1) { p_frac -= 1; r++; }
             p_r = r;
@@ -211,7 +329,7 @@ static uint32_t play_total;
 
 static void play_fill(void)          // keep the ring full (call often)
 {
-    static int16_t b[1024];
+    static EXT_RAM_BSS_ATTR int16_t b[1024];
     while (play_f && !p_eof && p_w - p_r < PLAY_RING - 1200)
     {
         int n = fread(b, 2, 1024, play_f);
@@ -239,7 +357,7 @@ static bool play_start(const char *name)
     if (!pring) return false;
     char path[80];
     snprintf(path, sizeof(path), REC_DIR "/%s", name);
-    FILE *f = fopen(path, "rb");
+    FILE *f = rec_open(path, false);
     if (!f) return false;
     uint8_t h[44];
     uint32_t rate = 0;
@@ -249,6 +367,24 @@ static bool play_start(const char *name)
     if (!ok || rate != RATE || ch != 1 || bits != 16) { fclose(f); return false; }   // not one of ours
     fseek(f, 0, SEEK_END);
     play_total = (ftell(f) - 44) / 2;
+    // how loud is it? (a look at pieces of the whole file) Quiet ones get an extra push
+    {
+        static EXT_RAM_BSS_ATTR int16_t b[1024];
+        long long sum = 0;
+        int top = 0, n = 0;
+        for (int k = 0; k < 60; k++)
+        {
+            fseek(f, 44 + (long)((uint64_t)play_total * k / 60) * 2, SEEK_SET);
+            int m = fread(b, 2, 1024, f), pk = 0;
+            for (int i = 0; i < m; i++) if (abs(b[i]) > pk) pk = abs(b[i]);
+            if (pk > top) top = pk;
+            if (m > 0) { sum += pk; n++; }
+        }
+        p_gain = amp == AMP_OFF || top < 60 ? 1 : 22000.0f / top;
+        p_gain = p_gain < 1 ? 1 : p_gain > 16 ? 16 : p_gain;
+        ESP_LOGI("recorder", "play %s: peak %d, average %d, gain %.1f", name, top, n ? (int)(sum / n) : 0, p_gain);
+        ESP_LOGI("recorder", "hiss of the room %.0f, amplifier x%.1f", amp_hiss, amp_gain);
+    }
     fseek(f, 44, SEEK_SET);
     if (echo) memset(echo, 0, ECHO_LEN * 2);
     p_w = p_r = 0;
@@ -264,14 +400,13 @@ static void mmss(char *o, size_t n, uint32_t s) { snprintf(o, n, "%lu:%02lu", (u
 
 void app_recorder(void)
 {
-    if (!sd_mount())
-    {
-        ui_message("No SD card", "Recordings are saved on the SD card", HEX(0xFF6868));
-        vTaskDelay(pdMS_TO_TICKS(2500));
-        return;
-    }
-    mkdir(REC_DIR, 0777);
+    mem_only = !sd_mount();
+    mem_len = 0;
+    if (!mem_only) mkdir(REC_DIR, 0777);
     rec_scan();
+    amp = score_load("rec_amp", AMP_AUTO);
+    if (amp < 0 || amp >= AMP_N) amp = AMP_AUTO;
+    amp_on = true;
     if (!mic_start()) { no_mic(); return; }
     const uint16_t RED = HEX(0xFF4D5E);
     static uint8_t wave[300];
@@ -280,11 +415,12 @@ void app_recorder(void)
     FILE *rf = NULL;                         // recording now
     char rname[40] = "";
     uint32_t rec_from = 0, rec_done = 0, last_fix = 0, seen = 0;
-    static int16_t chunk[2048];
+    static EXT_RAM_BSS_ATTR int16_t chunk[2048];
     int tx, ty;
     char msg[48] = "";
     int64_t msg_until = 0;
     while (touch_tap(&tx, &ty)) {}
+    while (pad_char()) {}
     while (1)
     {
         // ---- the recording: everything new from the ring goes to the card
@@ -309,10 +445,10 @@ void app_recorder(void)
             {
                 wav_header(rf, rec_done);
                 fflush(rf);
-                fsync(fileno(rf));
+                if (!mem_only) fsync(fileno(rf));
                 last_fix = rec_done;
             }
-            if (rec_done > (uint32_t)RATE * REC_SECONDS) stop_rec = true;
+            if (rec_done > (uint32_t)RATE * (mem_only ? MEM_SECONDS : REC_SECONDS)) stop_rec = true;
         }
         bool playing = play_f != NULL;
         if (playing)
@@ -339,7 +475,15 @@ void app_recorder(void)
         // ---- draw
         gfx_clear(th.bg);
         char s[64], t1[16], t2[16];
-        header("VOICE RECORDER", RED, rf || playing ? "click = stop" : "click = go  MODE = voice");
+        header("RECORDER", RED, NULL);
+        {
+            // the amplifier (key 1, or tap)
+            if (amp == AMP_AUTO) snprintf(s, sizeof(s), "1: Amp auto x%.0f", amp_gain < 1 ? 1 : amp_gain);
+            else snprintf(s, sizeof(s), "1: Amp %s", AMP[amp]);
+            int aw = gfx_text_width(s, F_SMALL) + 16;
+            gfx_round_rect(SCREEN_W - 6 - aw, 2, aw, 19, 9, amp == AMP_OFF ? th.card2 : th.accent);
+            gfx_text(SCREEN_W + 2 - aw, 4, s, F_SMALL, amp == AMP_OFF ? th.muted : th.on_accent, 0);
+        }
         gfx_round_rect(6, 32, 308, 80, 10, th.card2);
         uint16_t wc = rf ? RED : playing ? th.accent : th.dim;
         for (int i = 0; i < 300; i++)
@@ -362,7 +506,7 @@ void app_recorder(void)
             gfx_rect(10, 109, play_total ? (int)(300ULL * p_r / play_total) : 0, 2, th.accent);
         }
         else if (now < msg_until) snprintf(s, sizeof(s), "%s", msg);
-        else snprintf(s, sizeof(s), "The microphone is listening");
+        else snprintf(s, sizeof(s), mem_only ? "No SD card: 2 minutes, gone when you leave" : "The microphone is listening");
         gfx_text(30, 94, s, F_SMALL, th.bright, 280);
 
         const int ROWS = 4, Y0 = 116, RH = 24;
@@ -395,7 +539,8 @@ void app_recorder(void)
 
         // ---- buttons + touch
         input_event_t ev = mic_input();
-        bool go = false;
+        bool go = false, next_amp = false;
+        for (int c; (c = pad_char());) if (c == '1') next_amp = true;
         if (touch_tap(&tx, &ty))
         {
             if (ty >= 212) { int k = (tx - 4) / 52; if (k >= 0 && k < FX_N) p_fx = k; }
@@ -404,8 +549,16 @@ void app_recorder(void)
                 int r = (ty - Y0) / RH;
                 if (r < ROWS && top + r <= rec_n) { if (!rf) sel = top + r; go = true; }
             }
+            else if (ty < 26 && tx > 160) next_amp = true;
             else if (ty < 26) ev = EV_STOP;
             else if (rf || playing) go = true;
+        }
+        if (next_amp)
+        {
+            amp = (amp + 1) % AMP_N;
+            score_save("rec_amp", amp);
+            snprintf(msg, sizeof(msg), amp == AMP_AUTO ? "Amplifier: as much as it needs" : amp == AMP_OFF ? "Amplifier: off" : "Amplifier: %s louder", AMP[amp]);
+            msg_until = now + 2000;
         }
         if (ev == EV_SELECT) go = true;
         if (ev == EV_OPTION) p_fx = (p_fx + 1) % FX_N;
@@ -418,7 +571,8 @@ void app_recorder(void)
             wav_header(rf, rec_done);
             fclose(rf);
             rf = NULL;
-            snprintf(msg, sizeof(msg), "Saved: %s", rname);
+            if (mem_only) mem_len = 44 + rec_done * 2;
+            snprintf(msg, sizeof(msg), "Saved: %s", mem_only ? "in the memory" : rname);
             msg_until = now + 3000;
             rec_scan();
             sel = rec_n ? 1 : 0;     // ready to listen to it
@@ -431,7 +585,7 @@ void app_recorder(void)
             snprintf(rname, sizeof(rname), "REC_%04d.wav", num);
             snprintf(path, sizeof(path), REC_DIR "/%s", rname);
             struct stat st;
-            rf = stat(path, &st) == 0 ? NULL : fopen(path, "wb");   // (never over an existing file)
+            rf = !mem_only && stat(path, &st) == 0 ? NULL : rec_open(path, true);   // (never over an existing file)
             if (rf)
             {
                 setvbuf(rf, NULL, _IOFBF, 16 * 1024);
@@ -439,7 +593,7 @@ void app_recorder(void)
                 rec_from = ring_w;
                 rec_done = last_fix = 0;
             }
-            else { snprintf(msg, sizeof(msg), "Can't write on the SD card"); msg_until = now + 3000; }
+            else { snprintf(msg, sizeof(msg), mem_only ? "Not enough memory" : "Can't write on the SD card"); msg_until = now + 3000; }
         }
         else if (go && !play_start(rec_names[sel - 1]))
         {
@@ -448,8 +602,12 @@ void app_recorder(void)
         }
         if (ev == EV_STOP) break;
     }
+    if (rf) { wav_header(rf, rec_done); fclose(rf); }
     play_stop();
     mic_stop();
+    amp_on = false;
+    free(mem);
+    mem = NULL;
 }
 
 // ================================================================== Sound Show
@@ -516,10 +674,10 @@ void app_soundshow(void)
         win = heap_caps_malloc(FFT_N * 4, MALLOC_CAP_INTERNAL);
         if (win) for (int i = 0; i < FFT_N; i++) win[i] = 0.5f - 0.5f * cosf(6.2831853f * i / (FFT_N - 1));
     }
-    static int16_t smp[FFT_N];
+    static EXT_RAM_BSS_ATTR int16_t smp[FFT_N];
     static float bar[BARS], cap[BARS], vy[BARS];
     uint8_t *fall = heap_caps_calloc(SCREEN_W, FALL_H, MALLOC_CAP_SPIRAM);   // the waterfall: the last 200 moments
-    static struct { float x, y, z; } star[90];
+    static EXT_RAM_BSS_ATTR struct { float x, y, z; } star[90];
     for (int i = 0; i < 90; i++) { star[i].x = rnd(400) - 200; star[i].y = rnd(300) - 150; star[i].z = 20 + rnd(200); }
     if (!fr || !fi || !win || !fall || !mic_start()) { free(fall); no_mic(); return; }
     int style = score_load("show_style", 0), fall_at = 0, tx, ty;
@@ -645,7 +803,7 @@ void app_soundshow(void)
             }
         if (now < hint)
         {
-            const char *t = "left / right = other look   C = back";
+            const char *t = "left / right = other look   B = back";
             gfx_text(8, 6, STYLE[style], F_BOLD, HEX(0xFFFFFF), 0);
             gfx_text(312 - gfx_text_width(t, F_SMALL), 8, t, F_SMALL, HEX(0x9AA8B8), 0);
         }
@@ -667,7 +825,7 @@ void app_soundshow(void)
 static float find_pitch(const int16_t *d, int n)
 {
     const int W = n - LAG_MAX;
-    static float diff[LAG_MAX];
+    static EXT_RAM_BSS_ATTR float diff[LAG_MAX];
     float run = 0;
     diff[0] = 1;
     for (int lag = 1; lag < LAG_MAX; lag++)
@@ -701,7 +859,7 @@ void app_tuner(void)
     if (!mic_start()) { no_mic(); return; }
     int ins = score_load("tuner_ins", 1), tx, ty;
     if (ins < 0 || ins > 4) ins = 1;
-    static int16_t d[TUNE_N];
+    static EXT_RAM_BSS_ATTR int16_t d[TUNE_N];
     float hist[5] = {0}, cents = 0, shown = 0, hz = 0;
     int hn = 0, note = -1;
     int64_t heard = -10000, good = 0, said = 0;
@@ -803,7 +961,7 @@ void room_mic_stop(void) { mic_stop(); }
 
 float room_mic_db(void)          // how loud the last 1/40 second was, in dB (0 = the loudest the microphone can do)
 {
-    static int16_t b[512];
+    static EXT_RAM_BSS_ATTR int16_t b[512];
     if (!mic_latest(b, 512)) return -70;
     float e = 0;
     for (int i = 0; i < 512; i++) e += (float)b[i] * b[i];

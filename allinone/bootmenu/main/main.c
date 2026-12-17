@@ -2,8 +2,8 @@
 // Settings (switch modules on/off and more) and System Information.
 //
 // Locked out (joystick, buttons and touch switched off)? Two rescues that always work:
-//   - hold A + B while the device starts, or
-//   - press the GPIO3 button 5 times fast on the home screen.
+//   - hold the keys A + B while the device starts, or
+//   - press the key C 5 times fast on the home screen.
 // Both switch every module back on.
 #include <stdio.h>
 #include <string.h>
@@ -32,6 +32,7 @@
 #include "gfx.h"
 #include "input.h"
 #include "tests.h"
+#include "quick.h"
 #include "lock.h"
 #include "topbar.h"
 #include "bgmusic.h"
@@ -45,6 +46,13 @@
 #include "calevents.h"
 #include "appcat.h"
 #include "osparts.h"
+#include "online.h"
+#include "pad.h"
+#if HAVE_ONLINE
+#include "wlan.h"
+#include "webui.h"
+void draw_weather_icon(int code, bool day, int cx, int cy, int size, uint16_t bg);   // station/main/icons.c
+#endif
 
 #include "theme.h"
 // the colors follow Settings > Look & Colors (Dark / Light + accent, see theme.h)
@@ -70,7 +78,7 @@ static uint16_t accent, accent_dark;
 
 // ---------------------------------------------------------------- the apps on the home screen
 
-enum { K_APP, K_SETTINGS, K_INFO, K_RESTART, K_JOKES, K_RETRO, K_STORE };
+enum { K_APP, K_SETTINGS, K_INFO, K_RESTART, K_JOKES, K_RETRO, K_STORE, K_REMOTE, K_GAME };   // K_GAME: an app of the Games program (its name there = the title, mode = its icon)
 typedef struct {
     const char *title;
     const char *subtitle;
@@ -102,10 +110,24 @@ static const entry_t entries[] = {
     {"Retro Games", "NES, Game Boy, Sega, SNES... games from the SD card", "retro-core", 0, K_RETRO, 0x7A2FD0},
     {"Wolfenstein 3D", "The classic 3D maze shooter (free episode, SD card)", "wolf3d", 0, K_APP, 0x4A5A3A},
     {"App Store", "Add or remove apps and games", NULL, 0, K_STORE, 0x1E88E5},
+    {"Radio", "Radio stations from every country (WiFi)", "station", 9, K_APP, 0xE8407A},
+    {"World Clock", "What time is it in Tokyo? Day and night on the map", "station", 10, K_APP, 0x2B4C9B},
+    {"Money", "What is 10 euro in dollars? Today's rates (WiFi)", "station", 11, K_APP, 0x2E9E5B},
+    {"Remote", "This screen on your phone or computer (WiFi)", NULL, 0, K_REMOTE, 0x6A4AE0},
+    {"Voice Recorder", "Record your voice or a talk, with an amplifier", "games", 63, K_GAME, 0xB02A3A},
+    {"Calculator", "Type with the keypad: + - x and divide", "games", 25, K_GAME, 0xE07A1A},
+    {"Flashlight", "The screen or the light of the camera board", "games", 57, K_GAME, 0xC89A20},
+    {"Notepad", "Type texts and keep them on the SD card", "games", 19, K_GAME, 0x3A6AC0},
+    {"Paint", "Draw with your finger, save the picture", "games", 17, K_GAME, 0x2AA08A},
+    {"Piano", "Play 16 instruments, or learn a song", "games", 24, K_GAME, 0x3A3A48},
 };
+// the order on the home screen
+static const int8_t ORDER[] = {0, 1, 3, 20, 4, 2, 24, 25, 26, 8, 5, 12, 23, 27, 28, 29, 6, 21, 22, 15, 14, 16, 7, 13, 17, 18, 19, 9, 10, 11};
 #define RETRO_ENTRY 17
 #define ENTRY_COUNT (int)(sizeof(entries) / sizeof(entries[0]))
 #define STORE_ENTRY 19
+// the name under the tile (the long ones have a short one)
+static const char *tile_name(int i) { return i == 24 ? "Recorder" : entries[i].title; }
 
 // apps you removed in the App Store don't show on the home screen. These always stay:
 static bool core_entry(int i)
@@ -119,13 +141,17 @@ static int vis[ENTRY_COUNT], vis_n;   // the apps on the home screen, in order
 static void refresh_hidden(void)
 {
     vis_n = 0;
-    for (int i = 0; i < ENTRY_COUNT; i++)
+    _Static_assert(sizeof(ORDER) == ENTRY_COUNT, "every app needs a place in ORDER");
+    for (int k = 0; k < ENTRY_COUNT; k++)
     {
+        int i = ORDER[k];
         hidden[i] = !core_entry(i) && app_removed(entries[i].title);
 #if CONFIG_IDF_TARGET_ESP32P4
         // these programs are not on the ESP32-P4 board yet
-        if (entries[i].partition && (!strcmp(entries[i].partition, "prboom-go") || !strcmp(entries[i].partition, "retro-core") ||
+        if (entries[i].partition && (!strcmp(entries[i].partition, "retro-core") ||
                                      !strcmp(entries[i].partition, "wolf3d"))) hidden[i] = true;
+#else
+        if (i >= 20) hidden[i] = true;       // Radio, World Clock, Money, Phone Remote: only on the ESP32-P4 board
 #endif
         if (!hidden[i]) vis[vis_n++] = i;
     }
@@ -347,6 +373,9 @@ static void draw_status_bar(const char *title)
     if (sys_get(SYS_STATUSBAR) == 1) return;
     // right: SD card, camera board, automatic start
     int x = SCREEN_W - 8;
+#if HAVE_ONLINE
+    if (net_ready()) { x -= 20; wifi_icon(x, 2, net_level(), net_conn_state() == CONN_BUSY, C_BRIGHT, C_DIM); x -= 6; }
+#endif
     if (sd_ok)
     {
         x -= 11;
@@ -373,6 +402,7 @@ static void draw_status_bar(const char *title)
 static void draw_glyph(int i, int cx, int cy)
 {
     uint16_t W = HEX(0xFFFFFF), K = HEX(0x101010), T = HEX(entries[i].color);
+    if (entries[i].kind == K_GAME) { game_icon(entries[i].mode, cx, cy - 1, W, T); return; }
     switch (i)
     {
     case 0: // Games: a controller
@@ -483,6 +513,25 @@ static void draw_glyph(int i, int cx, int cy)
         gfx_rect(cx - 6, cy - 8, 12, 20, HEX(0x2A8A9A)); gfx_rect(cx - 1, cy - 8, 2, 20, HEX(0x1A6070));
         gfx_triangle(cx - 16, cy + 12, cx + 16, cy + 12, cx, cy + 4, HEX(0x40404A));
         break;
+    case 20: // Radio: an old radio with an antenna
+        gfx_line(cx + 2, cy - 7, cx + 12, cy - 16, 2, W);
+        gfx_round_rect(cx - 16, cy - 8, 32, 21, 5, W);
+        gfx_circle(cx - 6, cy + 3, 7, T); gfx_circle(cx - 6, cy + 3, 4, W); gfx_circle(cx - 6, cy + 3, 2, T);
+        gfx_rect(cx + 4, cy - 4, 9, 4, T); gfx_circle(cx + 6, cy + 7, 2, T); gfx_circle(cx + 12, cy + 7, 2, T);
+        break;
+    case 21: // World Clock: a globe with clock hands
+        gfx_circle(cx, cy, 15, HEX(0x8FC6FF)); gfx_circle(cx - 5, cy - 5, 5, HEX(0x58C07A)); gfx_circle(cx + 6, cy + 5, 6, HEX(0x58C07A)); gfx_circle(cx + 8, cy - 8, 3, HEX(0x58C07A));
+        gfx_line(cx, cy, cx, cy - 10, 3, W); gfx_line(cx, cy, cx + 7, cy + 3, 3, W); gfx_circle(cx, cy, 2, K);
+        break;
+    case 22: // Money: two coins
+        gfx_circle(cx + 5, cy + 4, 11, HEX(0xC89018)); gfx_circle(cx + 5, cy + 4, 9, HEX(0xFFC93A));
+        gfx_circle(cx - 5, cy - 4, 11, HEX(0x9AA4B0)); gfx_circle(cx - 5, cy - 4, 9, HEX(0xE4E9EF));
+        gfx_text_center(cx - 5, cy - 11, "$", F_BOLDS, HEX(0x3A4450));
+        break;
+    case 23: // Phone Remote: a phone with waves
+        gfx_round_rect(cx - 11, cy - 15, 18, 30, 4, W); gfx_rect(cx - 8, cy - 11, 12, 20, T); gfx_circle(cx - 2, cy + 12, 1, K);
+        gfx_arc(cx + 4, cy - 1, 8, 2, 50, 130, W); gfx_arc(cx + 4, cy - 1, 12, 2, 50, 130, W);
+        break;
     case 13: // Terminal: a screen with ">_"
         gfx_round_rect(cx - 16, cy - 12, 32, 24, 4, HEX(0xC8D0DA)); gfx_rect(cx - 13, cy - 9, 26, 18, HEX(0x0A0F0A));
         gfx_triangle(cx - 10, cy - 5, cx - 10, cy + 1, cx - 5, cy - 2, HEX(0x40E070));
@@ -545,8 +594,9 @@ static void make_cells(void)
     if (phone())
     {
         int k = 0;
-        for (int e = 0; e < ENTRY_COUNT; e++)
+        for (int q = 0; q < ENTRY_COUNT; q++)
         {
+            int e = ORDER[q];
             if (in_dock(e) || hidden[e]) continue;
             int c = k % 4, r = k / 4;
             cells[ncells++] = (cell_t){c * 60 + 8, P_ROW0 + r * P_ROWH, 44, 44, e};
@@ -588,6 +638,33 @@ static int nav(int from, int dx, int dy)
     return best < 0 ? from : best;
 }
 
+// the WiFi sign: 4 bars (grey with a red \ = no WiFi). A tap on it opens the list of networks
+static int wifi_x = -100, wifi_y, wifi_w = 20;
+static void home_wifi(int x, int y)
+{
+#if HAVE_ONLINE
+    wifi_x = x; wifi_y = y;
+    if (net_ready()) wifi_icon(x, y, net_level(), net_conn_state() == CONN_BUSY, HEX(0xFFFFFF), HEX(0xB4BAC6));
+    else wifi_icon(x, y, 0, false, HEX(0xFFFFFF), HEX(0xB4BAC6));
+#endif
+}
+static bool wifi_tapped(int x, int y) { return x >= wifi_x - 14 && x < wifi_x + wifi_w + 14 && y >= wifi_y - 10 && y < wifi_y + 24; }
+
+static void open_wifi(void)
+{
+#if HAVE_ONLINE
+    const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, "station");
+    if (!sys_on(SYS_WIFI)) sys_set(SYS_WIFI, 1);   // (it was switched off: you want it now)
+    if (!p) return;
+    trans_launch("WiFi", 0x2E9BE8, NULL);
+    if (esp_ota_set_boot_partition(p) != ESP_OK) return;
+    nvs_put("bootmenu", "mode", 8);               // the WiFi list lives in the Station program
+    bgm_before_switch();
+    vTaskDelay(pdMS_TO_TICKS(150));
+    esp_restart();
+#endif
+}
+
 static void glass_status_bar(void)
 {
     int W = lcd_width();
@@ -604,9 +681,10 @@ static void glass_status_bar(void)
     else snprintf(s, sizeof(s), BOARD_NAME);
     if (!phone()) gfx_text(8, 3, s, F_BOLDS, C_BRIGHT, 0);
     int x = W - 8;
+    if (HAVE_ONLINE) { x -= 20; home_wifi(x, 1); x -= 7; }
     if (sd_ok) { x -= 11; gfx_rect(x, 5, 9, 11, C_TEXT); gfx_rect(x + 2, 7, 1, 3, HEX(0x202020)); gfx_rect(x + 4, 7, 1, 3, HEX(0x202020)); x -= 6; }
     if (cam_link) { x -= 16; gfx_round_rect(x, 6, 15, 10, 2, C_GREEN); gfx_rect(x + 4, 4, 6, 3, C_GREEN); gfx_circle(x + 7, 11, 2, HEX(0x202020)); x -= 6; }
-    if (phone()) gfx_text(8, 3, BOARD_NAME, F_BOLDS, C_BRIGHT, 0);
+    if (phone()) quick_levels(6, 2, C_BRIGHT);
 }
 
 static void tile(int i, int x, int y, int size, bool hl, int radius)
@@ -669,7 +747,6 @@ static void draw_home_phone(void)
         if (sys_get(SYS_CLOCK24)) strftime(s, sizeof(s), "%H:%M", &tm);
         else strftime(s, sizeof(s), "%I:%M", &tm);
         int tw = gfx_text_width(s, F_BOLD) * 2;
-        gfx_text_big(W / 2 - tw / 2 + 1, 29, s, F_BOLD, th.light ? HEX(0xFFFFFF) : HEX(0x000000), 2);
         gfx_text_big(W / 2 - tw / 2, 28, s, F_BOLD, C_BRIGHT, 2);
         strftime(s, sizeof(s), "%A %d %B", &tm);
         const char *tn = today_note();
@@ -696,7 +773,7 @@ static void draw_home_phone(void)
         if (!cell_shown(k)) continue;
         int y = cell_y(k);
         tile(c->entry, c->x, y, 44, c->entry == sel, 13);
-        if (!dock) wp_text_center(c->x + 22, y + 45, entries[c->entry].title, F_SMALL, c->entry == sel ? C_BRIGHT : C_TEXT);
+        if (!dock) wp_text_center(c->x + 22, y + 45, tile_name(c->entry), F_SMALL, c->entry == sel ? C_BRIGHT : C_TEXT);
     }
     if (prows > 3)   // a little scroll bar
     {
@@ -718,7 +795,7 @@ static void draw_home_pc(void)
         bool hl = c->entry == sel && !start_open;
         if (hl) wp_shade(c->x - 12, c->y - 4, 60, 64, 170);
         tile(c->entry, c->x, c->y, 36, false, 7);
-        wp_text_center(c->x + 18, c->y + 40, entries[c->entry].title, F_SMALL, C_BRIGHT);
+        wp_text_center(c->x + 18, c->y + 40, tile_name(c->entry), F_SMALL, C_BRIGHT);
     }
     // the taskbar
     wp_shade(0, H - 24, W, 24, 70);
@@ -734,7 +811,8 @@ static void draw_home_pc(void)
     if (tm.tm_year + 1900 >= 2024) strftime(s, sizeof(s), sys_get(SYS_CLOCK24) ? "%H:%M" : "%I:%M %p", &tm);
     else snprintf(s, sizeof(s), BOARD_NAME);
     gfx_text(W - 8 - gfx_text_width(s, F_BOLDS), H - 19, s, F_BOLDS, C_BRIGHT, 0);
-    if (sel >= 0 && !start_open) gfx_text(66, H - 18, entries[sel].subtitle, F_SMALL, C_TEXT, W - 140);
+    if (HAVE_ONLINE) home_wifi(W - 36 - gfx_text_width(s, F_BOLDS), H - 20);
+    if (sel >= 0 && !start_open) gfx_text(66, H - 18, entries[sel].subtitle, F_SMALL, C_TEXT, W - 166);
     if (start_open)
     {
         // the Start menu: every app in a list
@@ -800,6 +878,17 @@ static void draw_home(void)
     // ---- the room card: the temperature sensor, or the parts that are connected
     glass_card(8, 100, 100, 52);
     float tc, hum;
+#if HAVE_ONLINE
+    home_wx_t wx;
+    if (home_weather(&wx))                       // the weather outside (a tap opens the Weather app)
+    {
+        draw_weather_icon(wx.code, wx.day, 32, 121, 14, C_CARD);
+        snprintf(t, sizeof(t), "%d\xC2\xB0", (int)lroundf(wx.fahrenheit ? wx.temp * 9 / 5 + 32 : wx.temp));
+        gfx_text(58, 111, t, F_BOLD, C_BRIGHT, 0);
+        gfx_text(16, 135, wx.town, F_SMALL, C_TEXT, 88);
+    }
+    else
+#endif
     if (dht_get(&tc, &hum))
     {
         snprintf(t, sizeof(t), "%.0f\xC2\xB0", tc);
@@ -836,9 +925,10 @@ static void draw_home(void)
 
     // ---- the top line: name, SD, camera
     int bx = SCREEN_W - 10;
+    if (HAVE_ONLINE) { bx -= 20; home_wifi(bx, 7); bx -= 8; }
     if (sd_ok) { bx -= 10; gfx_round_rect(bx, 10, 10, 12, 2, C_TEXT); gfx_rect(bx + 2, 11, 1, 3, HEX(0x202020)); gfx_rect(bx + 4, 11, 1, 3, HEX(0x202020)); gfx_rect(bx + 6, 11, 1, 3, HEX(0x202020)); bx -= 6; }
     if (cam_link) { bx -= 15; gfx_round_rect(bx, 12, 15, 10, 2, C_GREEN); gfx_rect(bx + 4, 10, 6, 3, C_GREEN); gfx_circle(bx + 7, 17, 2, HEX(0x202020)); }
-    gfx_text(GRID_X + 8, 9, BOARD_NAME, F_BOLDS, C_BRIGHT, 0);
+    quick_levels(GRID_X + 4, 8, C_BRIGHT);       // the volume and the brightness (a tap opens the sliders)
 
     // ---- the apps (the grid scrolls by one row to keep the chosen one on the screen)
     int rows = (vis_n + COLS - 1) / COLS, sp = pos_of(sel);
@@ -850,7 +940,7 @@ static void draw_home(void)
         int cx = GRID_X + c * CELL_W + CELL_W / 2, y = GRID_Y + r * CELL_H;
         bool hl = i == sel;
         tile(i, cx - 23, y + 2, 46, hl, 14);
-        wp_text_center(cx, y + 51, entries[i].title, hl ? F_BOLDS : F_SMALL, hl ? C_BRIGHT : C_TEXT);
+        wp_text_center(cx, y + 51, tile_name(i), hl ? F_BOLDS : F_SMALL, hl ? C_BRIGHT : C_TEXT);
     }
     if (rows > VIS_ROWS)
     {
@@ -972,7 +1062,7 @@ static void show_system_info(void)
 // ---------------------------------------------------------------- Settings
 
 enum { R_HEAD, R_TOGGLE, R_CHOICE, R_ACTION, R_TEXT };
-enum { A_WIRE_TEST = 1, A_TOUCH_SETUP, A_RESET, A_ERASE, A_TESTS, A_LOCK, A_WALLPAPER, A_STORE, A_RECENTS, A_FACTORY };
+enum { A_WIRE_TEST = 1, A_TOUCH_SETUP, A_RESET, A_ERASE, A_TESTS, A_LOCK, A_WALLPAPER, A_STORE, A_RECENTS, A_FACTORY, A_WIFI, A_REMOTE, A_JOYDIR };
 typedef struct { int type; const char *label; int id; } row_t;
 // every R_HEAD starts a group: a card on the first Settings page (its id = the card's color)
 static const row_t rows[] = {
@@ -981,6 +1071,10 @@ static const row_t rows[] = {
     {R_CHOICE, "Accent color", SYS_THEME},
     {R_ACTION, "Wallpaper (styles, your photos)", A_WALLPAPER},
     {R_CHOICE, "Device look", SYS_LOOK},
+    {R_TOGGLE, "Turn the screen half around", SYS_FLIP},
+#if CONFIG_IDF_TARGET_ESP32P4
+    {R_CHOICE, "Brightness (also the * key)", SYS_BRIGHT},
+#endif
     {R_CHOICE, "Clock", SYS_CLOCK24},
     {R_CHOICE, "Status bar", SYS_STATUSBAR},
     {R_CHOICE, "Top bar in every app", SYS_TOPBAR},
@@ -990,8 +1084,10 @@ static const row_t rows[] = {
     {R_CHOICE, "Phone buttons  < O |||", SYS_NAVBAR},
     {R_ACTION, "Calibrate the touch screen", A_TOUCH_SETUP},
     {R_TOGGLE, "Joystick", SYS_JOY},
-    {R_TOGGLE, "Buttons B, C, MENU, MODE", SYS_BTNS},
-    {R_TOGGLE, TXT_A_BUTTON, SYS_STOP},
+#if CONFIG_IDF_TARGET_ESP32P4
+    {R_ACTION, "Joystick directions (set up)", A_JOYDIR},
+#endif
+    {R_TOGGLE, TXT_KEYS, SYS_BTNS},
     {R_HEAD, "Start & lock", 0xF08A24},
     {R_TOGGLE, "Start-up screen (logo)", SYS_SPLASH},
     {R_TOGGLE, "Start-up sound", SYS_BOOTSOUND},
@@ -1000,24 +1096,32 @@ static const row_t rows[] = {
     {R_CHOICE, "Wait before starting", SYS_AUTODELAY},
     {R_HEAD, "Sound", 0xF0505A},
     {R_TOGGLE, "Speaker", SYS_SOUND},
-    {R_CHOICE, "Media Player start volume", SYS_VOLUME},
+    {R_CHOICE, "Volume (every app)", SYS_VOLUME},
     {R_HEAD, "Apps", 0x1E88E5},
     {R_ACTION, "App Store (add / remove apps)", A_STORE},
     {R_ACTION, "Recent apps", A_RECENTS},
+#if CONFIG_IDF_TARGET_ESP32P4
+    {R_HEAD, "Phone & WiFi", 0x24B38A},
+    {R_ACTION, "WiFi networks", A_WIFI},
+    {R_TOGGLE, "WiFi", SYS_WIFI},
+    {R_ACTION, "Phone Remote (this screen on a phone)", A_REMOTE},
+    {R_TOGGLE, "Phone Remote allowed", SYS_WEBUI},
+#else
     {R_HEAD, "Sensors", 0x24B38A},
     {R_TOGGLE, "Motion sensor (tilt, shake)", SYS_MPU},
     {R_TOGGLE, "Temperature sensor", SYS_DHT},
+    {R_TOGGLE, "WiFi", SYS_WIFI},
+#endif
     {R_TOGGLE, "Camera board", SYS_CAM},
     {R_CHOICE, "Camera board wire speed", SYS_LINK_SPEED},
     {R_ACTION, "Test the wires", A_WIRE_TEST},
-    {R_TOGGLE, "WiFi", SYS_WIFI},
     {R_HEAD, "System", 0x5A6478},
     {R_ACTION, "Test the hardware (screen, buttons...)", A_TESTS},
     {R_ACTION, "Reset the settings only", A_RESET},
     {R_ACTION, "Erase saves + high scores", A_ERASE},
     {R_ACTION, "Factory reset (like new)", A_FACTORY},
-    {R_TEXT, "Locked out? Hold B + C while starting,", 0},
-    {R_TEXT, "or press A 5x fast on the home screen.", 0},
+    {R_TEXT, "Locked out? Hold A + B while starting,", 0},
+    {R_TEXT, "or press C 5x fast on the home screen.", 0},
 };
 #define ROW_COUNT (int)(sizeof(rows) / sizeof(rows[0]))
 #define ROW_H 24
@@ -1041,8 +1145,9 @@ static void choice_text(int id, char *out, int size)
     case SYS_STATUSBAR: snprintf(out, size, "%s", v ? "Only the clock" : "Clock + icons"); break;
     case SYS_TOPBAR: snprintf(out, size, "%s", v == 1 ? "Always (+ clock)" : v == 2 ? "Off" : "When a timer runs"); break;
     case SYS_LOOK: { static const char *n[4] = {"Classic", "Phone (tall)", "Phone (other way)", "PC desktop"}; snprintf(out, size, "%s", n[v & 3]); break; }
-    case SYS_VOLUME: if (v < 0) snprintf(out, size, "Like last time"); else snprintf(out, size, "%d%%", v); break;
+    case SYS_VOLUME: snprintf(out, size, "%d%%", sys_volume()); break;
     case SYS_LINK_SPEED: { static const char *n[] = {"8 MHz (safe)", "20 MHz", "26.7 MHz", "40 MHz (fast)"}; snprintf(out, size, "%s", n[v >= 0 && v < 4 ? v : 2]); break; }
+    case SYS_BRIGHT: snprintf(out, size, "%d%%", v); break;
     case SYS_NAVBAR: snprintf(out, size, "%s", v == 1 ? "Always" : v == 2 ? "Pop up (tap the bottom)" : "Off"); break;
     default: snprintf(out, size, "%d", v);
     }
@@ -1063,12 +1168,11 @@ static int choice_step(int id, int v, int dir)
     case SYS_CLOCK24: case SYS_STATUSBAR: case SYS_MODE: return !v;
     case SYS_VOLUME:
     {
-        // like last time, 10%, 20% ... 100%
-        int n = v < 0 ? (dir > 0 ? 10 : 100) : v + dir * 10;
-        if (n > 100 || n < 10) n = -1;
-        return n;
+        int n = (sys_volume() + 2) / 5 * 5 + dir * 5;
+        return n < 0 ? 0 : n > 100 ? 100 : n;
     }
     case SYS_LINK_SPEED: return (v + dir + 4) % 4;
+    case SYS_BRIGHT: { int n = (v + 5) / 10 * 10 + dir * 10; return n < 10 ? 100 : n > 100 ? 10 : n; }
     case SYS_TOPBAR: return (v + dir + 3) % 3;
     case SYS_LOOK: return (v + dir + 4) % 4;
     case SYS_NAVBAR: return (v + dir + 3) % 3;
@@ -1082,6 +1186,9 @@ static const char *row_help(const row_t *r)
         switch (r->id)
         {
         case SYS_BIGTOUCH: return "A tap just next to a button still hits it";
+        case SYS_FLIP: return "The picture is upside down? Then switch this";
+        case SYS_VOLUME: return "Home screen, Radio, Media Player and games";
+        case SYS_WEBUI: return "Works after a restart";
         case SYS_NAVBAR: return "Back, home and recent apps at the bottom (touch)";
         case SYS_SPLASH: return "The logo and loading dots after you switch it on";
         case SYS_BOOTSOUND: return "A little tune with the start-up screen";
@@ -1098,6 +1205,7 @@ static const char *row_help(const row_t *r)
         case A_ERASE: return "Scores, pets, saved games in the ESP";
         case A_RESET: return "Only these settings go back to normal";
         case A_STORE: return "Remove the apps you don't use, add them back";
+        case A_JOYDIR: return "Up goes left? Push up, push right: fixed";
         case A_TOUCH_SETUP: return "Tap 3 crosses: taps land where you touch";
         }
     return NULL;
@@ -1186,6 +1294,11 @@ static void run_action(int id)
     case A_WALLPAPER: wp_picker(accent); break;
     case A_STORE: app_store(); break;
     case A_RECENTS: recents_screen(); break;
+    case A_WIFI: open_wifi(); break;
+#if HAVE_ONLINE
+    case A_REMOTE: remote_screen(accent); break;
+    case A_JOYDIR: joystick_setup(accent); break;
+#endif
     case A_FACTORY:
         if (confirm("Factory reset?", "All settings, saves, pets, lock... like new") &&
             confirm("Are you really sure?", "It can't be undone (the SD card stays)"))
@@ -1217,6 +1330,8 @@ static void run_action(int id)
             touch_reload();
             apply_theme();
             link_set_hz(sys_link_hz());
+            lcd_set_rotation(0);
+            sys_backlight();
             popup("Done", "Everything is back to normal", C_GREEN, 1300);
         }
         break;
@@ -1255,7 +1370,7 @@ static void cat_glyph(int g, int cx, int cy)
 static const char *cat_sub(int g)
 {
     static const char *const S[7] = {"Theme, wallpaper", "Phone buttons...", "Logo, password", "Speaker, volume",
-                                     "App Store, recents", "Camera, WiFi...", "Tests, reset"};
+                                     "App Store, recents", HAVE_ONLINE ? "WiFi, remote, camera" : "Camera, WiFi...", "Tests, reset"};
     return g >= 0 && g < 7 ? S[g] : "";
 }
 
@@ -1283,7 +1398,7 @@ static void settings_screen(void)
             gfx_text(x + 42, y + 22, cat_sub(g), F_SMALL, C_DIM, 104);
         }
         gfx_rect(0, 220, SCREEN_W, 20, C_BAR);
-        gfx_text_center(SCREEN_W / 2, 223, "Click or tap = open    C = back", F_SMALL, C_TEXT);
+        gfx_text_center(SCREEN_W / 2, 223, "Click or tap = open    B = back", F_SMALL, C_TEXT);
         lcd_flush();
         input_event_t ev = input_poll();
         int open = -1;
@@ -1364,7 +1479,7 @@ static void settings_list(int first, int last, const char *title)
         }
         gfx_rect(0, 220, SCREEN_W, 20, C_BAR);
         const char *help = row_help(&rows[sel_row]);
-        gfx_text_center(SCREEN_W / 2, 223, help ? help : "< > or click = change    C = back", F_SMALL, help ? accent : C_TEXT);
+        gfx_text_center(SCREEN_W / 2, 223, help ? help : "< > or click = change    B = back", F_SMALL, help ? accent : C_TEXT);
         lcd_flush();
 
         int change = 0;
@@ -1412,17 +1527,21 @@ static void settings_list(int first, int last, const char *title)
             }
             sys_set(r->id, !on);
             if (r->id == SYS_TOUCH) touch_reload();
+            if (r->id == SYS_FLIP) lcd_set_rotation(0);       // (writes the direction to the screen again)
+            if (HAVE_ONLINE && r->id == SYS_WIFI) popup(on ? "WiFi goes off" : "WiFi comes on", "after a restart", C_BRIGHT, 1200);
             if (r->id == SYS_CAM)
             {
                 if (on) { link_stop(); cam_link = false; sd_ok = false; }
                 else { link_start(300); check_link(); }
             }
-            if (on && is_input(r->id)) popup("Switched off", "Undo: hold B + C while starting", C_ORANGE, 1400);
+            if (on && is_input(r->id)) popup("Switched off", "Undo: hold A + B while starting", C_ORANGE, 1400);
         }
         else if (r->type == R_CHOICE)
         {
             sys_set(r->id, choice_step(r->id, sys_get(r->id), change));
             if (r->id == SYS_THEME || r->id == SYS_MODE) apply_theme();   // the screen changes right away (a live preview)
+            if (r->id == SYS_VOLUME) { sys_volume_set(sys_volume()); bgm_blip(); }
+            if (r->id == SYS_BRIGHT) sys_backlight();
             if (r->id == SYS_LINK_SPEED) link_set_hz(sys_link_hz());
         }
         else if (r->type == R_ACTION && change > 0) run_action(r->id);
@@ -1478,7 +1597,7 @@ static void app_store(void)
         if (tab == 0)
             for (int i = 0; i < ENTRY_COUNT && n < 64; i++)
             {
-                if (entries[i].kind == K_STORE) continue;
+                if (entries[i].kind == K_STORE || entries[i].kind == K_GAME) continue;   // (K_GAME: in the Games / Studio tab)
                 names[n] = entries[i].title; abouts[n] = entries[i].subtitle; core[n] = core_entry(i); n++;
             }
         else
@@ -1523,7 +1642,7 @@ static void app_store(void)
             else { gfx_round_rect(bx, y + 6, bw, 20, 10, accent); gfx_text_center(bx + bw / 2, y + 9, b, F_BOLDS, C_ONACC); }
         }
         gfx_rect(0, 220, SCREEN_W, 20, C_BAR);
-        gfx_text_center(SCREEN_W / 2, 223, "< > tabs   click = install / remove   C = back", F_SMALL, C_TEXT);
+        gfx_text_center(SCREEN_W / 2, 223, "< > tabs   click = install / remove   B = back", F_SMALL, C_TEXT);
         lcd_flush();
 
         input_event_t ev = input_poll();
@@ -1580,13 +1699,18 @@ static void app_store(void)
 
 // ---------------------------------------------------------------- recent apps (the ||| phone button)
 
+static void start_game_app(const char *name, unsigned color, int entry);
 static void open_by_name(const char *name)
 {
     int e = entry_find(name);
     if (e >= 0) { set_sel_home(e); draw_home(); open_entry(e); return; }
     const cat_t *c = cat_find(name);
-    if (!c) return;
-    // a game or Studio app: the Games program opens it straight away (mode 4 + its name)
+    if (c) start_game_app(name, c->color, -1);
+}
+
+// a game or Studio app: the Games program opens it straight away (mode 4 + its name). entry = its tile, -1 = none
+static void start_game_app(const char *name, unsigned color, int entry)
+{
     const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, "games");
     nvs_handle_t h;
     if (!p || nvs_open("bootmenu", NVS_READWRITE, &h) != ESP_OK) return;
@@ -1594,8 +1718,10 @@ static void open_by_name(const char *name)
     nvs_set_i32(h, "mode", 4);
     nvs_commit(h);
     nvs_close(h);
-    trans_launch(name, c->color, NULL);
+    launch_i = entry;
+    trans_launch(name, color, entry >= 0 ? launch_glyph : NULL);
     if (esp_ota_set_boot_partition(p) != ESP_OK) return;
+    if (entry >= 0) nvs_put("bootmenu", "last", entry);
     bgm_before_switch();
     vTaskDelay(pdMS_TO_TICKS(150));
     esp_restart();
@@ -1639,7 +1765,7 @@ static void recents_screen(void)
             for (int i = 0; i < n; i++) gfx_circle(SCREEN_W / 2 - (n - 1) * 6 + i * 12, 202, 3, i == cur ? accent : C_DIM);
         }
         gfx_rect(0, 220, SCREEN_W, 20, C_BAR);
-        gfx_text_center(SCREEN_W / 2, 223, n ? "< > choose   click = open   up = close it   C = back" : "C = back", F_SMALL, C_TEXT);
+        gfx_text_center(SCREEN_W / 2, 223, n ? "< > choose   click = open   up = close it   B = back" : "B = back", F_SMALL, C_TEXT);
         lcd_flush();
         input_event_t ev = input_poll();
         if (ev == EV_STOP) return;
@@ -1669,12 +1795,16 @@ static void recents_screen(void)
 
 static void open_entry(int i)
 {
-    if (entries[i].kind != K_APP && entries[i].kind != K_RESTART) lcd_set_rotation(0);   // (Retro Games too)   // these screens are wide
-    if (entries[i].kind == K_APP || entries[i].kind == K_JOKES || entries[i].kind == K_RETRO) app_recent_add(entries[i].title);
+    if (entries[i].kind != K_APP && entries[i].kind != K_RESTART && entries[i].kind != K_GAME) lcd_set_rotation(0);   // (Retro Games too)   // these screens are wide
+    if (entries[i].kind == K_APP || entries[i].kind == K_GAME || entries[i].kind == K_JOKES || entries[i].kind == K_RETRO) app_recent_add(entries[i].title);
     switch (entries[i].kind)
     {
     case K_STORE: app_store(); break;
+#if HAVE_ONLINE
+    case K_REMOTE: remote_screen(accent); break;
+#endif
     case K_APP: start_entry(i); break;
+    case K_GAME: start_game_app(entries[i].title, entries[i].color, i); break;
     case K_SETTINGS: settings_screen(); break;
     case K_INFO: show_system_info(); break;
     case K_JOKES: jokes_app(accent); break;
@@ -1688,6 +1818,38 @@ static void open_entry(int i)
     }
     apply_look_rotation();
 }
+
+static volatile char web_open_name[32];
+// the panel from the top: volume, brightness, WiFi, light, recorder, settings
+static void open_quick(void)
+{
+    static bool light;
+    if (!cam_link) light = false;
+    while (1)
+    {
+        int r = quick_panel(accent, &light);
+        if (r == QP_LIGHT && cam_link)               // the white light of the camera board, on / off right here
+        {
+            if (link_cam_set(LKC_FLASH, light ? 0 : 2)) light = !light;
+            draw_home();
+            continue;
+        }
+        draw_home();
+        if (r == QP_WIFI) open_wifi();
+        if (r == QP_LIGHT) open_by_name("Flashlight");
+        if (r == QP_RECORD) open_by_name(HAVE_ONLINE ? "Voice Recorder" : "Studio");
+        if (r == QP_SETTINGS) { lcd_set_rotation(0); settings_screen(); }
+        apply_look_rotation();
+        return;
+    }
+}
+#if HAVE_ONLINE
+void webui_open(const char *name)        // (from the web server task: the main loop opens it)
+{
+    if (name[0]) strlcpy((char *)web_open_name, name, sizeof(web_open_name));
+    else pad_press('B', 150);
+}
+#endif
 
 void app_main(void)
 {
@@ -1711,6 +1873,9 @@ void app_main(void)
     gfx_clear(C_BG);
     lcd_flush();
     input_init();
+#if HAVE_ONLINE
+    online_start();          // WiFi from the first moment: it connects while the logo shows
+#endif
     wp_load();               // the wallpaper you chose
     apply_look_rotation();   // Phone look: the screen stands tall
     // the time zone of the Weather Station (it saves it), so the clock shows local time
@@ -1729,7 +1894,7 @@ void app_main(void)
     {
         int64_t until = esp_timer_get_time() + 600000;
         while (input_raw_ab() && esp_timer_get_time() < until) vTaskDelay(pdMS_TO_TICKS(20));
-        if (input_raw_ab()) rescue("You held B + C while starting.");
+        if (input_raw_ab()) rescue("You held A + B while starting.");
     }
     if (os_splash_wanted()) os_splash();   // the logo + loading dots (Settings > Start-up)
     refresh_hidden();
@@ -1751,13 +1916,18 @@ void app_main(void)
 
     // start by itself after a few seconds (Settings > Start automatically). Holding the click skips it.
     int autostart = sys_get(SYS_AUTOSTART);
-    if (!go_retro && autostart > 0 && autostart <= AUTO_N && gpio_get_level(PIN_JOY_SW) != 0)
+    if (!go_retro && autostart > 0 && autostart <= AUTO_N && pad_level(PIN_JOY_SW) != 0 && !pad_raw())
     {
         sel = autostart - 1;
         countdown = sys_get(SYS_AUTODELAY);
     }
     if (go_retro) { sel = RETRO_ENTRY; draw_home(); open_entry(RETRO_ENTRY); }
 
+#if HAVE_ONLINE
+    char want[32];
+    if (webui_wanted(want, sizeof(want))) open_by_name(want);   // a button on the web page in another program
+    apply_look_rotation();
+#endif
     int64_t next_tick = esp_timer_get_time() + 1000000;
     int64_t next_link = esp_timer_get_time() + 2000000;
     int64_t next_clock = 0;
@@ -1773,10 +1943,43 @@ void app_main(void)
         {
             int64_t now = esp_timer_get_time();
             if (!stop_presses || now - stop_first > 3000000) { stop_presses = 0; stop_first = now; }
-            if (++stop_presses >= 5) { rescue("You pressed A 5 times."); stop_presses = 0; dirty = true; }
+            if (++stop_presses >= 5) { rescue("You pressed C 5 times."); stop_presses = 0; dirty = true; }
         }
         stop_was = stop_now;
 
+        if (touch_wants_setup() && !nvs_get("touch", "asked", 0))   // a finger on a screen that was never set up
+        {
+            nvs_put("touch", "asked", 1);
+            lcd_set_rotation(0);
+            if (confirm("Set up the touch screen?", "Tap 3 crosses. A = yes, B = later (Settings)")) run_action(A_TOUCH_SETUP);
+            apply_look_rotation();
+            dirty = true;
+        }
+#if HAVE_ONLINE
+        {
+            static int net_was = -1;
+            int st = net_level() | (net_conn_state() == CONN_BUSY ? 8 + (int)(esp_timer_get_time() / 250000) % 5 * 16 : 0);
+            static home_wx_t wx_was;
+            home_wx_t w;
+            home_weather(&w);
+            if (st != net_was || w.ok != wx_was.ok || w.temp != wx_was.temp || w.code != wx_was.code) { net_was = st; wx_was = w; dirty = true; }
+            if (web_open_name[0])                      // a button on the web page
+            {
+                char nm[32];
+                strlcpy(nm, (char *)web_open_name, sizeof(nm));
+                web_open_name[0] = 0;
+                open_by_name(nm);
+                apply_look_rotation();
+                dirty = true;
+            }
+            static bool sign;
+            if ((pad_bright_show() >= 0 || pad_volume_show() >= 0) != sign) { sign = !sign; dirty = true; }   // the brightness / volume sign comes and goes
+            static int lv;
+            int l2 = sys_volume() * 128 + sys_get(SYS_BRIGHT);
+            if (l2 != lv) { lv = l2; dirty = true; }
+        }
+#endif
+        if (pad_star() || quick_pull()) { countdown = -1; open_quick(); dirty = true; }
         input_event_t ev = input_poll();
         if (ev != EV_NONE) { countdown = -1; dirty = true; }   // any input stops the automatic start
         if (look() != LOOK_CLASSIC)
@@ -1784,6 +1987,8 @@ void app_main(void)
             // Phone / PC: move to the nearest app, the dock, the Start button...
             int tx, ty;
             bool tapped = touch_tap(&tx, &ty);
+            if (tapped && wifi_tapped(tx, ty)) { open_wifi(); tapped = false; }
+            else if (tapped && (phone() ? ty < 22 : tx > lcd_width() - 80 && ty > lcd_height() - 24)) { open_quick(); tapped = false; dirty = true; }   // (the top line, or the clock on the PC look)
             if (ev == EV_OPTION && bgm_active()) bgm_toggle();
             else if (ev == EV_OPTION) { lcd_set_rotation(0); settings_screen(); apply_look_rotation(); }
             else if (ev == EV_SELECT_LONG && phone()) { lcd_set_rotation(0); settings_screen(); apply_look_rotation(); }
@@ -1820,7 +2025,10 @@ void app_main(void)
             {
                 countdown = -1;
                 int c = (tx - GRID_X) / CELL_W, r = (ty - GRID_Y) / CELL_H + top_row;
-                if (tx < GRID_X && ty >= 158 && bgm_active()) bgm_toggle();          // the music card
+                if (wifi_tapped(tx, ty)) open_wifi();
+                else if (tx >= GRID_X && ty < GRID_Y) open_quick();                   // the little speaker and sun
+                else if (HAVE_ONLINE && tx < GRID_X && ty >= 8 && ty < 156) { sel = 4; draw_home(); open_entry(4); }   // the clock and the weather
+                else if (tx < GRID_X && ty >= 158 && bgm_active()) bgm_toggle();     // the music card
                 else if (tx >= GRID_X && ty >= GRID_Y && c < COLS && r * COLS + c < vis_n)
                 {
                     sel = vis[r * COLS + c];

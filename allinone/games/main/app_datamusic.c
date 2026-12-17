@@ -278,7 +278,7 @@ static bool pick_file(void)
 {
     if (!sd_mount()) { ui_message("No SD card", NULL, C_ORANGE); vTaskDelay(pdMS_TO_TICKS(1500)); return false; }
     static char dir[256] = "/sd";
-    static char names[120][64];
+    static EXT_RAM_BSS_ATTR char names[120][64];
     static const char *list[121];
     while (1)
     {
@@ -319,7 +319,7 @@ static bool pick_file(void)
 static bool pick_flash(void)
 {
     static const esp_partition_t *parts[24];
-    static char names[24][48];
+    static EXT_RAM_BSS_ATTR char names[24][48];
     static const char *list[24];
     int n = 0;
     esp_partition_iterator_t it = esp_partition_find(ESP_PARTITION_TYPE_ANY, ESP_PARTITION_SUBTYPE_ANY, NULL);

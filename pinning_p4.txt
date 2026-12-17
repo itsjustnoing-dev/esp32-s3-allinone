@@ -1,5 +1,5 @@
-PINNING - WAVESHARE ESP32-P4-NANO (the new main board)
-======================================================
+PINNING - WAVESHARE ESP32-P4-NANO (the main board)
+==================================================
 Unplug USB while you connect wires. The numbers are the GPIO numbers printed next to the pins.
 
 SCREEN (ILI9341)          P4
@@ -10,7 +10,7 @@ SCREEN (ILI9341)          P4
   DC / RS                 32
   SDI (MOSI)              4
   SCK                     5
-  LED                     3V3
+  LED (backlight)         47    (the program dims it)
   SDO (MISO)              23
 
 TOUCH (same module)       P4
@@ -20,6 +20,16 @@ TOUCH (same module)       P4
   T_DO                    23    (together with MISO)
   T_IRQ                   not connected
 
+KEYPAD 4x4                P4
+  row 1  (1 2 3 A)        25
+  row 2  (4 5 6 B)        36
+  row 3  (7 8 9 C)        6
+  row 4  (* 0 # D)        1
+  column 1                7
+  column 2                8
+  column 3                22
+  column 4                0
+
 JOYSTICK                  P4
   GND                     GND
   +5V                     3V3   !! NOT 5V: that breaks the pins of the P4
@@ -27,32 +37,21 @@ JOYSTICK                  P4
   VRy                     21
   SW                      26
 
-BUTTONS (the other leg of every button goes to GND)
-  A                       22    (or 24, if the screen's CS is on 22)
-  B                       25
-  C                       46
-  MENU                    47
-  MODE                    48
-
-DHT11                     P4
-  DATA                    36
-  VCC                     3V3
-  GND                     GND
-
 ESP32-S3-CAM BOARD        P4
   GPIO21                  2
   GPIO47                  3
-  5V                      5V
-  GND                     GND
-
-MOTION SENSOR MPU6050 (only if you use it)
-  SDA                     7
-  SCL                     8
-  VCC                     3V3
+  5V                      5V    !! unplug this wire before you flash the camera board over USB
   GND                     GND
 
 ON THE BOARD ITSELF (no wires): SD card slot, microphone, sound chip + amplifier, WiFi.
 SPEAKER: 8 ohm 2 W, in the small white 2-pin plug. Its wires must never touch GND.
-The ES7148 and PAM8403 boards are not needed anymore.
 
-LEAVE THESE PINS ALONE: 0, 1, 6, 9-13, 37, 38, 45, 53, 54 (the board uses them).
+FREE: 46 and 48. (54 is NOT free: the WiFi chip uses it.)
+LEAVE THESE PINS ALONE: 9-13, 37, 38, 45, 53, 54 (the board uses them).
+
+THE KEYS
+  2 4 6 8 = up left right down    5 or A = OK    B = back    # = menu, held = home
+  * = volume and brightness (home screen); * held + 2 / 8 = volume, + 4 / 6 = brightness (everywhere)
+  DOOM: stick or 2 4 6 8 = walk, A / 5 = fire, C / 0 = open, B = next weapon, 1 / 3 = step aside, stick click = run,
+        D = map, # = menu
+  Stick goes the wrong way? Settings > Joystick directions.

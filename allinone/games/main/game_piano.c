@@ -24,7 +24,7 @@ static const uint8_t ins_list[] = {INS_PIANO, INS_GUITAR, INS_ORGAN, INS_STRINGS
                                    INS_PLUCKBASS, INS_AAH, INS_OOH, INS_EEH, INS_ROBOT, INS_C_SQUARE, INS_C_PULSE, INS_C_TRI};
 #define INS_N (int)sizeof(ins_list)
 
-static svoice_t voice[VOICES];
+static EXT_RAM_BSS_ATTR svoice_t voice[VOICES];
 static int8_t voice_key[VOICES];       // which midi note each voice plays (-1 = none)
 static int ins_i, octave = 4;
 // commands from the screen to the sound task: +note = on, -note-1 = off
@@ -193,7 +193,7 @@ static void draw(int down_key, int sel_key, bool joy, const song_t *learn, int p
 
 static const song_t *pick_song(void)
 {
-    static ui_t u;
+    static EXT_RAM_BSS_ATTR ui_t u;
     ui_clear(&u);
     for (int i = 0; i < SONG_N; i++) ui_add(&u, 20, 30 + i * 30, 280, 26, i);
     int tx, ty;
@@ -208,7 +208,7 @@ static const song_t *pick_song(void)
             gfx_text(34, 34 + i * 30, songs[i].name, F_NORMAL, C_WHITE, 0);
         }
         ui_focus_frame(&u, C_YELLOW);
-        gfx_text_center(SCREEN_W / 2, 218, "The next key lights up yellow. C: back", F_SMALL, C_DIM);
+        gfx_text_center(SCREEN_W / 2, 218, "The next key lights up yellow. B: back", F_SMALL, C_DIM);
         lcd_flush();
         input_event_t ev = input_poll();
         int act = -1;

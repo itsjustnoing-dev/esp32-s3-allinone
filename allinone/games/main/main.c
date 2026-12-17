@@ -1,5 +1,9 @@
 // Games: a menu of small games, plus a shortcut to DOOM.
 #include "games.h"
+#if CONFIG_IDF_TARGET_ESP32P4
+#include "wlan.h"
+#include "webui.h"
+#endif
 #include "esp_heap_caps.h"
 #include <stdio.h>
 #include <string.h>
@@ -245,7 +249,7 @@ static void draw_menu(void)
         }
         column(cx, y, HERO_W - 10, g->about, F_SMALL, th.muted, v >= 0 ? 2 : 3);
         gfx_button(HERO_X + 10, HERO_Y + 157, HERO_W - 20, 19, studio_list ? "Open" : "Play", true, theme);
-        gfx_text(SCREEN_W - 18 - sw - gfx_text_width("MENU: help", F_SMALL), 6, "MENU: help", F_SMALL, th.dim, 0);
+        gfx_text(SCREEN_W - 18 - sw - gfx_text_width("#: help", F_SMALL), 6, "#: help", F_SMALL, th.dim, 0);
     }
     else gfx_text_center(HERO_X + HERO_W / 2, HERO_Y + 80, "Nothing here", F_SMALL, th.muted);
     lcd_flush();
@@ -308,6 +312,10 @@ void app_main(void)
     sfx_set_enabled(score_load("sound", 1));
     mpu_init();   // motion sensor (optional): tilt + shake
     touch_init(); // touch screen (optional)
+#if CONFIG_IDF_TARGET_ESP32P4
+    wlan_start();   // for the web page (Remote): it connects in the background
+    webui_init();
+#endif
 
     // one time (2026-12-02): forget what the tests on the build PC left behind (scores, the test pet,
     // "how to play" already seen, the camera left in slow-mo), so everything starts fresh

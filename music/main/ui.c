@@ -722,7 +722,7 @@ static void draw_home(void)
             gfx_text_center(cx, TILE_Y + 56, n, F_SMALL, HEX(0xDDE6F2));
         }
     }
-    gfx_text_center(SCREEN_W / 2, 222, "tap a tile   -   C / swipe right = back", F_SMALL, C_DIM);
+    gfx_text_center(SCREEN_W / 2, 222, "tap a tile   -   B / swipe right = back", F_SMALL, C_DIM);
     draw_toast();
 }
 
@@ -1473,7 +1473,7 @@ static void draw_home_phone(void)
         if (i == 3) icon_gear(cx, cy, HEX(0xFFFFFF), bg);
         gfx_text_center(cx, y + 42, items[i], F_SMALL, HEX(0xFFFFFF));
     }
-    gfx_text_center(W / 2, 306, "tap or click   -   C = back", F_SMALL, C_DIM);
+    gfx_text_center(W / 2, 306, "tap or click   -   B = back", F_SMALL, C_DIM);
     draw_toast();
 }
 
@@ -1784,8 +1784,7 @@ void ui_init(bool sd_ok)
     C_ACCENT2 = RGB(((c >> 16) & 0xFF) / 2 + 100, ((c >> 8) & 0xFF) / 2 + 100, (c & 0xFF) / 2 + 100);
     storage_settings_load(&cfg);
     if (cfg.eq < 0 || cfg.eq >= EQ_PRESETS) cfg.eq = EQ_SPEAKER;
-    int start_vol = sys_get(SYS_VOLUME);       // Boot Manager > Settings > Start volume
-    if (start_vol >= 0 && start_vol <= 100) cfg.volume = start_vol;
+    cfg.volume = sys_volume();                // the volume of the whole device (home screen, Radio, games)
     audio_set_volume(cfg.volume);
     audio_set_loop(cfg.loop);
     eq_set_preset(cfg.eq);
@@ -1841,6 +1840,7 @@ void ui_tick(void)
     if (want_open[0]) open_wanted();
     ui_background();
     hands_tick();
+    if (cfg.volume != sys_volume()) { cfg.volume = sys_volume(); dirty = true; }   // (* + 2 / 8 on the keypad)
     int64_t now = now_ms();
     if (save_due && now > save_due) save_now();
     if (screen == SCR_VIDEOS) { if (video_thumbs_changed()) dirty = true; }

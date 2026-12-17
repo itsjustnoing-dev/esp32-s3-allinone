@@ -20,6 +20,9 @@
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
+#include <stdarg.h>
+#include <errno.h>
+#include "esp_log.h"
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
@@ -35,8 +38,15 @@
 #include "esp_rom_sys.h"
 #include "hal/gpio_ll.h"
 #include "driver/dedic_gpio.h"
+#include "pad.h"
 #include "hal/dedic_gpio_cpu_ll.h"
 #include "sdkconfig.h"
+#if CONFIG_IDF_TARGET_ESP32P4
+#include "p4.h"
+#include "wlan.h"
+#include "lwip/sockets.h"
+#include "lwip/netdb.h"
+#endif
 
 // the temperature sensor code of the Weather Station (station/main/dht.c)
 void dht_start(void);
@@ -154,7 +164,7 @@ static void test_screen(void)
             else gfx_circle(x + w / 2, y + h / 2, (w < h ? w : h) / 2, c);
         }
         gfx_round_rect(70, 214, 180, 22, 11, HEX(0x000000));
-        gfx_text_center(SCREEN_W / 2, 217, "Random colors - C = stop", F_SMALL, C_BRIGHT);
+        gfx_text_center(SCREEN_W / 2, 217, "Random colors - B = stop", F_SMALL, C_BRIGHT);
         lcd_flush();
         pause_ms(60);
     }
@@ -162,10 +172,66 @@ static void test_screen(void)
 
 // ------------------------------------------------------------------ buttons
 
+#if CONFIG_IDF_TARGET_ESP32P4
+#include "pad.h"
+// the keypad: press every key once, they turn green. Two keys light up for one press = two wires swapped or touching.
+static void test_keypad(void)
+{
+    uint32_t done = 0, prev = 0;
+    int64_t star = 0;
+    wait_release();
+    while (1)
+    {
+        input_buttons_raw();
+        pad_typing();
+        uint32_t k = pad_keys();
+        done |= k;
+        if ((k & ~prev) && done != 0xFFFF) star = 0;
+        prev = k;
+        gfx_clear(C_BG);
+        header("Keypad", "tap < (top left) or click the stick = back");
+        for (int i = 0; i < 16; i++)
+        {
+            int x = 14 + (i % 4) * 44, y = 32 + (i / 4) * 46;
+            bool dn = k >> i & 1;
+            gfx_round_rect(x, y, 40, 42, 10, dn ? acc : done >> i & 1 ? HEX(0x1E6A3C) : i % 4 == 3 ? C_CARD2 : C_CARD);
+            char t[2] = {PAD_CHARS[i], 0};
+            gfx_text_center(x + 20, y + 13, t, F_BOLD, dn ? HEX(0xFFFFFF) : C_BRIGHT);
+        }
+        int n = 0;
+        for (int i = 0; i < 16; i++) n += done >> i & 1;
+        char t[40];
+        snprintf(t, sizeof(t), "%d of 16", n);
+        gfx_text(204, 36, t, F_BOLD, n == 16 ? C_GREEN : C_BRIGHT, 0);
+        gfx_text(204, 58, n == 16 ? "Every key works!" : "Press every key", F_SMALL, C_TEXT, 112);
+        // a whole row or column that never came = one wire
+        static const uint8_t RP[4] = {25, 36, 6, 1};
+        int cp[4] = {7, 8, PIN_LCD_CS == 22 ? 24 : 22, 0}, y = 84;
+        for (int r = 0; r < 4 && n >= 4; r++)
+            if (!(done >> (r * 4) & 15)) { snprintf(t, sizeof(t), "Row %d: GPIO%d?", r + 1, RP[r]); gfx_text(204, y, t, F_SMALL, C_ORANGE, 0); y += 16; }
+        for (int c = 0; c < 4 && n >= 4; c++)
+            if (!(done & 0x1111u << c)) { snprintf(t, sizeof(t), "Column %d: GPIO%d?", c + 1, cp[c]); gfx_text(204, y, t, F_SMALL, C_ORANGE, 0); y += 16; }
+        if (n == 16 && !star) star = ms();
+        lcd_flush();
+        int tx, ty;
+        if (touch_tap(&tx, &ty) && ty < 24 && tx < 90) return;
+        if (gpio_get_level(PIN_JOY_SW) == 0) { wait_release(); return; }
+        if (star && ms() - star > 2500) return;
+        pause_ms(10);
+    }
+}
+#endif
+
 static const struct { uint32_t bit; const char *name; } btns[] = {
+#if CONFIG_IDF_TARGET_ESP32P4
+    {TB_A, "A"}, {TB_B, "B"}, {TB_START, "#"}, {TB_SELECT, "D"},
+    {TB_STOP, "C"}, {TB_CLICK, "Joystick click"},
+    {TB_UP, "Joystick UP"}, {TB_DOWN, "Joystick DOWN"}, {TB_LEFT, "Joystick LEFT"}, {TB_RIGHT, "Joystick RIGHT"},
+#else
     {TB_A, "B"}, {TB_B, "C"}, {TB_START, "MENU"}, {TB_SELECT, "MODE"},
     {TB_STOP, "A button"}, {TB_CLICK, "Joystick click"},
     {TB_UP, "Joystick UP"}, {TB_DOWN, "Joystick DOWN"}, {TB_LEFT, "Joystick LEFT"}, {TB_RIGHT, "Joystick RIGHT"},
+#endif
 };
 #define BTN_N (int)(sizeof(btns) / sizeof(btns[0]))
 
@@ -282,7 +348,7 @@ static void test_joystick(void)
         if (y < miny) miny = y;
         if (y > maxy) maxy = y;
         gfx_clear(C_BG);
-        header("Joystick test", "move it around, click it    C = back");
+        header("Joystick test", "move it around, click it    B = back");
         // the stick: X high = left, Y low = up (like the real directions)
         int cx = 100, cy = 120, r = 80;
         gfx_circle(cx, cy, r + 3, C_CARD2);
@@ -312,6 +378,219 @@ static void test_joystick(void)
     }
 }
 
+#if CONFIG_IDF_TARGET_ESP32P4
+// Which way does the stick sit? Push it up, push it right: then every program knows (SYS_JOYDIR).
+void joystick_setup(uint16_t accent)
+{
+    acc = accent;
+    int old = sys_get(SYS_JOYDIR), cx, cy, axis[2] = {0, 0}, high[2] = {0, 0}, step = 0, hold = 0, rest = 0;
+    sys_set_soon(SYS_JOYDIR, 0);                        // the bare wires for a moment
+    wait_release();
+    input_joy_raw(&cx, &cy);
+    pause_ms(30);
+    input_joy_raw(&cx, &cy);
+    while (step < 2)
+    {
+        if (want_back()) { sys_set_soon(SYS_JOYDIR, old); return; }
+        int x, y;
+        input_joy_raw(&x, &y);
+        int dx = x - cx, dy = y - cy, ax = abs(dx), ay = abs(dy), a = ay > ax, v = a ? dy : dx;
+        bool far = (ax > ay ? ax : ay) > 1000;
+        if (!far) { rest++; hold = 0; }
+        else if (rest > 8 && !(step == 1 && a == axis[0]))   // (right has to be the other direction than up)
+        {
+            if (++hold > 12) { axis[step] = a; high[step] = v > 0; step++; hold = rest = 0; }
+        }
+        gfx_clear(C_BG);
+        header("Joystick directions", "B = stop");
+        gfx_text_center(SCREEN_W / 2, 34, step == 0 ? "Push the stick UP" : "Push the stick to the RIGHT", F_BOLD, C_BRIGHT);
+        gfx_text_center(SCREEN_W / 2, 56, "and hold it for a moment", F_SMALL, C_TEXT);
+        gfx_circle(160, 140, 58, C_CARD);
+        if (step == 0) { gfx_triangle(160, 92, 140, 122, 180, 122, acc); gfx_rect(153, 120, 14, 50, acc); }
+        else { gfx_triangle(208, 140, 178, 120, 178, 160, acc); gfx_rect(130, 133, 50, 14, acc); }
+        gfx_rect(100, 206, hold * 10, 4, C_GREEN);
+        lcd_flush();
+        pause_ms(20);
+    }
+    // the programs want: up = Y low, right = X low
+    sys_set(SYS_JOYDIR, (axis[0] == 0 ? 1 : 0) | (high[1] ? 2 : 0) | (high[0] ? 4 : 0));
+    wait_release();
+    test_joystick();                                    // look: does it go the right way?
+}
+
+// ------------------------------------------------------------------ WiFi
+
+// opens a connection within 3 seconds. Returns the socket, *took = milliseconds
+static int net_open(const struct sockaddr_in *to, int *took)
+{
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s < 0) return -1;
+    int fl = fcntl(s, F_GETFL, 0);
+    fcntl(s, F_SETFL, fl | O_NONBLOCK);
+    int64_t t = esp_timer_get_time();
+    int r = connect(s, (const struct sockaddr *)to, sizeof(*to));
+    if (r != 0 && errno == EINPROGRESS)
+    {
+        fd_set w;
+        FD_ZERO(&w);
+        FD_SET(s, &w);
+        struct timeval tv = {3, 0};
+        int e = 1;
+        socklen_t l = sizeof(e);
+        if (select(s + 1, NULL, &w, NULL, &tv) == 1 && getsockopt(s, SOL_SOCKET, SO_ERROR, &e, &l) == 0 && !e) r = 0;
+    }
+    if (r != 0) { close(s); return -1; }
+    if (took) *took = (int)((esp_timer_get_time() - t) / 1000);
+    fcntl(s, F_SETFL, fl);
+    struct timeval tv = {3, 0};
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    return s;
+}
+
+#define SPEED_HOST "speed.cloudflare.com"
+enum { WT_WIFI, WT_SIGNAL, WT_ADDRESS, WT_NAMES, WT_REACT, WT_DOWN, WT_UP, WT_N };
+static char w_val[WT_N][40];
+static int8_t w_ok[WT_N];             // 0 not yet, 1 good, 2 so-so, 3 bad, 4 busy
+static float w_meter;                // Mbit/s now
+static void wifi_draw(void)
+{
+    static const char *const NAME[WT_N] = {"Network", "Signal", "Address", "Internet", "Reaction time", "Download", "Upload"};
+    gfx_clear(C_BG);
+    header("WiFi test", "A = again    B = back");
+    wifi_icon(SCREEN_W - 84, 3, net_level(), net_conn_state() == CONN_BUSY, C_BRIGHT, C_DIM);
+    for (int i = 0; i < WT_N; i++)
+    {
+        int y = 28 + i * 22;
+        uint16_t c = w_ok[i] == 1 ? C_GREEN : w_ok[i] == 2 ? C_ORANGE : w_ok[i] == 3 ? C_RED : w_ok[i] == 4 ? acc : C_DIM;
+        gfx_circle(16, y + 9, 5, c);
+        gfx_text(30, y + 1, NAME[i], F_TEXT, w_ok[i] ? C_BRIGHT : C_DIM, 0);
+        gfx_text(SCREEN_W - 12 - gfx_text_width(w_val[i], F_BOLDS), y + 2, w_val[i], F_BOLDS, c, 0);
+    }
+    // the speed: every mark is twice as fast (0.5 ... 32 Mbit/s)
+    float k = w_meter > 0.25f ? log2f(w_meter / 0.25f) / 7 : 0;
+    gfx_round_rect(12, 194, SCREEN_W - 24, 14, 7, C_CARD);
+    if (k > 0) gfx_round_rect(12, 194, 14 + (int)((k > 1 ? 1 : k) * (SCREEN_W - 38)), 14, 7, acc);
+    lcd_flush();
+}
+static void wset(int i, int ok, const char *f, ...)
+{
+    va_list a;
+    va_start(a, f);
+    vsnprintf(w_val[i], sizeof(w_val[i]), f, a);
+    va_end(a);
+    w_ok[i] = ok;
+    wifi_draw();
+}
+
+// sends or gets data for at most 6 seconds. Mbit/s, < 0 = failed, -2 = you pressed back
+static float net_speed(const struct sockaddr_in *to, bool up, int row)
+{
+    int s = net_open(to, NULL);
+    if (s < 0) return -1;
+    static uint8_t b[4096];
+    const int size = up ? 400000 : 3000000;
+    int n = snprintf((char *)b, sizeof(b), up ? "POST /__up HTTP/1.1\r\nHost: " SPEED_HOST "\r\nUser-Agent: Mozilla/5.0\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nConnection: close\r\n\r\n"
+                                              : "GET /__down?bytes=%d HTTP/1.1\r\nHost: " SPEED_HOST "\r\nUser-Agent: Mozilla/5.0\r\nConnection: close\r\n\r\n", size);
+    if (send(s, b, n, 0) != n) { close(s); return -1; }
+    int64_t t0 = esp_timer_get_time(), draw = t0, t = t0;
+    int total = 0;
+    bool first = true;
+    float mbit = -1;
+    memset(b, 'x', up ? sizeof(b) : 0);
+    while (total < size && t - t0 < 6000000)
+    {
+        n = up ? send(s, b, size - total < (int)sizeof(b) ? size - total : (int)sizeof(b), 0) : recv(s, b, sizeof(b), 0);
+        if (n <= 0) break;
+        t = esp_timer_get_time();
+        if (first && !up)
+        {
+            first = false;
+            if (n < 12 || memcmp(b + 9, "200", 3)) { close(s); return -1; }
+            t0 = t;                                       // the clock starts with the first piece
+            continue;
+        }
+        total += n;
+        if (t - draw > 200000)
+        {
+            draw = t;
+            w_meter = total * 8.0f / (t - t0);
+            wset(row, 4, "%.1f Mbit/s", w_meter);
+            if (want_back()) { close(s); return -2; }
+        }
+    }
+    if (up && total == size && recv(s, b, sizeof(b), 0) > 0) t = esp_timer_get_time();   // (it answers when it has everything)
+    if (total > 20000 && t > t0) mbit = total * 8.0f / (t - t0);
+    close(s);
+    return mbit;
+}
+
+// true = back, false = again
+static bool wifi_run(void)
+{
+    memset(w_val, 0, sizeof(w_val));
+    memset(w_ok, 0, sizeof(w_ok));
+    w_meter = 0;
+    if (!net_ready()) { wset(WT_WIFI, 3, "WiFi is switched off (Settings)"); return false; }
+    for (int i = 0; i < 120 && !net_connected(); i++)     // just started? it gets 12 seconds
+    {
+        wset(WT_WIFI, 4, "connecting...");
+        if (want_back()) return true;
+        pause_ms(100);
+    }
+    if (!net_connected()) { wset(WT_WIFI, 3, wifi_known_count() ? "no known WiFi near" : "tap the WiFi sign at home"); return false; }
+    wset(WT_WIFI, 1, "%s", net_ssid());
+    int r = net_rssi();
+    wset(WT_SIGNAL, r > -67 ? 1 : r > -78 ? 2 : 3, "%s  %d dBm", r > -55 ? "very strong" : r > -67 ? "strong" : r > -78 ? "okay" : "weak", r);
+    wset(WT_ADDRESS, 1, "%s", net_ip());
+    wset(WT_NAMES, 4, "looking...");
+    struct addrinfo hint = {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM}, *ai = NULL;
+    if (getaddrinfo(SPEED_HOST, "80", &hint, &ai) != 0 || !ai) { wset(WT_NAMES, 3, "no internet behind it"); return false; }
+    struct sockaddr_in to;
+    memcpy(&to, ai->ai_addr, sizeof(to));
+    freeaddrinfo(ai);
+    int sum = 0, good = 0;
+    for (int i = 0; i < 4; i++)
+    {
+        int took, s = net_open(&to, &took);
+        if (s >= 0) { close(s); sum += took; good++; wset(WT_NAMES, 1, "works"); wset(WT_REACT, 4, "%d ms", sum / good); }
+        if (want_back()) return true;
+    }
+    if (!good) { wset(WT_NAMES, 3, "no answer"); return false; }
+    wset(WT_REACT, good < 4 || sum / good > 150 ? 2 : 1, good < 4 ? "%d ms, %d of 4 lost" : "%d ms", sum / good, 4 - good);
+    for (int up = 0; up < 2; up++)
+    {
+        int row = up ? WT_UP : WT_DOWN;
+        wset(row, 4, "...");
+        float v = net_speed(&to, up, row);
+        if (v < -1.5f) return true;
+        if (v < 0) wset(row, 3, "failed");
+        else { w_meter = v; wset(row, v >= 2 ? 1 : v >= 0.4f ? 2 : 3, "%.1f Mbit/s", v); }
+        ESP_LOGI("wifitest", "%s %s", up ? "upload" : "download", w_val[row]);
+    }
+    return false;
+}
+
+static void test_wifi(void)
+{
+    wait_release();
+    while (!wifi_run())
+    {
+        bool again = false, held = true;
+        while (!again)
+        {
+            if (want_back()) return;
+            bool a = input_buttons_raw() & (TB_A | TB_CLICK);
+            if (a && !held) again = true;
+            held = a;
+            if (w_ok[WT_SIGNAL] && net_connected()) { int r = net_rssi(); snprintf(w_val[WT_SIGNAL], sizeof(w_val[0]), "%s  %d dBm", r > -55 ? "very strong" : r > -67 ? "strong" : r > -78 ? "okay" : "weak", r); }
+            wifi_draw();
+            pause_ms(100);
+        }
+    }
+}
+#endif
+
 // ------------------------------------------------------------------ touch
 
 static void touch_draw(void);
@@ -326,7 +605,7 @@ static void test_touch(void)
         while (1)
         {
             gfx_clear(C_BG);
-            header("Touch test", "click / tap: start    C = back");
+            header("Touch test", "click / tap: start    B = back");
             static const char *const T[2] = {"Draw", "Tap the dots"};
             static const char *const I[2] = {"draw with your finger", "dots in random places: how close are you?"};
             for (int i = 0; i < 2; i++)
@@ -376,7 +655,7 @@ static void touch_draw(void)
         if (input_buttons_raw() & TB_B) break;
         int x, y;
         bool down = touch_read(&x, &y);
-        header("Touch test", "draw with your finger   C = back   MODE = clear");
+        header("Touch test", "draw with your finger   B = back   D = clear");
         if (input_buttons_raw() & TB_SELECT) gfx_rect(0, 22, SCREEN_W, 200, C_BG);
         gfx_rect(SCREEN_W - 110, 24, 106, 16, C_BG);
         if (down)
@@ -425,6 +704,9 @@ static bool sound_open(void)
     i2s_channel_init_std_mode(tx, &sc);
     i2s_channel_enable(tx);
     sys_i2s_soft_pins(PIN_I2S_MCLK, PIN_I2S_BCLK, PIN_I2S_LRCK, PIN_I2S_DOUT);
+#if CONFIG_IDF_TARGET_ESP32P4
+    if (sys_volume() < 60) p4_volume(60);   // (a test you can't hear is no test)
+#endif
     return true;
 }
 
@@ -435,6 +717,9 @@ static void sound_close(void)
         i2s_channel_disable(tx);
         i2s_del_channel(tx);
         tx = NULL;
+#if CONFIG_IDF_TARGET_ESP32P4
+        p4_volume(sys_volume());
+#endif
     }
     bgm_take_back_speaker();
 }
@@ -467,7 +752,7 @@ static void tone(float hz, int duration_ms, float left, float right)
 static void sound_screen(const char *line, const char *line2)
 {
     gfx_clear(C_BG);
-    header("Sound test", "B = I heard it    C = I didn't");
+    header("Sound test", "A = I heard it    B = I didn't");
     gfx_circle(SCREEN_W / 2, 80, 30, C_CARD2);
     gfx_rect(SCREEN_W / 2 - 14, 72, 8, 16, acc);
     gfx_triangle(SCREEN_W / 2 - 7, 80, SCREEN_W / 2 + 6, 66, SCREEN_W / 2 + 6, 94, acc);
@@ -497,7 +782,7 @@ static void test_sound(void)
         sound_screen("Low and high sounds...", NULL);
         tone(110, 500, 1, 1);
         tone(3000, 300, 0.6f, 0.6f);
-        sound_screen("Did you hear it?", "B = yes   C = no   click = play again");
+        sound_screen("Did you hear it?", "A = yes   B = no   click = play again");
         uint32_t prev = input_buttons_raw();
         for (int64_t until = ms() + 15000; ms() < until && heard < 0;)
         {
@@ -671,7 +956,7 @@ static void tone_maker(void)
     {
         lab_mode = playing ? 1 : 0;
         gfx_clear(C_BG);
-        header("Tone maker", "^v: choose  </>: change  click: play/stop  MODE: jump  C: back");
+        header("Tone maker", "^v: choose  </>: change  click: play/stop  D: jump  B: back");
         // the big number
         char t[48];
         snprintf(t, sizeof(t), "%.0f Hz", lab_hz);
@@ -817,7 +1102,7 @@ static void sound_effects(void)
     {
         int n = PRESET_N + 1 + my_n;   // + the random button + my sounds
         gfx_clear(C_BG);
-        header("Sound effects", "click: play  MODE: keep the random one  C: back");
+        header("Sound effects", "click: play  D: keep the random one  B: back");
         for (int i = 0; i < n; i++)
         {
             int x = 4 + (i % COLS) * (BW + 3), y = 26 + (i / COLS) * (BH + 3);
@@ -908,7 +1193,7 @@ static void test_soundlab(void)
     while (1)
     {
         gfx_clear(C_BG);
-        header("Sound lab", "click: open    C: back");
+        header("Sound lab", "click: open    B: back");
         for (int i = 0; i < 3; i++)
         {
             int y = 50 + i * 50;
@@ -968,7 +1253,7 @@ static void test_emoji(void)
         if (row < top) top = row;
         if (row >= top + ROWSV) top = row - ROWSV + 1;
         gfx_clear(C_BG);
-        header("Emoji test", "move: choose  click: random  MODE: page  C: back");
+        header("Emoji test", "move: choose  click: random  D: page  B: back");
         for (int r = 0; r < ROWSV; r++)
             for (int c = 0; c < COLS; c++)
             {
@@ -1029,7 +1314,7 @@ static void touch_dots(void)
         gfx_clear(C_BG);
         char t[48];
         snprintf(t, sizeof(t), "Tap the middle of the dot: %d / %d", done + 1, DOTS);
-        header("Tap the dots", "C = back");
+        header("Tap the dots", "B = back");
         gfx_text_center(SCREEN_W / 2, 24, t, F_SMALL, C_DIM);
         for (int i = 0; i < done; i++)   // the ones before: where you tapped
         {
@@ -1220,7 +1505,7 @@ static void test_camera(void)
         gfx_round_rect(4, 4, gfx_text_width(t, F_SMALL) + 12, 18, 8, HEX(0x000000));
         gfx_text(10, 6, t, F_SMALL, C_BRIGHT, 0);
         gfx_round_rect(46, 216, 228, 20, 10, HEX(0x000000));
-        gfx_text_center(SCREEN_W / 2, 219, "B = take a photo    C = back", F_SMALL, C_BRIGHT);
+        gfx_text_center(SCREEN_W / 2, 219, "A = take a photo    B = back", F_SMALL, C_BRIGHT);
         if ((p & TB_A) || (tap && ty > 24))
         {
             char path[64];
@@ -1245,7 +1530,7 @@ out:
 
 // ------------------------------------------------------------------ motion sensor
 
-static void test_motion(void)
+__attribute__((unused)) static void test_motion(void)
 {
     wait_release();
     bool ok = mpu_init();
@@ -1254,7 +1539,7 @@ static void test_motion(void)
     while (!want_back())
     {
         gfx_clear(C_BG);
-        header("Motion sensor test", "tilt it, shake it   C = back");
+        header("Motion sensor test", "tilt it, shake it   B = back");
         if (!ok || !mpu_present())
         {
             gfx_text_center(SCREEN_W / 2, 80, "No motion sensor found", F_BOLD, C_ORANGE);
@@ -1294,7 +1579,7 @@ static void test_motion(void)
 
 // ------------------------------------------------------------------ temperature sensor
 
-static void test_temp(void)
+__attribute__((unused)) static void test_temp(void)
 {
     static bool started;
     wait_release();
@@ -1302,7 +1587,7 @@ static void test_temp(void)
     while (!want_back())
     {
         gfx_clear(C_BG);
-        header("Temperature test", "C = back   (a new reading every few seconds)");
+        header("Temperature test", "B = back   (a new reading every few seconds)");
         float t, h;
         if (dht_get(&t, &h))
         {
@@ -1332,7 +1617,7 @@ static void test_temp(void)
 //   2. how fast the pin charges through that weak pull: a wire + a chip on it is slower than a bare pin.
 // The pins are set up differently afterwards, so leaving the test restarts the Boot Manager.
 
-enum { PK_SCREEN, PK_WIRE, PK_BUTTON, PK_PULLUP, PK_ADC, PK_LINK, PK_TOUCH };
+enum { PK_SCREEN, PK_WIRE, PK_BUTTON, PK_PULLUP, PK_ADC, PK_LINK, PK_TOUCH, PK_KEYS };
 typedef struct { int8_t pin; const char *part, *name; uint8_t kind; } pin_t;
 static pin_t PINS[] = {
 #if CONFIG_IDF_TARGET_ESP32P4
@@ -1342,12 +1627,11 @@ static pin_t PINS[] = {
     {20, "Joystick", "VRx", PK_ADC},
     {21, "Joystick", "VRy", PK_ADC},
     {PIN_JOY_SW, "Joystick", "SW (click)", PK_BUTTON},
-    {22, "Button", "A", PK_BUTTON},                 // (22 or 24: the one the screen's CS is not on)
-    {PIN_BTN_A, "Button", "B", PK_BUTTON},
-    {PIN_BTN_B, "Button", "C", PK_BUTTON},
-    {PIN_BTN_START, "Button", "MENU", PK_BUTTON},
-    {PIN_BTN_SELECT, "Button", "MODE", PK_BUTTON},
-    {PIN_DHT, "Temp sensor", "DATA", PK_WIRE},      // (the board itself holds this line up)
+    {47, "Screen light", "LED", PK_WIRE},
+    {25, "Keypad", "row 1 (1 2 3 A)", PK_KEYS}, {36, "Keypad", "row 2 (4 5 6 B)", PK_KEYS},
+    {6, "Keypad", "row 3 (7 8 9 C)", PK_KEYS}, {1, "Keypad", "row 4 (* 0 # D)", PK_KEYS},
+    {7, "Keypad", "column 1 (1 4 7 *)", PK_KEYS}, {8, "Keypad", "column 2 (2 5 8 0)", PK_KEYS},
+    {22, "Keypad", "column 3 (3 6 9 #)", PK_KEYS}, {0, "Keypad", "column 4 (A B C D)", PK_KEYS},
     {PIN_CAM_TX, "Camera board", "to its GPIO21", PK_LINK},
     {PIN_CAM_RX, "Camera board", "to its GPIO47", PK_LINK},
 };
@@ -1486,13 +1770,19 @@ static void test_pins(void)
 #endif
 
 #if CONFIG_IDF_TARGET_ESP32P4
-    for (int i = 0; i < PIN_N; i++) if (PINS[i].kind == PK_BUTTON && !strcmp(PINS[i].name, "A")) PINS[i].pin = PIN_BTN_STOP;
+    for (int i = 0; i < PIN_N; i++) if (PINS[i].pin == 22 && PIN_LCD_CS == 22) PINS[i].pin = 24;   // (CS and column 3 swapped: fine)
+    static uint32_t keys_seen;
+    keys_seen |= pad_keys();
 #endif
     for (int i = 0; i < PIN_N; i++)
     {
         const pin_t *p = &PINS[i];
         pin_progress(p->part, 5 + 90 * i / PIN_N);
         if (p->kind == PK_SCREEN) { set_res(i, ST_OK, "working", "You can read this, so the screen wires are fine."); continue; }
+#if CONFIG_IDF_TARGET_ESP32P4
+        if (p->kind == PK_KEYS) { set_res(i, ST_INFO, "see Keypad test", "A keypad can only be checked by pressing its keys: Tests > Keypad."); continue; }
+        if (p->pin == 47) { set_res(i, ST_OK, "working", "The light of the screen is on (the * key changes it)."); continue; }
+#endif
         if (p->kind == PK_ADC)
         {
             int *v = p->name[2] == 'x' ? jx : jy, lo = 4095, hi = 0, sum = 0;
@@ -1522,10 +1812,6 @@ static void test_pins(void)
                p->name, up, down, rise, fall);
         if (up && down)
         {
-#if CONFIG_IDF_TARGET_ESP32P4
-            if (p->pin == PIN_DHT) set_res(i, ST_INFO, "see Temp test", "The board itself holds this line up, so use the Temperature test for this wire.");
-            else
-#endif
             if (p->kind == PK_PULLUP) set_res(i, ST_OK, "connected", "The part holds the line high, like it should.");
             else set_res(i, ST_MAYBE, "held HIGH", "Something holds it at 3.3 V (a pull-up resistor, or touching 3V3?)");
         }
@@ -1554,8 +1840,7 @@ static void test_pins(void)
     sys_board_led_off();
     // the buttons + stick click back to normal, so B works on the result screen
     gpio_config_t io = {
-        .pin_bit_mask = (1ULL << PIN_JOY_SW) | (1ULL << PIN_BTN_STOP) | (1ULL << PIN_BTN_A) | (1ULL << PIN_BTN_B) |
-                        (1ULL << PIN_BTN_START) | (1ULL << PIN_BTN_SELECT),
+        .pin_bit_mask = PAD_GPIO_MASK,
         .mode = GPIO_MODE_INPUT,
         .pull_up_en = GPIO_PULLUP_ENABLE,
     };
@@ -1578,7 +1863,7 @@ static void test_pins(void)
         if (sel < top) top = sel;
         if (sel >= top + ROWS_V) top = sel - ROWS_V + 1;
         gfx_clear(C_BG);
-        header("Pin check", "^v = look at a pin    C = done (restarts)");
+        header("Pin check", "^v = look at a pin    B = done (restarts)");
         char s[64];
         snprintf(s, sizeof(s), "%d OK", n_ok);
         int x = gfx_text(10, 26, s, F_BOLDS, C_GREEN, 0);
@@ -1623,16 +1908,26 @@ static void test_pins(void)
 static const struct { const char *name, *info; void (*run)(void); unsigned color; } tests[] = {
     {"Pin check", "which wires are connected, which not", test_pins, 0x30A0A0},
     {"Screen colors", "red, green, blue... then random colors", test_screen, 0xE0503A},
+#if CONFIG_IDF_TARGET_ESP32P4
+    {"Keypad", "press all 16 keys, they turn green", test_keypad, 0x2B6FE0},
     {"Buttons", "it says which one to press", test_buttons, 0x2B6FE0},
+#else
+    {"Buttons", "it says which one to press", test_buttons, 0x2B6FE0},
+#endif
     {"Joystick", "where the stick is, the click", test_joystick, 0x8A4AD0},
+#if CONFIG_IDF_TARGET_ESP32P4
+    {"WiFi", "signal, internet, how fast is it", test_wifi, 0x2E9BE8},
+#endif
     {"Touch screen", "draw, or tap dots in random places", test_touch, 0x28A86A},
     {"Sound", "plays notes: did you hear them?", test_sound, 0xE0A020},
     {"Sound lab", "choose the Hz, random sound effects", test_soundlab, 0xD04A9A},
     {"Emoji", "all 1402 emoji, a random one", test_emoji, 0xF0B020},
     {"SD card", "write, read back, speed", test_sd, 0x4A6A8A},
     {"Camera", "live picture, take a photo", test_camera, 0x2C3440},
+#if !CONFIG_IDF_TARGET_ESP32P4
     {"Motion sensor", "a spirit level + shakes", test_motion, 0x2A8A6A},
     {"Temperature sensor", "temperature + humidity", test_temp, 0xD07020},
+#endif
 };
 #define TEST_N (int)(sizeof(tests) / sizeof(tests[0]))
 #define ROW_H 38
@@ -1648,7 +1943,7 @@ void tests_menu(uint16_t accent)
         if (sel < top) top = sel;
         if (sel >= top + ROWS) top = sel - ROWS + 1;
         gfx_clear(C_BG);
-        header("Tests", "click / B / tap = start    C = back");
+        header("Tests", "click / A / tap = start    B = back");
         for (int k = 0; k < ROWS && top + k < TEST_N; k++)
         {
             int i = top + k, y = 26 + k * ROW_H;

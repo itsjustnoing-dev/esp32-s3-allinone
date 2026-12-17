@@ -349,7 +349,7 @@ static volatile int vol = 70;
 static volatile bool restart_t;
 static double tpos;
 #define RING 4096
-static uint8_t ring[RING];             // the last sound bytes (for the pictures)
+static EXT_RAM_BSS_ATTR uint8_t ring[RING];             // the last sound bytes (for the pictures)
 static volatile uint32_t ring_w;
 
 static void render(int16_t *buf, int frames)
@@ -685,7 +685,7 @@ static bool mutate(void)
             do c = opset[rnd(4)]; while (c == tryf[at]);
             tryf[at] = c;
         }
-        static prog_t test;
+        static EXT_RAM_BSS_ATTR prog_t test;
         bool good = compile(&test, tryf);
         if (good) { set_formula(tryf, (int)rate, mode_now); return true; }
     }
@@ -739,7 +739,7 @@ static void record(void)
     wav_begin(f);
     const prog_t *p = active;
     const int seconds = 30, total = SFX_RATE * seconds;
-    static int16_t buf[1024 * 2];
+    static EXT_RAM_BSS_ATTR int16_t buf[1024 * 2];
     double tp = 0, step = rate / SFX_RATE;
     uint32_t last_t = 0xFFFFFFFF;
     int16_t s = 0;
@@ -846,7 +846,7 @@ void app_mathmusic(void)
     open_song(score_load("mm_song", 0));
     playing = true;
 
-    static ui_t u;
+    static EXT_RAM_BSS_ATTR ui_t u;
     ui_clear(&u);
     for (int i = 0; i < B_COUNT; i++) ui_add(&u, 4 + i * 45, 204, 42, 30, i);
     ui_focus(&u, B_PLAY);

@@ -105,6 +105,10 @@ static const struct {int mask; int *key;} keymap[] = {
     {RG_KEY_SELECT, &key_map},      // SELECT button: automap
     {RG_KEY_OPTION, &key_map},
     {RG_KEY_START, &key_use},
+#ifdef RG_P4
+    {RG_KEY_L, &key_strafeleft},    // keypad 1 and 3: step aside
+    {RG_KEY_R, &key_straferight},
+#endif
 };
 
 static const char *SETTING_GAMMA = "Gamma";

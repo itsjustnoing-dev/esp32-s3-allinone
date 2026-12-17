@@ -2,6 +2,7 @@
 // Wiring: T_CS = GPIO16, T_CLK = GPIO12, T_DIN = GPIO11, T_DO = GPIO13.
 #include "touch.h"
 #include "touchcore.h"
+#include "devtest.h"
 #include "input.h"
 #include "topbar.h"
 #include "lcd.h"
@@ -65,6 +66,7 @@ static bool touch_raw(int *rx, int *ry)
 
 static bool calc_point(int *x, int *y)
 {
+    if (devtest_touch(x, y)) return true;             // (the PC or the web page taps)
     if (!touch_enabled()) return false;
     int rx, ry;
     if (!touch_raw(&rx, &ry)) return false;
@@ -72,6 +74,7 @@ static bool calc_point(int *x, int *y)
     int sy = (int)(cal.d * rx + cal.e * ry + cal.f);
     sx = sx < 0 ? 0 : sx >= SCREEN_W ? SCREEN_W - 1 : sx;
     sy = sy < 0 ? 0 : sy >= SCREEN_H ? SCREEN_H - 1 : sy;
+    tc_flip(&sx, &sy);
     // the screen standing tall: turn the point the same way as the picture
     int r = lcd_rotation();
     if (r == 1) { *x = SCREEN_H - 1 - sy; *y = sx; }

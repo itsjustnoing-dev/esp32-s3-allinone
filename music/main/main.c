@@ -1,4 +1,5 @@
 // ESP32-S3 Media Player - music (MP3 / WAV / MIDI), videos and a Bluetooth remote.
+#include "syscfg.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
@@ -44,7 +45,7 @@ void app_main(void)
         pictures_scan();
     }
 
-    audio_init(70);
+    audio_init(sys_volume());                 // (the volume of the whole device)
     ui_init(sd_ok);
 #ifdef VIDEO_TEST
     { static int vol = 60; extern void vt_cb(int); for (int i = 0; i < video_count(); i++) ESP_LOGI("VT", "video %d: %s", i, video_name(i)); video_play(VIDEO_TEST_INDEX, &vol, vt_cb); }

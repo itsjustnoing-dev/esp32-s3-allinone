@@ -166,7 +166,7 @@ static bool make_textures(void)
 
 static float px, py, pa, dirx, diry, plx, ply;   // player position, angle, view
 static int hz;                                   // horizon row (moves with bob and shake)
-static float zbuf[W];
+static EXT_RAM_BSS_ATTR float zbuf[W];
 static float bob_ph, bob_amt, shake;
 
 #define DHP 150                  // the dummy's health
@@ -187,7 +187,7 @@ static orb_t orbs[MAXO];
 
 typedef struct { float x, y, z, vx, vy, vz, life, max; uint16_t c; } part_t;
 #define MAXP 120
-static part_t parts[MAXP];
+static EXT_RAM_BSS_ATTR part_t parts[MAXP];
 
 enum { A_NONE, A_PUNCH, A_FLURRY, A_KICK, A_PULL, A_BURST, A_MAXBLUE, A_MAXRED, A_LANCE, A_AWAKEN, A_DOMAIN, A_STRIKE,
        A_DFIST, A_SKICK, A_RUSH, A_SLAM, A_PCOMBO, A_FINAL, A_SLASH, A_REND, A_CLAWS, A_GRAB, A_STORM, A_FIREARROW, A_LUNGE };
@@ -554,7 +554,7 @@ static void hit_dummy(float dmg, float kx, float ky, float kz, float tk, int snd
     if (!awk() && act != A_AWAKEN)
     {
         meter += di * 0.9f;
-        if (meter >= 100) { meter = 100; if (!meter_dinged) { meter_dinged = true; play(S_DING); show_hint("Your ult bar is full: press MODE!"); } }
+        if (meter >= 100) { meter = 100; if (!meter_dinged) { meter_dinged = true; play(S_DING); show_hint("Your ult bar is full: press D!"); } }
     }
     if (awk() && !low_told && d.hp > 0 && d.hp <= LOW_HP) { low_told = true; show_hint("Low HP! MAX Gravity / MAX Blast are special now"); }
     d.flash = 0.12f;
@@ -1131,7 +1131,7 @@ static void update_act(float dt)
             {
                 new_orb(K_MAXRED, px + dirx * 0.5f, py + diry * 0.5f, 0.45f, dirx * 15, diry * 15, 2.2f, 0.24f);
                 play(S_MAXRED);
-                show_hint("A = call it back!");
+                show_hint("C = call it back!");
             }
             shake = 5;
         }
@@ -1607,7 +1607,7 @@ static bool project(float wx, float wy, float wz, float *sx, float *sy, float *d
 #define DW 56
 #define DH 66
 #define TRANSP 0x0120
-static uint16_t dcan[DW * DH];
+static EXT_RAM_BSS_ATTR uint16_t dcan[DW * DH];
 
 static void dummy_canvas(void)
 {
@@ -2197,7 +2197,7 @@ static void draw_hud(uint16_t *fb, bool b_held)
     // Star Sight (the ultimate bar) and your health
     bool full = meter >= 100;
     char lab[40];
-    snprintf(lab, sizeof(lab), awk() ? "%s - ON" : full ? "%s - press MODE!" : "%s", ult_name[ch]);
+    snprintf(lab, sizeof(lab), awk() ? "%s - ON" : full ? "%s - press D!" : "%s", ult_name[ch]);
     uint16_t lc = awk() ? ult_col[ch] : full ? ((now / 250) % 2 ? C_WHITE : C_YELLOW) : HEX(0xC8B8F0);
     gfx_text_center(W / 2 + 1, 177, lab, F_BOLD_S, 0);
     gfx_text_center(W / 2, 176, lab, F_BOLD_S, lc);
@@ -2360,14 +2360,14 @@ static bool title(void)
         gfx_triangle(W - 22, 88, W - 34, 76, W - 34, 100, C_WHITE);
         for (int i = 0; i < NCH; i++) gfx_circle(W / 2 - 12 + i * 12, 120, 3, i == ch ? ch_col[ch] : C_DIM);
         static const char *lines[] = {
-            "Stick: walk + turn      B: punch",
-            "Hold C + push the stick: moves 1-4",
-            "A: special     Joystick click: dash",
-            "MODE: ult when the bar is full",
-            "MENU: pause",
+            "Stick: walk + turn      A: punch",
+            "Hold B + push the stick: moves 1-4",
+            "C: special     Joystick click: dash",
+            "D: ult when the bar is full",
+            "#: pause",
         };
         for (int i = 0; i < 5; i++) gfx_text(30, 130 + i * 15, lines[i], F_SMALL, C_WHITE, 0);
-        if ((millis() / 500) % 2) gfx_text_center(W / 2, 210, "Left/Right: fighter   B: fight!   C: back", F_BOLD_S, C_YELLOW);
+        if ((millis() / 500) % 2) gfx_text_center(W / 2, 210, "Left/Right: fighter   A: fight!   B: back", F_BOLD_S, C_YELLOW);
         lcd_flush();
         input_event_t ev = game_input();
         int tx, ty;
@@ -2387,7 +2387,7 @@ static bool title(void)
 
 // ---------------------------------------------------------------- main loop
 
-static bool key(gpio_num_t p) { return gpio_get_level(p) == 0; }
+static bool key(gpio_num_t p) { return input_pin(p); }
 
 void game_sorcery(void)
 {

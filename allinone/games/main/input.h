@@ -24,4 +24,6 @@ bool input_click_held(void);
 // one button on its own (2-player games): true while it is held down
 enum { BTN_GPIO3 = 0, BTN_A, BTN_B, BTN_START, BTN_SELECT, BTN_CLICK };
 bool input_btn(int b);
+#include "driver/gpio.h"
+bool input_pin(gpio_num_t p);             // the same with the name of the button (PIN_BTN_A ...): keypad, stick click and the PC's test buttons
 extern bool tilt_steer;                  // true: input_stick_x() also follows tilting (set by control_choose)             // joystick click or A button down

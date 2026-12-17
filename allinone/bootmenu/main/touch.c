@@ -2,6 +2,7 @@
 // Wiring: T_CS = GPIO16, T_CLK = GPIO12, T_DIN = GPIO11, T_DO = GPIO13.
 #include "touch.h"
 #include "touchcore.h"
+#include "devtest.h"
 #include "input.h"
 #include "topbar.h"
 #include "lcd.h"
@@ -55,6 +56,16 @@ static bool touch_enabled(void) { return ok && calibrated && !off; }
 bool touch_ready(void) { return touch_enabled(); }
 void touch_reload(void) { load(); }
 
+// a finger on a screen that was never set up: then the home screen opens the touch setup
+bool touch_wants_setup(void)
+{
+    static int n;
+    if (!ok || calibrated || off) return false;
+    int rx, ry;
+    n = tc_sample(read12, &rx, &ry) ? n + 1 : 0;
+    return n >= 6;
+}
+
 static bool touch_raw(int *rx, int *ry)
 {
     if (!ok) return false;
@@ -63,6 +74,7 @@ static bool touch_raw(int *rx, int *ry)
 
 static bool calc_point(int *x, int *y)
 {
+    if (devtest_touch(x, y)) return true;             // (the PC taps: test mode)
     if (!touch_enabled()) return false;
     int rx, ry;
     if (!touch_raw(&rx, &ry)) return false;
@@ -70,6 +82,7 @@ static bool calc_point(int *x, int *y)
     int sy = (int)(cal.d * rx + cal.e * ry + cal.f);
     sx = sx < 0 ? 0 : sx >= SCREEN_W ? SCREEN_W - 1 : sx;
     sy = sy < 0 ? 0 : sy >= SCREEN_H ? SCREEN_H - 1 : sy;
+    tc_flip(&sx, &sy);
     // the screen standing tall: turn the point the same way as the picture
     int r = lcd_rotation();
     if (r == 1) { *x = SCREEN_H - 1 - sy; *y = sx; }

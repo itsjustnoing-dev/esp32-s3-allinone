@@ -9,6 +9,8 @@ typedef enum {
     EV_EXIT,                             // GPIO3 + joystick click held 1 s = back to boot manager
     EV_OPTION,                           // SELECT button
     EV_START,                            // START button
+    EV_C,                                // the key C of the keypad (get_input makes EV_STOP of it: see key_c_own)
+    EV_TAP,                              // a finger tapped the screen (where: tap_x, tap_y in touch.h)
 } input_event_t;
 
 void input_init(void);

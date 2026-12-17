@@ -32,7 +32,7 @@
 
 typedef struct { uint8_t step, len, pitch, ch; } note_t;   // pitch 0..35 above LOW
 
-static note_t notes[MAXN];
+static EXT_RAM_BSS_ATTR note_t notes[MAXN];
 static volatile int nnotes;
 static uint8_t ch_ins[CHANS] = {INS_PIANO, INS_BASS, INS_STRINGS, INS_FLUTE};
 static volatile int bpm = 100;
@@ -69,7 +69,7 @@ typedef struct {
     volatile int pv_pitch, pv_ch;    // preview a note from the screen (-1 = none)
 } mengine_t;
 
-static mengine_t live;
+static EXT_RAM_BSS_ATTR mengine_t live;
 
 static int step_samples(void) { return SYN_FS * 60 / bpm / 4; }
 
@@ -311,7 +311,7 @@ static bool is_black(int pitch) { int k = pitch % 12; return k == 1 || k == 3 ||
 
 static int pick_instrument(int ch)
 {
-    static ui_t u;
+    static EXT_RAM_BSS_ATTR ui_t u;
     ui_clear(&u);
     for (int i = 0; i < INS_N; i++) ui_add(&u, 8 + (i % 4) * 77, 34 + (i / 4) * 40, 72, 34, i);
     for (int i = 0; i < INS_N; i++) if (ins_list[i] == ch_ins[ch]) ui_focus(&u, i);
@@ -331,7 +331,7 @@ static int pick_instrument(int ch)
             gfx_text_center(b->x + b->w / 2, b->y + 10, syn_name(ins_list[i]), F_SMALL, on ? C_SEL_TEXT : C_WHITE);
         }
         ui_focus_frame(&u, C_YELLOW);
-        gfx_text_center(SCREEN_W / 2, 210, "Click / tap: try it and choose    C: done", F_SMALL, C_DIM);
+        gfx_text_center(SCREEN_W / 2, 210, "Click / tap: try it and choose    B: done", F_SMALL, C_DIM);
         lcd_flush();
         int act = -1;
         input_event_t ev = input_poll();
@@ -357,7 +357,7 @@ enum { M_INS, M_BEAT, M_SLOWER, M_FASTER, M_CLEARCH, M_CLEARALL, M_SAVE, M_LOAD,
 // returns true = leave Melody Maker
 static bool menu(void)
 {
-    static ui_t u;
+    static EXT_RAM_BSS_ATTR ui_t u;
     ui_clear(&u);
     static const char *labels[] = {"Instrument", "Drum beat", "Slower", "Faster", "Clear channel", "Clear all",
                                    "Save", "Load", "Make WAV", "Back", "Exit"};
@@ -569,7 +569,7 @@ void app_melody(void)
     live.pv_pitch = -1;
     live.playing = false;
     sfx_set_render(live_render);
-    static ui_t u;
+    static EXT_RAM_BSS_ATTR ui_t u;
     build(&u);
     int tx, ty;
     while (touch_tap(&tx, &ty)) {}

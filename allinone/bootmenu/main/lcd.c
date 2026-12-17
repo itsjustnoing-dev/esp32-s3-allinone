@@ -2,6 +2,7 @@
 #include "lcd.h"
 #include "topbar.h"
 #include "devtest.h"
+#include "syscfg.h"
 #include "board.h"
 #include <string.h>
 #include "driver/spi_master.h"
@@ -85,7 +86,7 @@ void lcd_init(void)
     CMD(0xC1, 0x12);
     CMD(0xC5, 0x32, 0x3C);
     CMD(0xC7, 0x91);
-    CMD(0x36, LCD_MADCTL);
+    CMD(0x36, sys_madctl(0));
     CMD(0xB1, 0x00, 0x10);
     CMD(0xB6, 0x0A, 0xA2);
     CMD(0xF6, 0x01, 0x30);
@@ -97,6 +98,7 @@ void lcd_init(void)
     vTaskDelay(pdMS_TO_TICKS(120));
     lcd_flush(); // clear to black before turning on
     CMD(0x29); // display on
+    sys_backlight();
 }
 
 uint16_t *lcd_framebuffer(void)
@@ -150,18 +152,19 @@ int lcd_rotation(void) { return rotation; }
 // 0 = normal (wide), 1 = standing tall (turned one way), 2 = standing tall (turned the other way)
 void lcd_set_rotation(int r)
 {
-    static const uint8_t madctl[3] = {LCD_MADCTL, 0x08, 0xC8};
     if (r < 0 || r > 2) r = 0;
     rotation = r;
     lcd_w = r ? SCREEN_H : SCREEN_W;
     lcd_h = r ? SCREEN_W : SCREEN_H;
-    CMD(0x36, madctl[r]);
+    CMD(0x36, sys_madctl(r));
     devtest_set_screen(fb, lcd_w, lcd_h, true);
 }
 
+extern void webui_frame(const uint16_t *fb, int w, int h) __attribute__((weak));   // common/webui.c
 void lcd_flush(void)
 {
     bool bar = topbar_overlay_begin();   // the top bar (timer / clock / music) goes on top for this picture
+    if (webui_frame) webui_frame(fb, lcd_width(), lcd_height());
     lcd_flush_rows(0, lcd_h);
     if (bar) topbar_overlay_end();
 }

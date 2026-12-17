@@ -19,7 +19,12 @@
 
 #define W 320
 #define H 240
+#ifdef RG_P4    // (our own bridge, p4/doom: the picture is in the byte order of the screen)
+#define HEX0(c) ((((c) >> 8) & 0xF800) | (((c) >> 5) & 0x07E0) | (((c) & 0xFF) >> 3))
+#define HEX(c) ((uint16_t)((HEX0(c) >> 8) | (HEX0(c) << 8)))
+#else
 #define HEX(c) ((((c) >> 8) & 0xF800) | (((c) >> 5) & 0x07E0) | (((c) & 0xFF) >> 3))
+#endif
 #define C_BG     HEX(0x0B0F17)
 #define C_BAR    HEX(0x141B27)
 #define C_CARD   HEX(0x1B2433)
@@ -403,8 +408,8 @@ static void draw(const char *heading, const char *sub, int sel, int top, int onl
 
     // help line
     rect(0, H - 22, W, 22, C_BAR);
-    text(0, H - 17, W, rg_input_touch_ready() ? "Tap a game to play   -   A play   C back"
-                                              : "Up / Down choose   -   A play   C back", C_TEXT, RG_TEXT_ALIGN_CENTER);
+    text(0, H - 17, W, rg_input_touch_ready() ? "Tap a game to play   -   A play   B back"
+                                              : "Up / Down choose   -   A play   B back", C_TEXT, RG_TEXT_ALIGN_CENTER);
     push();
 }
 
@@ -499,10 +504,15 @@ bool doom_start_screen(const char *folder, bool (*is_iwad)(const char *), const 
     free(last);
 
     const char *empty = rg_storage_ready()
+#ifdef RG_P4
+        ? "No DOOM games found.\n\nPut a WAD file in the folder roms/doom on the SD card, for example doom1.wad (free) or freedoom1.wad."
+        : "No SD card.\n\nDOOM needs an SD card in the slot of the board, with a game in the folder roms/doom (for example doom1.wad).";
+#else
         ? "No DOOM games found.\n\nPut a WAD file in the folder roms/doom on the SD card of the camera board, "
           "for example doom1.wad (free shareware) or freedoom1.wad."
         : "The SD card isn't there.\n\nIs the camera board connected (the 4 link wires + GND) "
           "and switched on in Boot Manager > Settings?";
+#endif
     bool ok = false;
     while (1)
     {

@@ -159,7 +159,7 @@ again:
     const char *word = "";
     uint16_t word_c = C_WHITE;
     float word_t = 0, flash[4] = {0}, clock = lead_in, ring[4] = {0};
-    static struct { float x, y, vx, vy, t; uint16_t c; } sp[50];
+    static EXT_RAM_BSS_ATTR struct { float x, y, vx, vy, t; uint16_t c; } sp[50];
     memset(sp, 0, sizeof(sp));
     input_event_t dir_before = EV_NONE;
     bool touched = false;

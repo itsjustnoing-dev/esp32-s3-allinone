@@ -70,7 +70,7 @@ const country_t countries[] = {
 };
 const int country_count = sizeof(countries) / sizeof(countries[0]);
 
-config_t cfg = {.country = "Belgium", .fahrenheit = false, .clock12 = false, .sound = true, .chime = true};
+config_t cfg = {.country = "Belgium", .fahrenheit = false, .clock12 = false, .sound = true, .chime = true, .lat = 50.85f, .lon = 4.35f};
 
 bool storage_init(void)
 {
@@ -117,8 +117,17 @@ void apply_timezone(void)
 {
     setenv("TZ", country_current()->tz, 1);
     tzset();
-    // the Boot Manager shows the clock too: tell it the time zone
     nvs_handle_t h;
+    if (nvs_open("wx", NVS_READWRITE, &h) == ESP_OK)        // the weather card on the home screen: which place
+    {
+        char was[60] = "", want[60];
+        size_t len = sizeof(was);
+        snprintf(want, sizeof(want), "%.2f %.2f %d %.38s", cfg.lat, cfg.lon, cfg.fahrenheit, cfg.town[0] ? cfg.town : country_current()->city);
+        nvs_get_str(h, "place", was, &len);
+        if (strcmp(was, want)) { nvs_set_str(h, "place", want); nvs_commit(h); }
+        nvs_close(h);
+    }
+    // the Boot Manager shows the clock too: tell it the time zone
     if (nvs_open("sys", NVS_READWRITE, &h) == ESP_OK)
     {
         char old[48];
@@ -141,7 +150,20 @@ void config_load(void)
     if (read_key(CONFIG_FILE, "sound", v, sizeof(v))) cfg.sound = strncasecmp(v, "off", 3) != 0;
     if (read_key(CONFIG_FILE, "chime", v, sizeof(v))) cfg.chime = strncasecmp(v, "off", 3) != 0;
     strlcpy(cfg.country, country_current()->name, sizeof(cfg.country));
+    cfg.lat = country_current()->lat;
+    cfg.lon = country_current()->lon;
+    char p[90];
+    float la, lo;
+    if (read_key(CONFIG_FILE, "town", p, sizeof(p)))        // "town: 51.05 3.72 Gent"
+    {
+        int at = 0;
+        if (sscanf(p, "%f %f %n", &la, &lo, &at) == 2 && at && p[at]) { cfg.lat = la; cfg.lon = lo; strlcpy(cfg.town, p + at, sizeof(cfg.town)); }
+    }
     apply_timezone();
+    // a WiFi written in wifi.txt (File Explorer) joins the networks the device knows
+    char ssid[33], pass[65], have[65];
+    if (wifi_file_load(ssid, sizeof(ssid), pass, sizeof(pass)) && (!wifi_known(ssid, have, sizeof(have)) || strcmp(have, pass)))
+        wifi_remember(ssid, pass);
 }
 
 void config_save(void)
@@ -150,6 +172,7 @@ void config_save(void)
     if (!f) return;
     fprintf(f, "country: %s\nunits: %s\nclock: %s\nsound: %s\nchime: %s\n", cfg.country, cfg.fahrenheit ? "F" : "C",
             cfg.clock12 ? "12h" : "24h", cfg.sound ? "on" : "off", cfg.chime ? "on" : "off");
+    if (cfg.town[0]) fprintf(f, "town: %.3f %.3f %s\n", cfg.lat, cfg.lon, cfg.town);
     fclose(f);
 }
 
@@ -163,6 +186,7 @@ bool wifi_file_load(char *ssid, int ssid_len, char *pass, int pass_len)
 
 void wifi_file_save(const char *ssid, const char *pass)
 {
+    wifi_remember(ssid, pass);
     FILE *f = fopen(WIFI_FILE, "w");
     if (!f) return;
     fprintf(f, "ssid: %s\npassword: %s\n", ssid, pass);

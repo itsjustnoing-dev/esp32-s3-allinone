@@ -413,7 +413,7 @@ static void draw_text_block(const char *text, int cx, int top, int bottom, int m
         gfx_text_big(cx - w / 2, top + (h - F_BOLD->height * 2) / 2, text, F_BOLD, color, 2);
         return;
     }
-    static char lines[8][96];
+    static EXT_RAM_BSS_ATTR char lines[8][96];
     const font_t *font = F_BOLD;
     int lh = font->height + 2;
     int n = wrap_text(text, font, max_w, lines, 8);
@@ -766,7 +766,7 @@ static menu_t options_menu(void)
             case 4: gfx_text_center(SCREEN_W / 2, y + 5, "Verder oefenen", F_NORMAL, fg); break;
             }
         }
-        gfx_text_center(SCREEN_W / 2, 220 - 16, "C of MENU: sluiten", F_SMALL, W_MUTED);
+        gfx_text_center(SCREEN_W / 2, 220 - 16, "B of #: sluiten", F_SMALL, W_MUTED);
         game_frame();
 
         input_event_t ev = game_input();
@@ -901,7 +901,7 @@ static void message(const char *line1, const char *line2)
     gfx_text(10, 3, "Flashcards", F_BOLD, W_INK, 0);
     gfx_text_center(SCREEN_W / 2, 90, line1, F_BOLD, W_INK);
     if (line2) draw_text_block(line2, SCREEN_W / 2, 112, 170, 290, W_MUTED);
-    gfx_text_center(SCREEN_W / 2, 222, "Klik of C: terug", F_SMALL, W_MUTED);
+    gfx_text_center(SCREEN_W / 2, 222, "Klik of B: terug", F_SMALL, W_MUTED);
     game_frame();
     while (1)
     {
@@ -951,7 +951,7 @@ static void draw_list(void)
         gfx_rect(310, 26, 4, 184, W_LINE);
         gfx_rect(310, bar_y, 4, bar_h, W_ACCENT);
     }
-    gfx_text_center(SCREEN_W / 2, 222, "Klik: oefenen    C: terug naar Games", F_SMALL, W_MUTED);
+    gfx_text_center(SCREEN_W / 2, 222, "Klik: oefenen    B: terug naar Games", F_SMALL, W_MUTED);
     game_frame();
 }
 

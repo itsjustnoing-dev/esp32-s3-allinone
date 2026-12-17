@@ -454,6 +454,23 @@ void game_icon(int i, int cx, int cy, uint16_t fg, uint16_t bg)
         for (int k = 0; k < 8; k++) gfx_rect(cx + 6 + k * 1, cy - 2 - (int)(6 * sinf(k * 0.9f)), 2, 2, C_WHITE);
         for (int k = 0; k < 16; k++) gfx_rect(cx - 15 + k * 2, cy + 8 - (int)(4 * sinf(k * 0.8f)), 2, 2, C_WHITE);
         break;
+    case 73: // Quick Math: plus, minus, times, equals
+        gfx_rect(cx - 13, cy - 8, 11, 3, fg); gfx_rect(cx - 9, cy - 12, 3, 11, fg);
+        gfx_rect(cx + 3, cy - 8, 11, 3, C_YELLOW);
+        gfx_line(cx - 12, cy + 4, cx - 4, cy + 12, 3, C_YELLOW); gfx_line(cx - 4, cy + 4, cx - 12, cy + 12, 3, C_YELLOW);
+        gfx_rect(cx + 3, cy + 5, 11, 3, fg); gfx_rect(cx + 3, cy + 10, 11, 3, fg);
+        break;
+    case 74: // Code Breaker: a lock with a code
+        gfx_ring(cx, cy - 6, 8, 3, fg);
+        gfx_round_rect(cx - 13, cy - 4, 26, 18, 4, C_YELLOW);
+        for (int k = 0; k < 4; k++) gfx_rect(cx - 10 + k * 5 + k / 2, cy + 3, 4, 4, HEX(0x3A2A08));
+        break;
+    case 75: // Lights Out: 9 lamps, some are on
+        for (int k = 0; k < 9; k++) gfx_round_rect(cx - 14 + k % 3 * 10, cy - 14 + k / 3 * 10, 8, 8, 2, (0x0BA >> k & 1) ? HEX(0xFFE066) : HEX(0x3A3410));
+        break;
+    case 76: // Drum Pad: 16 pads, one lights up
+        for (int k = 0; k < 16; k++) gfx_round_rect(cx - 15 + k % 4 * 8, cy - 15 + k / 4 * 8, 7, 7, 2, k == 5 ? C_WHITE : k == 10 ? C_YELLOW : k % 3 ? HEX(0xFF7AA8) : HEX(0xFFB3CC));
+        break;
     case 61: // Chill: a fish with bubbles
         gfx_circle(cx - 2, cy + 2, 9, HEX(0xFF9A3A));
         gfx_triangle(cx + 6, cy + 2, cx + 15, cy - 6, cx + 15, cy + 10, HEX(0xFF9A3A));

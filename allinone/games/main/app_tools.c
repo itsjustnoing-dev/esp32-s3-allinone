@@ -3,6 +3,11 @@
 #include "theme.h"
 #include "touch.h"
 #include "ui.h"
+#include "link.h"
+#include "syscfg.h"
+#if CONFIG_IDF_TARGET_ESP32P4
+#include "p4.h"
+#endif
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -32,14 +37,14 @@ static void header(const char *title, uint16_t col, const char *right)
 #define TODO_MAX 30
 #define TODO_LEN 44
 typedef struct { char text[TODO_LEN]; bool done; } todo_t;
-static todo_t todo[TODO_MAX];
+static EXT_RAM_BSS_ATTR todo_t todo[TODO_MAX];
 static int todo_n;
 
 static void todo_load(void)
 {
     todo_n = 0;
     nvs_handle_t h;
-    static char buf[TODO_MAX * (TODO_LEN + 2) + 4];
+    static EXT_RAM_BSS_ATTR char buf[TODO_MAX * (TODO_LEN + 2) + 4];
     size_t len = sizeof(buf);
     if (nvs_open("todo", NVS_READONLY, &h) != ESP_OK) return;
     if (nvs_get_str(h, "list", buf, &len) != ESP_OK) buf[0] = 0;
@@ -61,7 +66,7 @@ static void todo_load(void)
 
 static void todo_save(void)
 {
-    static char buf[TODO_MAX * (TODO_LEN + 2) + 4];
+    static EXT_RAM_BSS_ATTR char buf[TODO_MAX * (TODO_LEN + 2) + 4];
     buf[0] = 0;
     for (int i = 0; i < todo_n; i++)
     {
@@ -109,7 +114,7 @@ void app_todo(void)
         if (!todo_n)
         {
             gfx_text_center(SCREEN_W / 2, 90, "Nothing to do!", F_BOLD, th.bright);
-            gfx_text_center(SCREEN_W / 2, 114, "Tap + Add (or MENU) to write something.", F_SMALL, th.muted);
+            gfx_text_center(SCREEN_W / 2, 114, "Tap + Add (or #) to write something.", F_SMALL, th.muted);
         }
         for (int k = 0; k < ROWS && top + k < todo_n; k++)
         {
@@ -209,7 +214,7 @@ static void fmt_num(char *o, int n, double v)
 
 void app_convert(void)
 {
-    static ui_t u;
+    static EXT_RAM_BSS_ATTR ui_t u;
     static const char *const keys[16] = {"7", "8", "9", "C", "4", "5", "6", "<", "1", "2", "3", "-", "0", ".", "unit", "kind"};
     int cat = score_load("cv_cat", 0), from = 0;
     if (cat < 0 || cat >= CAT_N) cat = 0;
@@ -294,10 +299,22 @@ void app_light(void)
     int mode = 0, level = 4;   // brightness 1..4
     int64_t t0 = millis();
     int tx, ty;
+    // what makes the light: the screen, the white light of the camera board, or both (D, or the buttons at the bottom)
+    static const char *const SRC[3] = {"Screen", "Camera light", "Both"};
+    bool cam = link_ping(NULL), on = true, lit = false, changed = true;
+    int src = cam ? score_load("light_src", 0) : 0;
+    if (src < 0 || src > 2) src = 0;
     while (touch_tap(&tx, &ty)) {}
-    int64_t hint_until = millis() + 2500;
+    int64_t hint_until = millis() + 4000;
     while (1)
     {
+        if (changed)                                        // a lamp needs the full light of the screen
+        {
+            changed = false;
+#if CONFIG_IDF_TARGET_ESP32P4
+            if (src == 1) sys_backlight(); else p4_backlight(100);
+#endif
+        }
         int64_t t = millis() - t0;
         unsigned rgb = 0xFFFFFF;
         switch (mode)
@@ -333,25 +350,59 @@ void app_light(void)
         }
         }
         int r = (rgb >> 16 & 255) * level / 4, g = (rgb >> 8 & 255) * level / 4, b = (rgb & 255) * level / 4;
-        gfx_clear(RGB(r, g, b));
-        if (millis() < hint_until)
+        // the camera's light can only be white: on, off, strobe and SOS
+        bool want = src > 0 && on && (mode < 5 || rgb);
+        if (want != lit && link_cam_set(LKC_FLASH, want ? 2 : 0)) lit = want;
+        if (src == 1)
         {
-            gfx_round_rect(30, 190, 260, 40, 12, HEX(0x202020));
-            char s[48];
-            snprintf(s, sizeof(s), "%s   brightness %d/4", NAMES[mode], level);
-            gfx_text_center(SCREEN_W / 2, 194, s, F_BOLD_S, HEX(0xFFFFFF));
-            gfx_text_center(SCREEN_W / 2, 212, "< > or tap: light   up/down: bright   C: back", F_SMALL, HEX(0xB0B0B0));
+            // the screen stays dark: one big switch
+            gfx_clear(HEX(0x0A0C10));
+            gfx_circle(160, 92, 62, lit ? HEX(0x6A5A20) : HEX(0x181C24));
+            gfx_circle(160, 92, 50, lit ? HEX(0xFFE27A) : HEX(0x2A303A));
+            gfx_round_rect(154, 62, 12, 34, 6, lit ? HEX(0x3A3010) : HEX(0x8A93A0));
+            gfx_text_center(160, 162, on ? (mode > 4 ? NAMES[mode] : "The light is ON") : "The light is off", F_BOLD, on ? HEX(0xFFE27A) : HEX(0xA0A8B4));
+        }
+        else gfx_clear(on ? RGB(r, g, b) : 0);
+        if (src == 1 || !on || millis() < hint_until)
+        {
+            gfx_round_rect(6, 184, 308, 52, 12, HEX(0x202020));
+            char s[64];
+            if (src == 1) snprintf(s, sizeof(s), "A or tap: on / off    < >: lamp, strobe, SOS");
+            else snprintf(s, sizeof(s), "%s  (< > or tap)   %d/4  (up / down)", NAMES[mode], level);
+            gfx_text_center(SCREEN_W / 2, 187, s, F_SMALL, HEX(0xFFFFFF));
+            if (cam) for (int i = 0; i < 3; i++)
+            {
+                gfx_round_rect(12 + i * 100, 206, 96, 26, 10, i == src ? HEX(0xFFC83D) : HEX(0x3A3F48));
+                gfx_text_center(60 + i * 100, 211, SRC[i], F_BOLD_S, i == src ? 0 : HEX(0xFFFFFF));
+            }
+            else gfx_text_center(SCREEN_W / 2, 211, "(the camera board isn't connected: only the screen)", F_SMALL, HEX(0x909090));
         }
         lcd_flush();
         input_event_t ev = tool_input();
         bool shown = false;
+        int pick = ev == EV_OPTION && cam ? (src + 1) % 3 : -1;
+        bool tap = touch_tap(&tx, &ty), bar = src == 1 || !on || millis() < hint_until;
+        if (tap && cam && bar && ty >= 200) { pick = (tx - 10) / 100; tap = false; if (pick > 2) pick = 2; }
+        else if (tap && !bar && ty >= 184) { tap = false; shown = true; }        // (first show the buttons)
+        if (pick >= 0) { src = pick; score_save("light_src", src); changed = shown = on = true; if (src == 1 && mode < 5) mode = 0; }
+        if (src == 1)
+        {
+            if (ev == EV_SELECT || tap) { on = !on; ev = EV_NONE; tap = false; }
+            if (ev == EV_RIGHT) { mode = mode < 5 ? 5 : mode == 5 ? 6 : 0; t0 = millis(); ev = EV_NONE; }
+            if (ev == EV_LEFT) { mode = mode < 5 ? 6 : mode == 6 ? 5 : 0; t0 = millis(); ev = EV_NONE; }
+        }
         if (ev == EV_RIGHT || ev == EV_SELECT) { mode = (mode + 1) % N; shown = true; }
         if (ev == EV_LEFT) { mode = (mode + N - 1) % N; shown = true; }
         if (ev == EV_UP && level < 4) { level++; shown = true; }
         if (ev == EV_DOWN && level > 1) { level--; shown = true; }
-        if (ev == EV_STOP) return;
-        if (touch_tap(&tx, &ty)) { mode = (mode + 1) % N; shown = true; }
-        if (shown) { hint_until = millis() + 1500; t0 = millis(); }
+        if (ev == EV_STOP)
+        {
+            if (lit) link_cam_set(LKC_FLASH, 0);
+            sys_backlight();
+            return;
+        }
+        if (tap) { mode = (mode + 1) % N; shown = true; }
+        if (shown) { hint_until = millis() + 2500; t0 = millis(); }
         vTaskDelay(pdMS_TO_TICKS(mode == 5 ? 5 : 20));
     }
 }
@@ -453,8 +504,8 @@ static void morse_key(void)
         }
         if (!down && text[0] && text[strlen(text) - 1] != ' ' && now - up_at > DOT_MS * 10 && strlen(text) < 38) strcat(text, " ");
         gfx_clear(th.bg);
-        header("MORSE: KEY IT IN", HEX(0xFFB454), "C = back");
-        gfx_text_center(SCREEN_W / 2, 40, "Hold click, B or the screen: short = dot, long = dash", F_SMALL, th.muted);
+        header("MORSE: KEY IT IN", HEX(0xFFB454), "B = back");
+        gfx_text_center(SCREEN_W / 2, 40, "Hold click, A or the screen: short = dot, long = dash", F_SMALL, th.muted);
         gfx_round_rect(10, 64, SCREEN_W - 20, 50, 10, th.card);
         gfx_text(20, 78, text[0] ? text : "...", F_BOLD, th.bright, SCREEN_W - 40);
         gfx_text_center(SCREEN_W / 2, 126, code, F_BOLD, HEX(0xFFB454));
@@ -580,7 +631,7 @@ void app_metronome(void)
         gfx_text(232, 84, "left / right", F_SMALL, th.dim, 0);
         gfx_round_rect(232, 206, 82, 28, 9, th.card2);
         gfx_text_center(273, 212, "Tap tempo", F_BOLD_S, th.bright);
-        gfx_text(8, 214, "MODE = tap tempo", F_SMALL, th.dim, 0);
+        gfx_text(8, 214, "D = tap tempo", F_SMALL, th.dim, 0);
         lcd_flush();
 
         input_event_t ev = tool_input();

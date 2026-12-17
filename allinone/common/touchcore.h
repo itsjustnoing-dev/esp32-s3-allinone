@@ -12,7 +12,14 @@
 #include <stdlib.h>
 #include <math.h>
 
+#include "syscfg.h"
+
 typedef int (*tc_read_fn)(uint8_t cmd);
+
+// The setup is saved for the screen as it was made; SYS_FLIP turns the picture half around, and the taps with it.
+// (its own inverse: the setup screen uses it too)
+static inline void tc_flip(int *x, int *y) { if (sys_on(SYS_FLIP)) { *x = 319 - *x; *y = 239 - *y; } }
+
 
 static int tc_cmp(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
 

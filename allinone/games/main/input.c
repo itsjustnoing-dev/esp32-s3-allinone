@@ -8,6 +8,7 @@
 #include "lcd.h"
 #include "syscfg.h"
 #include "board.h"
+#include "pad.h"
 #include "esp_adc/adc_oneshot.h"
 #include "esp_timer.h"
 #include <stdbool.h>
@@ -36,7 +37,7 @@ static int pin_level(gpio_num_t p)
 #ifdef PIN_BTN_A
     if ((p == PIN_BTN_A || p == PIN_BTN_B || p == PIN_BTN_START || p == PIN_BTN_SELECT) && !sys_on(SYS_BTNS)) return 1;
 #endif
-    return gpio_get_level(p);
+    return pad_level(p);
 }
 static esp_err_t joy_read(adc_oneshot_unit_handle_t a, adc_channel_t ch, int *v)
 {
@@ -44,7 +45,7 @@ static esp_err_t joy_read(adc_oneshot_unit_handle_t a, adc_channel_t ch, int *v)
     if (ch == JOY_ADC_Y && (test_keys & (TB_UP | TB_DOWN))) { *v = (test_keys & TB_UP) ? 0 : 4095; return ESP_OK; }
     if (ch == JOY_ADC_X && (test_keys & (TB_LEFT | TB_RIGHT))) { *v = (test_keys & TB_LEFT) ? 4095 : 0; return ESP_OK; }
     if (!sys_on(SYS_JOY)) { *v = 2048; return ESP_OK; }
-    esp_err_t e = adc_oneshot_read(a, ch, v);
+    esp_err_t e = sys_joy_read(a, ch, v);
     if (e == ESP_OK) *v = sys_joy_guard(ch == JOY_ADC_Y, *v);   // (no joystick connected = the middle)
     return e;
 }
@@ -65,20 +66,20 @@ void input_init(void)
         sys_joy_pull(false);
         for (int i = 0; i < 16; i++)
         {
-            v = 2048; adc_oneshot_read(adc, JOY_ADC_X, &v); sx += v;
-            v = 2048; adc_oneshot_read(adc, JOY_ADC_Y, &v); sy += v;
+            v = 2048; sys_joy_read(adc, JOY_ADC_X, &v); sx += v;
+            v = 2048; sys_joy_read(adc, JOY_ADC_Y, &v); sy += v;
         }
         sx /= 16; sy /= 16;
         if (lx < 3000 && ly < 3000 && sx > 1500 && sx < 2600 && sy > 1500 && sy < 2600) { joy_cx = sx; joy_cy = sy; sys_joy_seen(); }   // (not held at the start)
     }
 
     gpio_config_t io = {
-        .pin_bit_mask = (1ULL << PIN_JOY_SW) | (1ULL << PIN_BTN_STOP) | (1ULL << PIN_BTN_A) |
-                        (1ULL << PIN_BTN_B) | (1ULL << PIN_BTN_START) | (1ULL << PIN_BTN_SELECT),
+        .pin_bit_mask = PAD_GPIO_MASK,
         .mode = GPIO_MODE_INPUT,
         .pull_up_en = GPIO_PULLUP_ENABLE,
     };
     gpio_config(&io);
+    pad_init();
 }
 
 // The stick: pushed = more than ON away from where it rests, let go = back within OFF (no flicker), and a new
@@ -161,19 +162,20 @@ static void test_poll(void)
         screen_set = true;
         devtest_set_screen(lcd_framebuffer(), 320, 240, true);
     }
-    test_keys = devtest_keys();
-    uint32_t real = 0;
-    if (gpio_get_level(PIN_BTN_STOP) == 0) real |= TB_STOP;
-    if (gpio_get_level(PIN_JOY_SW) == 0) real |= TB_CLICK;
-    if (gpio_get_level(PIN_BTN_A) == 0) real |= TB_A;
-    if (gpio_get_level(PIN_BTN_B) == 0) real |= TB_B;
-    if (gpio_get_level(PIN_BTN_START) == 0) real |= TB_START;
-    if (gpio_get_level(PIN_BTN_SELECT) == 0) real |= TB_SELECT;
+    uint32_t pad = pad_buttons();
+    test_keys = devtest_keys() | pad;
+    uint32_t real = pad_raw();
+    if (pad_level(PIN_BTN_STOP) == 0) real |= TB_STOP;
+    if (pad_level(PIN_JOY_SW) == 0) real |= TB_CLICK;
+    if (pad_level(PIN_BTN_A) == 0) real |= TB_A;
+    if (pad_level(PIN_BTN_B) == 0) real |= TB_B;
+    if (pad_level(PIN_BTN_START) == 0) real |= TB_START;
+    if (pad_level(PIN_BTN_SELECT) == 0) real |= TB_SELECT;
     int x = 2048, y = 2048;
     if (sys_on(SYS_JOY))
     {
-        adc_oneshot_read(adc, JOY_ADC_X, &x);
-        adc_oneshot_read(adc, JOY_ADC_Y, &y);
+        sys_joy_read(adc, JOY_ADC_X, &x);
+        sys_joy_read(adc, JOY_ADC_Y, &y);
         x = sys_joy_guard(false, x); y = sys_joy_guard(true, y);
     }
     if (y < 1000) real |= TB_UP;
@@ -191,6 +193,7 @@ input_event_t input_poll(void) { return (input_event_t)topbar_filter(input_poll_
 static input_event_t input_poll_inner(void)
 {
     test_poll();
+    if (pad_home()) return EV_EXIT;          // # held: straight to the home screen
     int64_t now = esp_timer_get_time() / 1000;
     bool stop = pin_level(PIN_BTN_STOP) == 0;
     bool sw = pin_level(PIN_JOY_SW) == 0;
@@ -314,6 +317,8 @@ bool input_btn(int b)
     const gpio_num_t pins[6] = {PIN_BTN_STOP, PIN_BTN_A, PIN_BTN_B, PIN_BTN_START, PIN_BTN_SELECT, PIN_JOY_SW};
     return b >= 0 && b < 6 && pin_level(pins[b]) == 0;
 }
+
+bool input_pin(gpio_num_t p) { return pin_level(p) == 0; }
 
 bool input_click_held(void)
 {

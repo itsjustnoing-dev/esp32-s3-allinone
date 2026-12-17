@@ -12,7 +12,7 @@
 #define BY 8
 static int8_t b[64];               // 0 empty, 1 dark (you / player 1), 2 light (CPU / player 2)
 static int turn, cur = 27, mode = OPP_MEDIUM;
-static int8_t undo_b[64][64];
+static EXT_RAM_BSS_ATTR int8_t undo_b[64][64];
 static int8_t undo_turn[64];
 static int undo_n;
 static const int8_t DIRS[8][2] = {{-1, -1}, {-1, 0}, {-1, 1}, {0, -1}, {0, 1}, {1, -1}, {1, 0}, {1, 1}};
@@ -162,7 +162,7 @@ static void draw(const char *msg)
     gfx_text(px + 30, turn == 1 ? 50 : 80, t, F_BOLD, C_YELLOW, 0);
     if (msg) gfx_text(px - 2, 116, msg, F_BOLD_S, C_ORANGE, 82);
     gfx_text(px - 2, 180, "click: place", F_SMALL, C_DIM, 0);
-    gfx_text(px - 2, 194, "C: undo", F_SMALL, C_DIM, 0);
+    gfx_text(px - 2, 194, "B: undo", F_SMALL, C_DIM, 0);
     gfx_text(px - 2, 208, "hold: menu", F_SMALL, C_DIM, 0);
     game_frame();
 }

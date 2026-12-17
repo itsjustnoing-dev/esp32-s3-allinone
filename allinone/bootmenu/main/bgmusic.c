@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <math.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -27,7 +28,7 @@ static SemaphoreHandle_t lock;          // the speaker: music and beeps take tur
 static volatile bool active, paused;
 static volatile int beeps;
 static char path[256], title[64];
-static int32_t kind, start_ms, vol = 60;
+static int32_t kind, start_ms;
 static volatile uint64_t pos_frames;
 static volatile int rate;
 
@@ -92,6 +93,30 @@ void topbar_beep(void)
     xSemaphoreGive(lock);
 }
 
+// a soft "bip": how loud is it now? (the volume slider)
+void bgm_blip(void)
+{
+    if (lent || active || !sys_on(SYS_SOUND)) return;
+    if (!lock || xSemaphoreTake(lock, pdMS_TO_TICKS(50)) != pdTRUE) return;
+    if (speaker(44100))
+    {
+        static int16_t b[441 * 2];
+        float g = sys_volume_gain();
+        for (int k = 0; k < 6; k++)
+        {
+            for (int i = 0; i < 441; i++)
+            {
+                int n = k * 441 + i;
+                float env = n < 300 ? n / 300.0f : 1 - (n - 300) / 2346.0f;
+                b[i * 2] = b[i * 2 + 1] = (int16_t)(sinf(n * 6.2832f * 880 / 44100) * env * env * 14000 * g);
+            }
+            size_t w;
+            i2s_channel_write(tx, b, sizeof(b), &w, portMAX_DELAY);
+        }
+    }
+    xSemaphoreGive(lock);
+}
+
 static void save(bool on)
 {
     nvs_handle_t h;
@@ -120,7 +145,7 @@ static void music_task(void *arg)
     rate = info.sample_rate;
     if (start_ms) pos_frames = decoder_seek_ms((uint32_t)start_ms);
     int f = (rate == 22050 || rate == 11025) ? 44100 / rate : 1;   // the speaker stays at 44.1 kHz (no pops)
-    int q15 = vol * vol * 32768 / 10000;
+    int q15 = 32768;
     int16_t last[2] = {0, 0};
     int16_t out_last = 0;      // the last sample sent: pausing slides down from it (no pop)
     bool fade_in = true;
@@ -158,6 +183,7 @@ static void music_task(void *arg)
             break;
         }
         pos_frames += n;
+        q15 = (int)(32768 * sys_volume_gain());   // (the volume can change while it plays)
         for (int i = 0; i < n; i++)   // volume, both sides together (the device has one speaker)
         {
             int m = ((buf[i * 2] + buf[i * 2 + 1]) / 2 * q15) >> 15;
@@ -211,7 +237,6 @@ bool bgm_resume(void)
     if (nvs_get_str(h, "title", title, &l2) != ESP_OK) title[0] = 0;
     nvs_get_i32(h, "kind", &kind);
     nvs_get_i32(h, "ms", &start_ms);
-    nvs_get_i32(h, "vol", &vol);
     nvs_close(h);
     if (!ok) { topbar_music(NULL); return false; }
     active = true;

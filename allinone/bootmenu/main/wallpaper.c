@@ -374,10 +374,9 @@ void wp_shade(int x, int y, int w, int h, int k256)
         }
 }
 
-// text with a soft shadow (dark, or white in Light mode) so it can be read on any wallpaper
+// text over the wallpaper: clean letters, no shadow (the places with text have a darker strip of glass behind them)
 void wp_text_center(int cx, int y, const char *t, const font_t *f, uint16_t c)
 {
-    gfx_text_center(cx + 1, y + 1, t, f, th.light ? HEX(0xFFFFFF) : HEX(0x000000));
     gfx_text_center(cx, y, t, f, c);
 }
 
@@ -446,8 +445,8 @@ void wp_picker(uint16_t accent)
         if (sel == WP_PHOTO) snprintf(t, sizeof(t), "< Photo %d of %d >", pn ? pi + 1 : 0, pn);
         else snprintf(t, sizeof(t), "<  %s  >", NAMES[sel]);
         wp_text_center(W / 2, H - 58, t, F_BOLD, accent);
-        const char *hint = sel == WP_PHOTO ? (pn ? "up/down: other photo   click: set   C: back" : "Put JPG photos in /sd/wallpapers")
-                         : sel == WP_CLASSIC ? "click: set   C: back" : "MODE: new colors   click: set   C: back";
+        const char *hint = sel == WP_PHOTO ? (pn ? "up/down: other photo   click: set   B: back" : "Put JPG photos in /sd/wallpapers")
+                         : sel == WP_CLASSIC ? "click: set   B: back" : "D: new colors   click: set   B: back";
         wp_text_center(W / 2, H - 36, hint, F_SMALL, HEX(0xFFFFFF));
         // little dots: which style
         for (int i = 0; i < WP_STYLES; i++) gfx_circle(W / 2 - (WP_STYLES - 1) * 6 + i * 12, H - 16, i == sel ? 4 : 2, i == sel ? accent : HEX(0xC0C0C0));

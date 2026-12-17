@@ -2,6 +2,8 @@
 #include "theme.h"
 #include "topbar.h"
 #include "syscfg.h"
+#include "board.h"
+#include "pad.h"
 #include "lcd.h"
 #include "gfx.h"
 #undef SCREEN_W
@@ -202,6 +204,33 @@ static bool pill_begin(void)
     if (!fb || !saved) return false;
     int mode = sys_get(SYS_TOPBAR);
     bool banner = alarm_on;
+    int bright = banner ? -1 : pad_bright_show(), loud = banner || bright >= 0 ? -1 : pad_volume_show();
+    if (bright >= 0 || loud >= 0)   // the * key: how bright the screen is now, or how loud
+    {
+        int w = 150, x = (SCREEN_W - w) / 2, rows = 26;
+        saved_x0 = x; saved_x1 = x + w; saved_rows = rows;
+        for (int y = 0; y < rows; y++) memcpy(saved + y * SCREEN_W + x, fb + y * SCREEN_W + x, w * 2);
+        uint16_t sun = HEX(0xFFC83D);
+        gfx_round_rect(x, 1, w, 24, 12, th.light ? HEX(0xFFFFFF) : HEX(0x101826));
+        if (loud >= 0)
+        {
+            sun = th.accent;
+            gfx_rect(x + 9, 10, 4, 6, sun);
+            gfx_triangle(x + 12, 13, x + 18, 6, x + 18, 20, sun);
+            if (loud > 0) gfx_arc(x + 16, 13, 7, 2, 50, 130, sun);
+            else gfx_line(x + 21, 9, x + 26, 17, 2, HEX(0xFF5C5C));
+            bright = loud;
+        }
+        else gfx_circle(x + 16, 13, 4, sun);
+        for (int i = 0; i < 8 && loud < 0; i++)
+        {
+            static const int8_t d[8][2] = {{7, 0}, {5, 5}, {0, 7}, {-5, 5}, {-7, 0}, {-5, -5}, {0, -7}, {5, -5}};
+            gfx_rect(x + 15 + d[i][0], 12 + d[i][1], 2, 2, sun);
+        }
+        gfx_round_rect(x + 32, 10, 104, 6, 3, th.light ? HEX(0xD8DCE2) : HEX(0x2A3446));
+        gfx_round_rect(x + 32, 10, 4 + bright, 6, 3, sun);
+        return true;
+    }
     int64_t left = topbar_timer_left_ms(), sw = topbar_stopwatch_ms();
     bool clock_ok = time(NULL) > 1700000000;
     if (!banner && (suppressed || mode == 2 || (mode == 0 && left < 0 && sw < 0 && !music[0]) || (mode == 1 && (!clock_ok || no_clock) && left < 0 && sw < 0 && !music[0])))

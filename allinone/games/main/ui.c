@@ -1,4 +1,6 @@
 #include "theme.h"   // the pop-ups follow Dark / Light + accent
+#include "pad.h"
+#include "esp_timer.h"
 #include "ui.h"
 #include <stdlib.h>
 #include <stdio.h>
@@ -97,7 +99,7 @@ static void panel_box(int x, int y, int w, int h) { gfx_popup(x, y, w, h, th.acc
 
 int ui_ask(const char *q, const char *q2, const char **answers, int n)
 {
-    static ui_t u;
+    static EXT_RAM_BSS_ATTR ui_t u;
     static uint16_t *back;
     if (!back) back = heap_caps_malloc(SCREEN_W * SCREEN_H * 2, MALLOC_CAP_SPIRAM);
     if (back) memcpy(back, lcd_framebuffer(), SCREEN_W * SCREEN_H * 2);
@@ -171,7 +173,7 @@ static const int KB_W[6] = {40, 42, 36, 108, 44, 48};
 
 bool ui_type(const char *title, char *buf, int max)
 {
-    static ui_t u;
+    static EXT_RAM_BSS_ATTR ui_t u;
     const int KY = 98, KH = 28, KP = 31;
     ui_clear(&u);
     for (int r = 0; r < 3; r++)
@@ -182,7 +184,7 @@ bool ui_type(const char *title, char *buf, int max)
     bool shift = len == 0 && !ui_type_math;   // the first letter is a capital (not in formulas)
     bool focus = !touch_enabled();
     int tx, ty;
-    int64_t blink = 0;
+    int64_t blink = 0, t9_at = 0;
     while (touch_tap(&tx, &ty)) {}
     while (1)
     {
@@ -231,7 +233,22 @@ bool ui_type(const char *title, char *buf, int max)
         lcd_flush();
 
         int act = -1;
+        pad_typing();                                       // the keypad: like an old phone (2 2 = b), * = capitals, # = OK
         input_event_t ev = input_poll();
+        int pk = pad_char();
+        if (ev == EV_SELECT && !focus) ev = EV_SELECT_LONG; // no key marked: A = OK
+        if (pk == '*') act = KB_SHIFT;
+        if (pk >= '0' && pk <= '9')
+        {
+            bool again;
+            char c = pad_t9(pk, shift && page != 1, &again);
+            if (page == 1) { c = pk; again = false; }
+            if (again && len) buf[--len] = 0;
+            if (len + 1 < max && (len || c != ' ')) { buf[len++] = c; buf[len] = 0; t9_at = esp_timer_get_time(); }
+            SFX_MOVE();
+            focus = false;
+        }
+        if (t9_at && esp_timer_get_time() - t9_at > 1000000) { t9_at = 0; shift = false; }   // (the same key can still change the letter until then)
         if (ev == EV_EXIT) exit_to_bootmenu();
         if (ev >= EV_UP && ev <= EV_RIGHT) { if (ui_nav(&u, ev)) SFX_MOVE(); focus = true; }
         else if (ev == EV_SELECT) { act = ui_focus_id(&u); focus = true; }

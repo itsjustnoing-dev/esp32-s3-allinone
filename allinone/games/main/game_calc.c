@@ -2,6 +2,7 @@
 #include "games.h"
 #include "touch.h"
 #include "ui.h"
+#include "pad.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -85,7 +86,7 @@ static void press(const char *k)
 
 void app_calc(void)
 {
-    static ui_t u;
+    static EXT_RAM_BSS_ATTR ui_t u;
     ui_clear(&u);
     for (int r = 0; r < 5; r++)
         for (int c = 0; c < 4; c++) ui_add(&u, 8 + c * 77, 74 + r * 33, 72, 29, r * 4 + c);
@@ -97,6 +98,7 @@ void app_calc(void)
         gfx_clear(C_BG);
         gfx_round_rect(8, 6, SCREEN_W - 16, 60, 10, HEX(0x0D1B2A));
         gfx_text(16, 10, "CALCULATOR", F_BOLD_S, C_DIM, 0);
+        if (HAVE_PAD && !line2[0]) { const char *h = "C: + - x /   D: clear"; gfx_text(SCREEN_W - 18 - gfx_text_width(h, F_SMALL), 10, h, F_SMALL, C_DIM, 0); }
         gfx_text(SCREEN_W - 18 - gfx_text_width(line2, F_SMALL), 10, line2, F_SMALL, C_MUTED, 0);
         int w = gfx_text_width(entry, F_BOLD);
         if (w * 2 < SCREEN_W - 40) gfx_text_big(SCREEN_W - 18 - w * 2, 26, entry, F_BOLD, error ? C_RED : C_WHITE, 2);
@@ -113,8 +115,25 @@ void app_calc(void)
         }
         ui_focus_frame(&u, C_YELLOW);
         lcd_flush();
+        pad_typing();                              // the keypad: digits, * = dot, C = + - x /, A or # = equals, D = clear
         input_event_t ev = input_poll();
-        int act = -1;
+        int act = -1, pk = pad_char();
+        static int64_t a_at, c_at;
+        if (pad_keys() & PAD_KEY_C) c_at = millis();
+        if (pk == 'A') { a_at = millis(); SFX_MOVE(); press("="); }
+        if (ev == EV_SELECT && millis() - a_at < 300) ev = EV_NONE;       // (A also says "select")
+        if (pk >= '0' && pk <= '9') { char d[2] = {pk, 0}; SFX_MOVE(); press(d); }
+        if (pk == '*') { SFX_MOVE(); press("."); }
+        if (pk == 'C' && !error)
+        {
+            static const char OPS[] = "+-x/+";
+            SFX_MOVE();
+            if (op && fresh) { op = strchr(OPS, op)[1]; snprintf(line2, sizeof(line2), "%.8g %c", acc, op); }   // again: the next one
+            else press("+");
+        }
+        if (HAVE_PAD && ev == EV_OPTION) { ev = EV_NONE; press("C"); }
+        if (HAVE_PAD && ev == EV_SELECT_LONG) ev = EV_OPTION;
+        if (HAVE_PAD && ev == EV_STOP && millis() - c_at < 250) ev = EV_NONE;
         if (ev == EV_EXIT) exit_to_bootmenu();
         if (ev >= EV_UP && ev <= EV_RIGHT) { if (ui_nav(&u, ev)) SFX_MOVE(); }
         else if (ev == EV_SELECT) act = ui_focus_id(&u);

@@ -1,10 +1,11 @@
-// The three main pages. Each one has a WiFi version and a "no WiFi" version
-// (then only the DHT11 works and a "click here" link leads to the WiFi screen).
+// The five pages: now, the next hours, the week, wind + air, sun + moon. Everything comes over WiFi (Open-Meteo),
+// so without WiFi there is one page that leads to the WiFi list.
 #include "station.h"
 #include "syscfg.h"
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <math.h>
 
 static const char *DAYS[7] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
 static const char *MONTHS[12] = {"January", "February", "March", "April", "May", "June", "July",
@@ -32,17 +33,12 @@ static bool local_time(struct tm *out)
     return true;
 }
 
-static void fmt_clock(char *out, int len, const struct tm *tm)
-{
-    if (cfg.clock12) snprintf(out, len, "%d:%02d %s", tm->tm_hour % 12 ? tm->tm_hour % 12 : 12, tm->tm_min, tm->tm_hour < 12 ? "AM" : "PM");
-    else snprintf(out, len, "%02d:%02d", tm->tm_hour, tm->tm_min);
-}
 
 static void dots(int page)
 {
     for (int i = 0; i < PAGE_COUNT; i++)
     {
-        int x = SCREEN_W / 2 + (i - 1) * 14;
+        int x = SCREEN_W / 2 + (i * 2 - (PAGE_COUNT - 1)) * 7;
         if (i == page) gfx_round_rect(x - 5, 233, 10, 5, 2, C_ACCENT);
         else gfx_circle(x, 235, 2, C_DIM);
     }
@@ -108,9 +104,6 @@ static void big_clock(int y, const struct tm *tm)
     }
 }
 
-// Room values from the DHT11. Returns false when there is nothing to show.
-static bool room(float *t, float *h) { return dht_get(t, h); }
-
 // One centred line that never runs off the screen (too long = starts at the left and gets "...")
 static void fun_line(int y, const char *text, uint16_t c)
 {
@@ -167,19 +160,12 @@ void wifi_link(int y)
     gfx_text(x + wa, ty, b, F_NORMAL, C_TEXT, 0);
 }
 
-static void dht_problem(int y)
-{
-    gfx_text_center(SCREEN_W / 2, y, dht_missing() ? "DHT11 not found" : "Reading the DHT11...", F_BOLD, C_ORANGE);
-    if (dht_missing()) gfx_text_center(SCREEN_W / 2, y + 22, "Check the data wire on " TXT_DHT_PIN, F_SMALL, C_MUTED);
-    else draw_spinner(SCREEN_W / 2, y + 32, 8, C_ORANGE);
-}
-
 static void weather_waiting(int cx, int y, const char *what)
 {
     if (weather_failed() && !weather_busy())
     {
         gfx_text_center(cx, y, "The clouds aren't answering", F_BOLD, C_ORANGE);
-        gfx_text_center(cx, y + 22, "Press MODE to try again", F_SMALL, C_MUTED);
+        gfx_text_center(cx, y + 22, "Press D to try again", F_SMALL, C_MUTED);
     }
     else
     {
@@ -188,270 +174,295 @@ static void weather_waiting(int cx, int y, const char *what)
     }
 }
 
+static const char *place(void) { return cfg.town[0] ? cfg.town : country_current()->city; }
+
+static void hhmm(char *out, int len, int min)
+{
+    if (min < 0) { snprintf(out, len, "--"); return; }
+    if (cfg.clock12) snprintf(out, len, "%d:%02d %s", min / 60 % 12 ? min / 60 % 12 : 12, min % 60, min < 720 ? "am" : "pm");
+    else snprintf(out, len, "%02d:%02d", min / 60, min % 60);
+}
+
+static uint16_t temp_color(float c)
+{
+    return c < 0 ? HEX(0x7FB2FF) : c < 10 ? HEX(0x5FD0F0) : c < 18 ? HEX(0x55DB9A) : c < 25 ? HEX(0xFFD45A) : c < 32 ? HEX(0xFFA040) : HEX(0xFF6868);
+}
+
+// no WiFi: the same page everywhere
+static bool offline(int page)
+{
+    if (net_connected()) return false;
+    struct tm tm;
+    draw_header("WEATHER", C_ACCENT);
+    big_clock(34, local_time(&tm) ? &tm : NULL);
+    gfx_text_center(SCREEN_W / 2, 112, "The weather comes over WiFi", F_BOLD, C_WHITE);
+    gfx_text_center(SCREEN_W / 2, 134, "Connect once, then it goes by itself", F_SMALL, C_MUTED);
+    wifi_link(158);
+    fun_line(216, fun_offline(FUN_SLOT() + page), C_DIM);
+    dots(page);
+    return true;
+}
+
 // ---------------------------------------------------------------- page 1: clock + weather now
 
-static void page_now(void)
+static void page_now(const weather_t *w)
 {
-    draw_header("WEATHER STATION", C_ACCENT);
     struct tm tm;
-    weather_t w;
-    weather_get(&w);
-    float rt, rh;
-    if (!net_connected())
-    {
-        // no WiFi: just the room
-        draw_thermo(20, 34, C_TEXT, C_BG);
-        gfx_text(38, 36, "ROOM  (DHT11)", F_BOLD_S, C_MUTED, 0);
-        if (room(&rt, &rh))
-        {
-            char t[16], h[24];
-            fmt_temp(t, sizeof(t), rt, false, true);
-            int tw = gfx_text_width(t, F_BOLD) * 3;
-            gfx_text_big((SCREEN_W - tw) / 2 - 8, 52, t, F_BOLD, C_WHITE, 3);
-            gfx_text((SCREEN_W + tw) / 2 - 4, 56, cfg.fahrenheit ? "F" : "C", F_BOLD, C_MUTED, 0);
-            snprintf(h, sizeof(h), "Humidity %d%%", (int)(rh + 0.5f));
-            int hw = gfx_text_width(h, F_BOLD);
-            draw_drop((SCREEN_W - hw) / 2 - 12, 112, 5, C_BLUE);
-            gfx_text((SCREEN_W - hw) / 2, 104, h, F_BOLD, C_BLUE, 0);
-            fun_line(128, fun_room(rt, rh, FUN_SLOT()), C_YELLOW);
-        }
-        else
-            dht_problem(70);
-        wifi_link(160);
-        fun_line(217, fun_offline(FUN_SLOT()), C_DIM);
-        dots(0);
-        return;
-    }
-
+    char line[80], t[16];
+    draw_header("WEATHER STATION", C_ACCENT);
     bool have_time = local_time(&tm);
-    big_clock(32, have_time ? &tm : NULL);
-    char line[64];
+    big_clock(30, have_time ? &tm : NULL);
     if (have_time) snprintf(line, sizeof(line), "%s %d %s", DAYS[tm.tm_wday], tm.tm_mday, MONTHS[tm.tm_mon]);
     else strcpy(line, "Getting the time...");
-    gfx_text_center(SCREEN_W / 2, 104, line, F_NORMAL, C_TEXT);
-    gfx_rect(16, 127, SCREEN_W - 32, 1, C_LINE);
-
-    if (!w.valid) { weather_waiting(SCREEN_W / 2, 150, "Getting the weather..."); dots(0); return; }
-    draw_weather_icon(w.code, w.is_day, 52, 174, 38, C_BG);
-    char t[16];
-    fmt_temp(t, sizeof(t), w.temp, true, false);
-    gfx_text_big(100, 134, t, F_BOLD, C_WHITE, 2);
-    gfx_text(100, 168, weather_text(w.code), F_NORMAL, C_TEXT, 136);
-    snprintf(line, sizeof(line), "%s, %s", country_current()->city, country_current()->name);
-    gfx_text(100, 188, line, F_SMALL, C_MUTED, 136);
-    // today: high / low / rain, on the right
-    char hi[12], lo[12];
-    fmt_temp(hi, sizeof(hi), w.tmax[0], false, false);
-    fmt_temp(lo, sizeof(lo), w.tmin[0], false, false);
-    gfx_round_rect(240, 134, 72, 77, 10, C_CARD);
-    gfx_text(248, 140, "High", F_SMALL, C_MUTED, 0);
-    gfx_text(282, 139, hi, F_BOLD_S, C_ORANGE, 0);
-    gfx_text(248, 160, "Low", F_SMALL, C_MUTED, 0);
-    gfx_text(282, 159, lo, F_BOLD_S, C_BLUE, 0);
-    if (room(&rt, &rh))
+    gfx_text_center(SCREEN_W / 2, 101, line, F_NORMAL, C_TEXT);
+    gfx_rect(16, 122, SCREEN_W - 32, 1, C_LINE);
+    if (!w->valid) { weather_waiting(SCREEN_W / 2, 150, "Getting the weather..."); dots(0); return; }
+    draw_weather_icon(w->code, w->is_day, 50, 168, 38, C_BG);
+    fmt_temp(t, sizeof(t), w->temp, true, false);
+    gfx_text_big(98, 128, t, F_BOLD, C_WHITE, 2);
+    gfx_text(98, 162, weather_text(w->code), F_NORMAL, C_TEXT, 128);
+    fmt_temp(t, sizeof(t), w->feels, false, false);
+    snprintf(line, sizeof(line), "Feels like %s", t);
+    gfx_text(98, 181, line, F_SMALL, C_MUTED, 128);
+    gfx_text(98, 196, place(), F_SMALL, C_ACCENT, 128);
+    // today: high / low / rain / sun, on the right
+    gfx_round_rect(230, 128, 82, 84, 10, C_CARD);
+    const char *lab[4] = {"High", "Low", "Rain", "Wind"};
+    uint16_t col[4] = {C_ORANGE, C_BLUE, C_BLUE, C_GREEN};
+    for (int i = 0; i < 4; i++)
     {
-        char r[12];
-        fmt_temp(r, sizeof(r), rt, false, false);
-        gfx_text(248, 180, "Room", F_SMALL, C_MUTED, 0);
-        gfx_text(282, 179, r, F_BOLD_S, C_GREEN, 0);
+        if (i == 0) fmt_temp(t, sizeof(t), w->tmax[0], false, false);
+        else if (i == 1) fmt_temp(t, sizeof(t), w->tmin[0], false, false);
+        else if (i == 2) snprintf(t, sizeof(t), w->rain[0] >= 0 ? "%d%%" : "--", w->rain[0]);
+        else snprintf(t, sizeof(t), "%d", (int)(cfg.fahrenheit ? w->wind * 0.621f + 0.5f : w->wind + 0.5f));
+        gfx_text(239, 133 + i * 19, lab[i], F_SMALL, C_MUTED, 0);
+        gfx_text(304 - gfx_text_width(t, F_BOLD_S), 133 + i * 19, t, F_BOLD_S, col[i], 0);
     }
-    if (w.rain[0] >= 0)
-    {
-        snprintf(line, sizeof(line), "%d%%", w.rain[0]);
-        draw_drop(254, 204, 4, C_BLUE);
-        gfx_text(264, 196, line, F_BOLD_S, C_BLUE, 0);
-    }
-    fun_line(216, fun_weather(w.code, w.temp, w.is_day, FUN_SLOT()), C_YELLOW);
+    fun_line(215, fun_weather(w->code, w->temp, w->is_day, FUN_SLOT()), C_YELLOW);
     dots(0);
 }
 
-// ---------------------------------------------------------------- page 2: everything at once
+// ---------------------------------------------------------------- page 2: the next 24 hours
 
-static void page_all(void)
+static void page_hours(const weather_t *w)
 {
-    draw_header("OVERVIEW", C_BLUE);
-    weather_t w;
-    weather_get(&w);
-    float rt = 0, rh = 0;
-    bool have_room = room(&rt, &rh);
-    char a[32], b[48];
-
-    if (!net_connected())
+    draw_header("NEXT 24 HOURS", C_BLUE);
+    if (!w->valid || w->hours < 6) { weather_waiting(SCREEN_W / 2, 110, "Counting the hours..."); dots(1); return; }
+    int n = w->hours;
+    float lo = 99, hi = -99;
+    for (int i = 0; i < n; i++) { if (w->htemp[i] < lo) lo = w->htemp[i]; if (w->htemp[i] > hi) hi = w->htemp[i]; }
+    if (hi - lo < 4) { float m = (hi + lo) / 2; hi = m + 2; lo = m - 2; }
+    char t[16];
+    card(6, 28, 308, 118, NULL);
+    gfx_text(15, 33, "Temperature", F_SMALL, C_MUTED, 0);
+    const float X0 = 22, DX = 276.0f / (n - 1);
+    float px = 0, py = 0;
+    for (int i = 0; i < n; i++)
     {
-        card(6, 30, 151, 92, "ROOM TEMPERATURE");
-        card(163, 30, 151, 92, "ROOM HUMIDITY");
-        if (have_room)
-        {
-            fmt_temp(a, sizeof(a), rt, true, true);
-            gfx_text_big(16, 56, a, F_BOLD, C_WHITE, 2);
-            snprintf(a, sizeof(a), "%d%%", (int)(rh + 0.5f));
-            gfx_text_big(173, 56, a, F_BOLD, C_BLUE, 2);
-            // humidity bar
-            gfx_round_rect(173, 100, 130, 6, 3, C_LINE);
-            gfx_round_rect(173, 100, 130 * (rh > 100 ? 100 : (int)rh) / 100 + 1, 6, 3, C_BLUE);
-            fun_line(130, fun_room(rt, rh, FUN_SLOT()), C_YELLOW);
-        }
-        else
-            dht_problem(56);
-        wifi_link(160);
-        fun_line(217, fun_offline(FUN_SLOT() + 2), C_DIM);
-        dots(1);
-        return;
+        float x = X0 + i * DX, y = 122 - (w->htemp[i] - lo) / (hi - lo) * 46;
+        if (i) gfx_line(px, py, x, y, 3, temp_color((w->htemp[i] + w->htemp[i - 1]) / 2));
+        px = x; py = y;
     }
-
-    // time
-    struct tm tm;
-    card(6, 30, 151, 90, "TIME");
-    if (local_time(&tm))
+    for (int i = 0; i < n; i += 4)                 // a number and an icon every 4 hours
     {
-        fmt_clock(a, sizeof(a), &tm);
-        gfx_text_big(16, 50, a, F_BOLD, C_WHITE, cfg.clock12 ? 1 : 2);
-        snprintf(b, sizeof(b), "%s %d %.3s", DAYS[tm.tm_wday], tm.tm_mday, MONTHS[tm.tm_mon]);
-        gfx_text(15, 96, b, F_SMALL, C_MUTED, 136);
+        float x = X0 + i * DX, y = 122 - (w->htemp[i] - lo) / (hi - lo) * 46;
+        fmt_temp(t, sizeof(t), w->htemp[i], false, false);
+        gfx_circle((int)x, (int)y, 4, C_CARD);
+        gfx_circle((int)x, (int)y, 3, C_WHITE);
+        int tx = (int)x;
+        tx = tx < 24 ? 24 : tx > 296 ? 296 : tx;
+        gfx_text_center(tx, (int)y - 19, t, F_BOLD_S, C_WHITE);
+        int h = (w->h0 + i) % 24;
+        snprintf(t, sizeof(t), i ? "%02dh" : "now", h);
+        gfx_text_center(tx, 129, t, F_SMALL, C_MUTED);
     }
-    else
-        gfx_text(15, 56, "--:--", F_BOLD, C_DIM, 0);
-
-    // outside
-    card(163, 30, 151, 90, "OUTSIDE");
-    if (w.valid)
+    for (int i = 2; i < n; i += 4) draw_weather_icon(w->hcode[i], w->hday[i], (int)(X0 + i * DX), 161, 11, C_BG);
+    // the chance of rain: blue bars
+    card(6, 174, 308, 54, NULL);
+    gfx_text(15, 177, "Chance of rain", F_SMALL, C_MUTED, 0);
+    int best = 0;
+    for (int i = 0; i < n; i++)
     {
-        draw_weather_icon(w.code, w.is_day, 284, 62, 20, C_CARD);
-        fmt_temp(a, sizeof(a), w.temp, true, false);
-        gfx_text_big(172, 50, a, F_BOLD, C_WHITE, 2);
-        fmt_temp(a, sizeof(a), w.feels, false, false);
-        snprintf(b, sizeof(b), "Feels like %s", a);
-        gfx_text(172, 96, b, F_SMALL, C_MUTED, 136);
+        int v = w->hrain[i] * 30 / 100, x = (int)(X0 + i * DX) - 4;
+        if (w->hrain[i] > w->hrain[best]) best = i;
+        gfx_round_rect(x, 224 - (v < 2 ? 2 : v), 8, v < 2 ? 2 : v, 2, v < 2 ? C_LINE : C_BLUE);
     }
-    else
-        weather_waiting(238, 60, "Loading...");
-
-    // room (DHT11)
-    card(6, 126, 151, 90, "ROOM  (DHT11)");
-    if (have_room)
-    {
-        draw_thermo(136, 150, C_TEXT, C_CARD);
-        fmt_temp(a, sizeof(a), rt, true, true);
-        gfx_text_big(16, 146, a, F_BOLD, C_GREEN, 2);
-        snprintf(b, sizeof(b), "Humidity %d%%", (int)(rh + 0.5f));
-        gfx_text(15, 192, b, F_SMALL, C_BLUE, 0);
-    }
-    else
-    {
-        gfx_text(15, 150, dht_missing() ? "Not found" : "Reading...", F_BOLD, C_ORANGE, 0);
-        if (dht_missing()) gfx_text(15, 172, "Check " TXT_DHT_PIN, F_SMALL, C_MUTED, 0);
-    }
-
-    // weather details
-    card(163, 126, 151, 90, "WEATHER");
-    if (w.valid)
-    {
-        gfx_text(172, 144, weather_text(w.code), F_BOLD_S, C_WHITE, 136);
-        snprintf(b, sizeof(b), "Humidity %d%%", w.hum);
-        gfx_text(172, 162, b, F_SMALL, C_TEXT, 0);
-        if (cfg.fahrenheit) snprintf(b, sizeof(b), "Wind %d mph", (int)(w.wind * 0.621f + 0.5f));
-        else snprintf(b, sizeof(b), "Wind %d km/h", (int)(w.wind + 0.5f));
-        gfx_text(172, 178, b, F_SMALL, C_TEXT, 0);
-        gfx_text(172, 196, country_current()->city, F_SMALL, C_MUTED, 136);
-    }
-
-    // inside vs outside
-    if (have_room && FUN_SLOT() % 2)
-        fun_line(218, fun_room(rt, rh, FUN_SLOT() / 2), C_YELLOW);
-    else if (have_room && w.valid)
-    {
-        int diff = (int)(rt - w.temp + (rt > w.temp ? 0.5f : -0.5f));
-        if (cfg.fahrenheit) diff = diff * 9 / 5;
-        if (diff > 0) snprintf(b, sizeof(b), "Inside is %d° warmer than outside", diff);
-        else if (diff < 0) snprintf(b, sizeof(b), "Inside is %d° colder than outside", -diff);
-        else strcpy(b, "Inside and outside are the same");
-        gfx_text_center(SCREEN_W / 2, 218, b, F_SMALL, C_ACCENT);
-    }
+    if (w->hrain[best] < 15) strcpy(t, "dry!");
+    else snprintf(t, sizeof(t), "%d%% at %02dh", w->hrain[best], (w->h0 + best) % 24);
+    gfx_text(304 - gfx_text_width(t, F_BOLD_S), 177, t, F_BOLD_S, w->hrain[best] < 15 ? C_GREEN : C_BLUE, 0);
     dots(1);
 }
 
-// ---------------------------------------------------------------- page 3: today + the next days
+// ---------------------------------------------------------------- page 3: the week
 
-static void page_forecast(void)
+static void page_week(const weather_t *w)
 {
-    draw_header("FORECAST", C_ORANGE);
-    weather_t w;
-    weather_get(&w);
-    if (!net_connected())
+    draw_header("THE WEEK", C_ORANGE);
+    if (!w->valid || w->days < 2) { weather_waiting(SCREEN_W / 2, 110, "Getting the forecast..."); dots(2); return; }
+    float lo = 99, hi = -99;
+    for (int i = 0; i < w->days; i++) { if (w->tmin[i] < lo) lo = w->tmin[i]; if (w->tmax[i] > hi) hi = w->tmax[i]; }
+    if (hi - lo < 1) hi = lo + 1;
+    char t[16];
+    for (int i = 0; i < w->days; i++)
     {
-        gfx_text_center(SCREEN_W / 2, 50, "The forecast needs WiFi", F_BOLD, C_WHITE);
-        gfx_text_center(SCREEN_W / 2, 74, "Connect once, and the ESP remembers it", F_SMALL, C_MUTED);
-        draw_weather_icon(2, true, SCREEN_W / 2, 118, 26, C_BG);
-        wifi_link(160);
-        fun_line(217, fun_offline(FUN_SLOT() + 4), C_DIM);
-        dots(2);
-        return;
-    }
-    struct tm tm;
-    char line[64];
-    if (local_time(&tm))
-    {
-        snprintf(line, sizeof(line), "Today is %s", DAYS[tm.tm_wday]);
-        gfx_text(10, 30, line, F_BOLD, C_WHITE, 0);
-        snprintf(line, sizeof(line), "%d %s %d", tm.tm_mday, MONTHS[tm.tm_mon], tm.tm_year + 1900);
-        gfx_text(10, 50, line, F_SMALL, C_MUTED, 0);
-    }
-    else if (w.valid)
-    {
-        snprintf(line, sizeof(line), "Today is %s", DAYS[weekday_of(w.date[0])]);
-        gfx_text(10, 30, line, F_BOLD, C_WHITE, 0);
-    }
-    if (!w.valid || w.days < 2) { weather_waiting(SCREEN_W / 2, 110, "Getting the forecast..."); dots(2); return; }
-
-    // today, small, at the top right
-    char hi[12], lo[12];
-    fmt_temp(hi, sizeof(hi), w.tmax[0], false, false);
-    fmt_temp(lo, sizeof(lo), w.tmin[0], false, false);
-    snprintf(line, sizeof(line), "%s / %s", hi, lo);
-    draw_weather_icon(w.dcode[0], true, 230, 44, 13, C_BG);
-    gfx_text(250, 32, "Today", F_SMALL, C_MUTED, 0);
-    gfx_text(250, 47, line, F_BOLD_S, C_TEXT, 0);
-
-    // tomorrow, big
-    gfx_round_rect(6, 66, 308, 88, 12, C_CARD);
-    draw_weather_icon(w.dcode[1], true, 44, 104, 28, C_CARD);
-    snprintf(line, sizeof(line), "Tomorrow - %s", DAYS[weekday_of(w.date[1])]);
-    gfx_text(86, 73, line, F_BOLD_S, C_ORANGE, 0);
-    gfx_text(86, 89, weather_text(w.dcode[1]), F_BOLD, C_WHITE, 222);
-    fmt_temp(hi, sizeof(hi), w.tmax[1], false, false);
-    fmt_temp(lo, sizeof(lo), w.tmin[1], false, false);
-    if (w.rain[1] >= 0) snprintf(line, sizeof(line), "High %s   Low %s   Rain %d%%", hi, lo, w.rain[1]);
-    else snprintf(line, sizeof(line), "High %s   Low %s", hi, lo);
-    gfx_text(86, 108, line, F_SMALL, C_TEXT, 222);
-    const char *tip = FUN_SLOT() % 2 ? fun_weather(w.dcode[1], w.tmax[1], true, FUN_SLOT() / 2)
-                                     : weather_tip(w.dcode[1], w.tmax[1], w.tmin[1], w.rain[1]);
-    text_wrap(86, 124, 222, tip, F_SMALL, C_YELLOW, 2, 13);
-
-    // the days after
-    int n = w.days - 2 < 4 ? w.days - 2 : 4;
-    for (int i = 0; i < n; i++)
-    {
-        int d = i + 2, x = 6 + i * 77;
-        gfx_round_rect(x, 158, 74, 70, 10, C_CARD);
-        char day[4];
-        snprintf(day, sizeof(day), "%.3s", DAYS[weekday_of(w.date[d])]);
-        gfx_text_center(x + 37, 160, day, F_BOLD_S, C_ORANGE);
-        draw_weather_icon(w.dcode[d], true, x + 37, 189, 13, C_CARD);
-        fmt_temp(hi, sizeof(hi), w.tmax[d], false, false);
-        fmt_temp(lo, sizeof(lo), w.tmin[d], false, false);
-        int wh = gfx_text_width(hi, F_BOLD_S), wl = gfx_text_width(lo, F_SMALL);
-        int tx = x + 37 - (wh + 6 + wl) / 2;
-        gfx_text(tx, 211, hi, F_BOLD_S, C_WHITE, 0);
-        gfx_text(tx + wh + 6, 212, lo, F_SMALL, C_MUTED, 0);
+        int y = 27 + i * 29;
+        gfx_round_rect(6, y, 308, 27, 8, i ? C_CARD : C_CARD2);
+        snprintf(t, sizeof(t), "%s", i == 0 ? "Today" : i == 1 ? "Tomorrow" : DAYS[weekday_of(w->date[i])]);
+        gfx_text(14, y + 6, t, F_BOLD_S, i ? C_TEXT : C_WHITE, 76);
+        draw_weather_icon(w->dcode[i], true, 106, y + 13, 11, i ? C_CARD : C_CARD2);
+        if (w->rain[i] >= 0)
+        {
+            snprintf(t, sizeof(t), "%d%%", w->rain[i]);
+            gfx_text(150 - gfx_text_width(t, F_SMALL) / 2, y + 7, t, F_SMALL, w->rain[i] >= 40 ? C_BLUE : C_DIM, 0);
+        }
+        fmt_temp(t, sizeof(t), w->tmin[i], false, false);
+        gfx_text(202 - gfx_text_width(t, F_BOLD_S), y + 6, t, F_BOLD_S, C_BLUE, 0);
+        // from the coldest to the warmest moment of the day, on the scale of the whole week
+        int x0 = 208 + (int)((w->tmin[i] - lo) * 68 / (hi - lo)), x1 = 208 + (int)((w->tmax[i] - lo) * 68 / (hi - lo));
+        gfx_round_rect(208, y + 11, 70, 5, 2, C_LINE);
+        for (int x = x0; x <= x1 + 1; x++) gfx_rect(x, y + 11, 1, 5, temp_color(lo + (x - 208) * (hi - lo) / 68));
+        fmt_temp(t, sizeof(t), w->tmax[i], false, false);
+        gfx_text(284, y + 6, t, F_BOLD_S, C_ORANGE, 0);
     }
     dots(2);
+}
+
+// ---------------------------------------------------------------- page 4: wind, air and more numbers
+
+static void page_air(const weather_t *w)
+{
+    draw_header("WIND + AIR", C_GREEN);
+    if (!w->valid) { weather_waiting(SCREEN_W / 2, 110, "Asking the wind..."); dots(3); return; }
+    char t[40];
+    // the compass: the arrow flies where the wind goes
+    card(6, 28, 150, 132, "Wind");
+    int cx = 81, cy = 100;
+    gfx_arc(cx, cy, 46, 3, 0, 359, C_LINE);
+    static const char *const NESW[4] = {"N", "E", "S", "W"};
+    for (int i = 0; i < 4; i++) gfx_text_center(cx + (i == 1 ? 55 : i == 3 ? -55 : 0), cy - 6 + (i == 0 ? -34 : i == 2 ? 34 : 0), NESW[i], F_SMALL, C_MUTED);
+    float a = (w->wind_dir + 180) * 3.14159f / 180, s = sinf(a), c = cosf(a);
+    gfx_line(cx - s * 20, cy + c * 20, cx + s * 20, cy - c * 20, 4, C_GREEN);
+    gfx_triangle(cx + s * 30, cy - c * 30, cx + s * 14 + c * 9, cy - c * 14 + s * 9, cx + s * 14 - c * 9, cy - c * 14 - s * 9, C_GREEN);
+    static const char *const DIR[8] = {"north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"};
+    const char *u = cfg.fahrenheit ? "mph" : "km/h";
+    float k = cfg.fahrenheit ? 0.621f : 1;
+    card(162, 28, 152, 132, NULL);
+    snprintf(t, sizeof(t), "%d", (int)(w->wind * k + 0.5f));
+    gfx_text_big(172, 34, t, F_BOLD, C_WHITE, 2);
+    gfx_text(176 + gfx_text_width(t, F_BOLD) * 2, 50, u, F_BOLD_S, C_MUTED, 0);
+    snprintf(t, sizeof(t), "from the %s", DIR[(w->wind_dir + 22) / 45 % 8]);
+    gfx_text(172, 70, t, F_SMALL, C_TEXT, 138);
+    snprintf(t, sizeof(t), "gusts up to %d %s", (int)(w->gusts * k + 0.5f), u);
+    gfx_text(172, 86, t, F_SMALL, C_TEXT, 138);
+    static const char *const FORCE[8] = {"no wind at all", "a soft breeze", "leaves move", "flags wave", "good for a kite", "hold your hat!", "a storm!", "stay inside!"};
+    float v = w->wind;
+    text_wrap(172, 108, 136, FORCE[v < 4 ? 0 : v < 12 ? 1 : v < 20 ? 2 : v < 29 ? 3 : v < 39 ? 4 : v < 62 ? 5 : v < 89 ? 6 : 7], F_BOLD_S, C_YELLOW, 2, 16);
+    // four small ones
+    const char *lab[4] = {"Humidity", "Pressure", "Clouds", "Air quality"};
+    for (int i = 0; i < 4; i++)
+    {
+        int x = 6 + i * 78;
+        uint16_t col = C_WHITE;
+        card(x, 166, 74, 60, NULL);
+        gfx_text_center(x + 37, 170, lab[i], F_SMALL, C_MUTED);
+        const char *sub = "";
+        if (i == 0) { snprintf(t, sizeof(t), "%d%%", w->hum); sub = w->hum < 35 ? "dry" : w->hum < 65 ? "nice" : w->hum < 85 ? "damp" : "wet"; col = C_BLUE; }
+        if (i == 1) { snprintf(t, sizeof(t), "%d", (int)(w->pressure + 0.5f)); sub = "hPa"; }
+        if (i == 2) { snprintf(t, sizeof(t), "%d%%", w->cloud); sub = w->cloud < 20 ? "blue sky" : w->cloud < 70 ? "some" : "grey"; }
+        if (i == 3)
+        {
+            if (w->aqi < 0) strcpy(t, "--");
+            else snprintf(t, sizeof(t), "%d", w->aqi);
+            sub = w->aqi < 0 ? "" : w->aqi <= 20 ? "very clean" : w->aqi <= 40 ? "good" : w->aqi <= 60 ? "so-so" : w->aqi <= 80 ? "bad" : "very bad";
+            col = w->aqi < 0 ? C_DIM : w->aqi <= 40 ? C_GREEN : w->aqi <= 60 ? C_YELLOW : w->aqi <= 80 ? C_ORANGE : C_RED;
+        }
+        gfx_text_center(x + 37, 187, t, F_BOLD, col);
+        gfx_text_center(x + 37, 208, sub, F_SMALL, C_TEXT);
+    }
+    dots(3);
+}
+
+// ---------------------------------------------------------------- page 5: sun and moon
+
+static void page_sun(const weather_t *w)
+{
+    draw_header("SUN + MOON", C_YELLOW);
+    struct tm tm;
+    if (!w->valid || !local_time(&tm)) { weather_waiting(SCREEN_W / 2, 110, "Looking for the sun..."); dots(4); return; }
+    char t[40], b[16];
+    int up = w->sunrise[0], dn = w->sunset[0], now = tm.tm_hour * 60 + tm.tm_min;
+    // the path of the sun over the day
+    card(6, 28, 308, 112, NULL);
+    const int CX = 160, BASE = 112;
+    const float RX = 112, RY = 68;
+    for (int i = 0; i < 60; i++)
+    {
+        float a0 = i * 3.14159f / 60, a1 = (i + 1) * 3.14159f / 60;
+        bool past = up >= 0 && now > up && i < 60 * (now - up) / (dn - up > 0 ? dn - up : 1);
+        if (!past && i % 3 == 2) continue;
+        gfx_line(CX - cosf(a0) * RX, BASE - sinf(a0) * RY, CX - cosf(a1) * RX, BASE - sinf(a1) * RY, past ? 3 : 2, past ? C_YELLOW : C_LINE);
+    }
+    gfx_rect(20, BASE, 280, 1, C_DIM);
+    if (up >= 0 && now >= up && now <= dn)
+    {
+        float a = 3.14159f * (now - up) / (dn - up);
+        int x = CX - cosf(a) * RX, y = BASE - sinf(a) * RY;
+        gfx_circle(x, y, 11, HEX(0x8A6A20));
+        gfx_circle(x, y, 8, C_YELLOW);
+    }
+    hhmm(b, sizeof(b), up);
+    gfx_text(16, 118, b, F_BOLD_S, C_ORANGE, 0);
+    hhmm(b, sizeof(b), dn);
+    gfx_text(304 - gfx_text_width(b, F_BOLD_S), 118, b, F_BOLD_S, C_ORANGE, 0);
+    if (up >= 0)
+    {
+        int l = dn - up;
+        snprintf(t, sizeof(t), "%d h %02d min of daylight", l / 60, l % 60);
+        gfx_text_center(CX, 119, t, F_SMALL, C_TEXT);
+        if (now < up) snprintf(t, sizeof(t), "Sunrise in %d h %02d", (up - now) / 60, (up - now) % 60);
+        else if (now < dn) snprintf(t, sizeof(t), "Sunset in %d h %02d", (dn - now) / 60, (dn - now) % 60);
+        else strcpy(t, "The sun is asleep");
+        gfx_text_center(CX, 82, t, F_BOLD_S, C_WHITE);
+    }
+    // the moon tonight: how many days since a new moon we know (6 January 2000, 18:14 UTC)
+    card(6, 146, 151, 82, NULL);
+    double age = fmod(((double)time(NULL) - 947182440.0) / 86400.0, 29.530588);
+    int mx = 44, my = 187, R = 24;
+    float ph = age / 29.530588f;                     // 0 new, 0.5 full
+    for (int y = -R; y <= R; y++)
+    {
+        float half = sqrtf(R * R - y * y), edge = cosf(ph * 6.28318f) * half;
+        float l = ph < 0.5f ? edge : -half, r = ph < 0.5f ? half : -edge;   // the lit part (seen from the north half of the Earth)
+        gfx_rect(mx - (int)half, my + y, 2 * (int)half + 1, 1, HEX(0x2A3142));
+        if (r - l > 0.6f) gfx_rect(mx + (int)l, my + y, (int)(r - l + 0.5f), 1, HEX(0xF2EAD0));
+    }
+    static const char *const PH[8] = {"New moon", "Growing moon", "Half moon", "Almost full", "Full moon!", "Shrinking", "Half moon", "Thin moon"};
+    text_wrap(78, 160, 76, PH[(int)(ph * 8 + 0.5f) % 8], F_BOLD_S, C_WHITE, 2, 16);
+    int full = (int)(fmod(14.765 - age + 29.530588, 29.530588) + 0.5);
+    if (full == 0 || full >= 29) strcpy(t, "it's full now"); else snprintf(t, sizeof(t), "full in %d d", full);
+    gfx_text(78, 200, t, F_SMALL, C_MUTED, 76);
+    // the strength of the sun
+    card(163, 146, 151, 82, "Sun strength (UV)");
+    float uv = w->uv[0];
+    uint16_t uc = uv < 3 ? C_GREEN : uv < 6 ? C_YELLOW : uv < 8 ? C_ORANGE : C_RED;
+    snprintf(t, sizeof(t), "%.0f", uv);
+    gfx_text_big(174, 166, t, F_BOLD, uc, 2);
+    gfx_round_rect(212, 178, 92, 7, 3, C_LINE);
+    gfx_round_rect(212, 178, 7 + (int)(85 * (uv > 11 ? 11 : uv) / 11), 7, 3, uc);
+    gfx_text(174, 208, uv < 3 ? "No sun cream needed" : uv < 6 ? "A cap is a good idea" : uv < 8 ? "Sun cream time!" : "Stay in the shade", F_SMALL, C_TEXT, 136);
+    dots(4);
 }
 
 void draw_page(int page)
 {
     link_on = false;
     gfx_clear(C_BG);
-    if (page == 0) page_now();
-    else if (page == 1) page_all();
-    else page_forecast();
+    if (offline(page)) return;
+    weather_t w;
+    weather_get(&w);
+    if (page == 0) page_now(&w);
+    else if (page == 1) page_hours(&w);
+    else if (page == 2) page_week(&w);
+    else if (page == 3) page_air(&w);
+    else page_sun(&w);
 }

@@ -1,6 +1,7 @@
 // ILI9341 driver: a full framebuffer in PSRAM, streamed over SPI with DMA.
 #include "lcd.h"
 #include "topbar.h"
+#include "syscfg.h"
 #include "board.h"
 #include <string.h>
 #include "driver/spi_master.h"
@@ -84,7 +85,7 @@ void lcd_init(void)
     CMD(0xC1, 0x12);
     CMD(0xC5, 0x32, 0x3C);
     CMD(0xC7, 0x91);
-    CMD(0x36, LCD_MADCTL);
+    CMD(0x36, sys_madctl(0));
     CMD(0xB1, 0x00, 0x10);
     CMD(0xB6, 0x0A, 0xA2);
     CMD(0xF6, 0x01, 0x30);
@@ -96,6 +97,7 @@ void lcd_init(void)
     vTaskDelay(pdMS_TO_TICKS(120));
     lcd_flush(); // clear to black before turning on
     CMD(0x29); // display on
+    sys_backlight();
 }
 
 uint16_t *lcd_framebuffer(void)
@@ -162,9 +164,11 @@ static void push_rows(const uint16_t *src, int y0, int y1)
 int lcd_width(void) { return SCREEN_W; }
 int lcd_height(void) { return SCREEN_H; }
 
+extern void webui_frame(const uint16_t *fb, int w, int h) __attribute__((weak));   // common/webui.c
 void lcd_flush(void)
 {
     bool bar = topbar_overlay_begin();   // the top bar (timer / clock / music) goes on top for this picture
+    if (webui_frame) webui_frame(fb, lcd_width(), lcd_height());
     lcd_flush_rows(0, SCREEN_H);
     if (bar) topbar_overlay_end();
 }

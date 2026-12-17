@@ -22,7 +22,7 @@
 
 enum { SP_NONE, SP_ROW, SP_COL, SP_RAINBOW };
 typedef struct { int8_t t, sp; float oy; bool mark; } gem_t;
-static gem_t g[N][N];
+static EXT_RAM_BSS_ATTR gem_t g[N][N];
 static int score, level, moves, target, cascade, cur_r, cur_c, sel_r = -1, sel_c = -1;
 static int sw_r1, sw_c1, sw_r2, sw_c2;
 enum { ST_IDLE, ST_SWAP, ST_BACK, ST_CLEAR, ST_FALL };
@@ -291,7 +291,7 @@ static void draw(int hint_r, int hint_c)
         snprintf(s, sizeof(s), "x%d combo!", cascade);
         gfx_text(x, 180, s, F_BOLD_S, C_PINK, 0);
     }
-    gfx_text(x, 214, "C: back", F_SMALL, C_DIM, 0);
+    gfx_text(x, 214, "B: back", F_SMALL, C_DIM, 0);
 }
 
 static void new_level(void)

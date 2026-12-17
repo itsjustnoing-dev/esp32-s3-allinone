@@ -9,6 +9,7 @@
 #include "esp_rom_sys.h"
 #include "esp_attr.h"
 #include "esp_timer.h"
+#include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "sdkconfig.h"
 #if CONFIG_IDF_TARGET_ESP32P4
@@ -18,12 +19,19 @@
 static const char *const keys[SYS_COUNT] = {
     "touch", "joy", "btns", "stop", "ir", "mpu", "dht", "sound", "cam", "wifi",
     "linkspd", "autostart", "autodelay", "theme", "clock24", "statusbar", "volume", "topbar", "look", "mode",
-    "splash", "bootsnd", "navbar", "bigtouch",
+    "splash", "bootsnd", "navbar", "bigtouch", "flip", "bright", "webui", "joydir",
 };
+#if CONFIG_IDF_TARGET_ESP32P4
+#define FLIP_DEFAULT 1
+#define JOYDIR_DEFAULT 7      // (the stick is mounted a quarter turn around)
+#else
+#define FLIP_DEFAULT 0
+#define JOYDIR_DEFAULT 0
+#endif
 static const int32_t defs[SYS_COUNT] = {
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-    2, 0, 5, 0, 1, 0, -1, 0, 0, 0,
-    1, 1, 0, 1,
+    2, 0, 5, 0, 1, 0, 70, 0, 0, 0,
+    1, 1, 0, 1, FLIP_DEFAULT, 100, 1, JOYDIR_DEFAULT,
 };
 static int32_t vals[SYS_COUNT];
 static bool loaded;
@@ -39,7 +47,7 @@ int sys_default(sys_id_t id) { return id < SYS_COUNT ? defs[id] : 0; }
 #if CONFIG_IDF_TARGET_ESP32P4
 // the ESP32-P4-NANO: no colored LED, but its own sound chip and a power line for some pins
 void sys_board_led_off(void) { p4_board_init(); }
-void sys_i2s_soft_pins(int mck, int bck, int ws, int dout) { p4_codec_start(); }   // (every program calls this when I2S runs)
+void sys_i2s_soft_pins(int mck, int bck, int ws, int dout) { p4_volume(sys_volume()); p4_codec_start(); }   // (every program calls this when I2S runs)
 #else
 // The little colored LED on the ESP board (a WS2812 on GPIO48, or GPIO38 on newer boards) shares its pin with the
 // motion sensor wires. The sensor's signals can switch it on by accident (white, green...). 24 "0" bits = off.
@@ -143,6 +151,51 @@ void sys_set(sys_id_t id, int value)
     }
 }
 
+// ---- sliders
+static volatile uint32_t soon;               // which settings still have to be saved
+static void save_soon(void)
+{
+    for (int i = 0; i < SYS_COUNT; i++)
+        if (soon & (1u << i)) { soon &= ~(1u << i); sys_set(i, vals[i]); }
+}
+static void save_tick(void *arg) { save_soon(); }
+void sys_set_soon(sys_id_t id, int value)
+{
+    if (id >= SYS_COUNT) return;
+    load();
+    if (vals[id] == value) return;
+    vals[id] = value;
+    soon |= 1u << id;
+    static esp_timer_handle_t t;
+    if (!t)
+    {
+        const esp_timer_create_args_t a = {.callback = save_tick, .name = "save"};
+        if (esp_timer_create(&a, &t) != ESP_OK) { t = NULL; save_soon(); return; }
+        esp_register_shutdown_handler(save_soon);   // (another program starts before it was saved)
+    }
+    esp_timer_stop(t);
+    esp_timer_start_once(t, 900000);
+}
+
+int sys_volume(void) { int v = sys_get(SYS_VOLUME); return v < 0 || v > 100 ? defs[SYS_VOLUME] : v; }
+void sys_volume_set(int v)
+{
+    v = v < 0 ? 0 : v > 100 ? 100 : v;
+    sys_set_soon(SYS_VOLUME, v);
+#if CONFIG_IDF_TARGET_ESP32P4
+    p4_volume(v);
+#endif
+}
+float sys_volume_gain(void)
+{
+#if CONFIG_IDF_TARGET_ESP32P4
+    return 1;
+#else
+    int v = sys_volume();
+    return v * v / 10000.0f;                 // (squared feels more natural to the ear)
+#endif
+}
+
 void sys_reset(void)
 {
     nvs_handle_t h;
@@ -162,6 +215,19 @@ void sys_reset(void)
     load();
 }
 
+unsigned char sys_madctl(int r)
+{
+    static const unsigned char m[3] = {0x68, 0x08, 0xC8};
+    return m[r >= 0 && r < 3 ? r : 0] ^ (sys_on(SYS_FLIP) ? 0xC0 : 0);   // (both directions mirrored = half a turn)
+}
+
+void sys_backlight(void)
+{
+#if CONFIG_IDF_TARGET_ESP32P4
+    p4_backlight(sys_get(SYS_BRIGHT));
+#endif
+}
+
 int sys_link_hz(void)
 {
     static const int hz[4] = {8000000, 20000000, 26666666, 40000000};
@@ -169,6 +235,17 @@ int sys_link_hz(void)
     return hz[s >= 0 && s < 4 ? s : 2];
 }
 
+#if CONFIG_IDF_TARGET_ESP32P4
+#include "board_p4.h"
+esp_err_t sys_joy_read(adc_oneshot_unit_handle_t adc, adc_channel_t ch, int *v)
+{
+    int d = sys_get(SYS_JOYDIR);
+    bool y = ch == JOY_ADC_Y, from_y = y != (bool)(d & 1);
+    esp_err_t e = adc_oneshot_read(adc, from_y ? JOY_ADC_Y : JOY_ADC_X, v);
+    if (e == ESP_OK && (d & (y ? 4 : 2))) *v = 4095 - *v;
+    return e;
+}
+#endif
 #if CONFIG_IDF_TARGET_ESP32P4
 #define JOY_PIN_X GPIO_NUM_20
 #define JOY_PIN_Y GPIO_NUM_21

@@ -12,7 +12,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-static cal_event_t ev[CAL_MAX];
+static EXT_RAM_BSS_ATTR cal_event_t ev[CAL_MAX];
 static int nev;
 static int ty, tm_, td;          // today
 static bool today_known;
@@ -208,7 +208,7 @@ static void draw_month(void)
         gfx_round_rect(6, 208, 196, 14, 5, HEX(0x4A2A12));
         gfx_text_center(104, 208, "Date unknown: WiFi, or click > This is today", F_SMALL, C_ORANGE);
     }
-    draw_footer("Click: this day   MENU: coming up   MODE: today");
+    draw_footer("Click: this day   #: coming up   D: today");
     draw_toast();
     lcd_flush();
 }

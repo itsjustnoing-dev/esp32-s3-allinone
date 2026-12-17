@@ -136,10 +136,15 @@ static void save_cal(void)
     }
 }
 
+#if CONFIG_IDF_TARGET_ESP32P4
+#define MPU_LOG_PINS -1, -1
+#else
+#define MPU_LOG_PINS PIN_MPU_SDA, PIN_MPU_SCL
+#endif
 static bool open_bus(void)
 {
 #if CONFIG_IDF_TARGET_ESP32P4
-    if (!(bus = p4_i2c())) return false;   // the sound chip is on the same two wires
+    return false;                          // no motion sensor on this board itself: its old wires are keypad wires now
 #else
     i2c_master_bus_config_t bc = {
         .i2c_port = I2C_NUM_0, .sda_io_num = PIN_MPU_SDA, .scl_io_num = PIN_MPU_SCL,
@@ -184,7 +189,7 @@ bool mpu_init(void)
     if (present) return true;
     if (!open_bus())
     {
-        ESP_LOGW(TAG, "No motion sensor on SDA %d / SCL %d", PIN_MPU_SDA, PIN_MPU_SCL);
+        ESP_LOGW(TAG, "No motion sensor on SDA %d / SCL %d", MPU_LOG_PINS);
         close_bus();
         return false;
     }

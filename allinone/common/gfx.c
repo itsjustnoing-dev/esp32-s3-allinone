@@ -414,11 +414,11 @@ static const font_glyph_t *walk_to(const font_t *font, uint32_t c, const font_gl
 
 static const font_glyph_t *find_glyph(const font_t *font, uint32_t c)
 {
-    // the normal letters (32..383) of the 4 fonts are found right away through a list
-    static const font_t *fonts[4];
-    static const font_glyph_t *quick[4][352];
+    // the normal letters (32..383) of the 6 fonts are found right away through a list
+    static const font_t *fonts[6];
+    static const font_glyph_t *quick[6][352];
     if (c > 0xFFFF || c < 32) return NULL;
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < 6; i++)
     {
         if (!fonts[i]) { walk_to(font, 0, quick[i], 32, 352); fonts[i] = font; }
         if (fonts[i] == font) return c < 384 ? quick[i][c - 32] : walk_to(font, c, NULL, 0, 0);
@@ -460,6 +460,11 @@ static int shade_at(const font_glyph_t *g, int x, int y)
 static int draw_glyph(int x, int y, const font_t *font, uint32_t c, uint16_t color, int scale)
 {
     if (ZERO_WIDTH(c)) return 0;
+    if (font == &font_bold && scale > 1)                           // big titles have real big letters (not blown up)
+    {
+        const font_t *big = scale == 3 ? &font_bold_x3 : &font_bold_x2;
+        if (scale <= 4 && find_glyph(big, c)) return draw_glyph(x, y, big, c, color, scale == 4 ? 2 : 1);
+    }
     bool emoji;
     const font_glyph_t *g = look_up(font, &c, &emoji);
     if (emoji)

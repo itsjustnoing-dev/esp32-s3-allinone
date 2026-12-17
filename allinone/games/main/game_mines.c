@@ -55,7 +55,7 @@ static void place_mines(int safe_x, int safe_y) // first click is always safe
 static void reveal(int x, int y)
 {
     // flood fill with a small stack
-    static int16_t stack[MW * MH * 2][2];
+    static EXT_RAM_BSS_ATTR int16_t stack[MW * MH * 2][2];
     int sp = 0;
     stack[sp][0] = x; stack[sp][1] = y; sp++;
     while (sp)

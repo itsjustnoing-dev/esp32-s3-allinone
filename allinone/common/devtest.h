@@ -37,6 +37,11 @@ void devtest_real(uint32_t buttons);
 // true once the PC sent something (then e.g. DOOM starts keeping a copy of the screen for "!")
 bool devtest_active(void);
 
+// "@x,y<enter>" from the PC = a finger on the screen there. true while it is down.
+bool devtest_touch(int *x, int *y);
+void devtest_finger(int x, int y, int x2, int y2, int ms);   // the same from the program (the web page)
+// "^5" from the PC = key 5 of the keypad
+
 // "Listen": the app passes every block of sound it sends to the speaker (16-bit stereo).
 // After "%" from the PC the next 2 seconds are recorded and sent to the PC (mono, half the rate).
 void devtest_audio(const int16_t *stereo, int frames, int rate);

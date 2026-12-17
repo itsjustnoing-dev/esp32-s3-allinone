@@ -1,6 +1,6 @@
 # The ESP32-P4-NANO (new main board).
-#   .\p4.ps1 build            build everything        .\p4.ps1 build boot|games|player|station
-#   .\p4.ps1 flash COM25      flash everything        .\p4.ps1 flash COM25 boot|games|player|station|soundfont
+#   .\p4.ps1 build            build everything        .\p4.ps1 build boot|games|player|station|doom
+#   .\p4.ps1 flash COM25      flash everything        .\p4.ps1 flash COM25 boot|games|player|station|doom|soundfont
 #   .\p4.ps1 restore COM25    put Waveshare's original demo back (from backup\)
 param([string]$Action = "build", [string]$Arg1 = "", [string]$Arg2 = "")
 $ErrorActionPreference = "Stop"
@@ -11,10 +11,10 @@ $env:PATH = "$venv;" + (($env:PATH -split ';' | Where-Object { $_ -notmatch 'CMa
 $env:IDF_PATH = "$root\..\esp-idf-p4"
 . "$root\..\esp-idf-p4\export.ps1" | Out-Null
 $ErrorActionPreference = "Continue"
-$bins = @{ boot = "bootmenu"; games = "games"; player = "music_player"; station = "station"; wiretest = "wiretest" }
-$addr = @{ boot = "0x10000"; games = "0x9C0000"; player = "0x320000"; station = "0xBC0000"; wiretest = "0xDC0000" }
-$order = @("boot", "player", "games", "station")
-if ("wiretest" -in $Arg1, $Arg2) { $order = @("wiretest") }   # a test program for the wires, in the empty DOOM slot
+$bins = @{ boot = "bootmenu"; games = "games"; player = "music_player"; station = "station"; doom = "doom"; wiretest = "wiretest" }
+$addr = @{ boot = "0x10000"; games = "0x9C0000"; player = "0x320000"; station = "0xBC0000"; doom = "0xDC0000"; wiretest = "0xDC0000" }
+$order = @("boot", "player", "games", "station", "doom")
+if ("wiretest" -in $Arg1, $Arg2) { $order = @("wiretest") }   # a test program for the wires, in the DOOM slot (flash doom again afterwards)
 
 if ($Action -eq "build") {
     foreach ($p in $order) {

@@ -51,7 +51,7 @@ static void sfx_task(void *arg)
             for (int i = 0; i < n; i++)
             {
                 int pos = done + i;
-                int env = 3500 * (total - pos) / total + 500;   // fade out to avoid clicks
+                int env = 7000 * (total - pos) / total + 1000;   // fade out to avoid clicks
                 int16_t s = ((pos % period) < period / 2) ? env : -env;
                 buf[i * 2] = buf[i * 2 + 1] = s;
             }

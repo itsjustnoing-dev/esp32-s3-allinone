@@ -246,7 +246,7 @@ static bool open_file(void)
             gfx_round_rect(8, 30 + i * 23, SCREEN_W - 16, 21, 6, s ? C_WHITE : C_CARD);
             gfx_text(18, 32 + i * 23, names[top + i], F_NORMAL, s ? C_SEL_TEXT : C_WHITE, 0);
         }
-        gfx_text_center(SCREEN_W / 2, 222, "Click / tap: open    C: back", F_SMALL, C_DIM);
+        gfx_text_center(SCREEN_W / 2, 222, "Click / tap: open    B: back", F_SMALL, C_DIM);
         lcd_flush();
         int pick = -1;
         input_event_t ev = input_poll();
@@ -285,7 +285,7 @@ static bool open_file(void)
 // returns true = leave the Notepad
 static bool menu(void)
 {
-    static ui_t u;
+    static EXT_RAM_BSS_ATTR ui_t u;
     ui_clear(&u);
     for (int i = 0; i < 6; i++) ui_add(&u, 40, 30 + i * 32, 240, 28, i);
     int tx, ty;
@@ -430,7 +430,7 @@ void app_notes(void)
     static bool first = true;
     if (first) { text[0] = 0; len = cur = 0; first = false; }
     azerty = score_load("azerty", 0);
-    static ui_t u;
+    static EXT_RAM_BSS_ATTR ui_t u;
     build(&u);
     ui_focus(&u, 0);
     bool focus = !touch_enabled();

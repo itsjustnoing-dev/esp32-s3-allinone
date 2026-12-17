@@ -1,6 +1,13 @@
 // DHT11 temperature + humidity sensor on one data wire (PIN_DHT).
 // The ESP pulls the line low for 20 ms ("wake up"), then the sensor answers with 40 bits:
 // every bit is a short low pulse followed by a high pulse - short high (~26 us) = 0, long high (~70 us) = 1.
+#include "sdkconfig.h"
+#if CONFIG_IDF_TARGET_ESP32P4   // this board has no DHT11 (its pin is a keypad wire now): the weather comes from the internet
+#include <stdbool.h>
+void dht_start(void) {}
+bool dht_get(float *t, float *h) { (void)t; (void)h; return false; }
+bool dht_missing(void) { return true; }
+#else
 #include "station.h"
 #include "syscfg.h"
 #include "driver/gpio.h"
@@ -104,3 +111,4 @@ bool dht_get(float *temp_c, float *hum)
 }
 
 bool dht_missing(void) { return fails >= 3; }
+#endif

@@ -103,7 +103,7 @@ typedef struct {
     long steps_done, stop_after;   // stop_after > 0: stop after that many steps (WAV export)
 } engine_t;
 
-static engine_t live;
+static EXT_RAM_BSS_ATTR engine_t live;
 
 static int step_samples(void) { return FS * 60 / bpm / 4; }   // 4 steps per beat
 
@@ -484,14 +484,14 @@ static const char *describe(int id)
     if (id >= ID_CELL && id < ID_CELL + TRACKS * STEPS)
     {
         int tr = (id - ID_CELL) / STEPS;
-        snprintf(t, sizeof(t), MEL(tr) ? "%s: click = on/off, MODE = note" : "%s: click = on / off", kit->names[tr]);
+        snprintf(t, sizeof(t), MEL(tr) ? "%s: click = on/off, D = note" : "%s: click = on / off", kit->names[tr]);
         return t;
     }
     if (id >= ID_NAME && id < ID_NAME + TRACKS) { snprintf(t, sizeof(t), "%s: click = mute (silent)", kit->names[id - ID_NAME]); return t; }
     if (id >= ID_PAT && id < ID_PAT + PATS) { snprintf(t, sizeof(t), "Pattern %c: 4 beats you can switch", 'A' + id - ID_PAT); return t; }
     switch (id)
     {
-    case ID_PLAY: return "Play / stop (or MENU)";
+    case ID_PLAY: return "Play / stop (or #)";
     case ID_MODE: return "Loop = this pattern, Song = the list";
     case ID_SLOWER: return "Slower";
     case ID_FASTER: return "Faster";
@@ -590,7 +590,7 @@ static void draw(ui_t *u)
 // 6 save slots: returns 1..6, or 0 = cancelled
 static int slot_screen(bool saving)
 {
-    static ui_t u;
+    static EXT_RAM_BSS_ATTR ui_t u;
     ui_clear(&u);
     for (int i = 0; i < 6; i++) ui_add(&u, 16 + (i % 2) * 148, 40 + (i / 2) * 52, 140, 44, i + 1);
     ui_add(&u, 110, 200, 100, 28, 0);
@@ -648,7 +648,7 @@ static int slot_screen(bool saving)
 // the song list: which pattern plays when
 static void song_screen(void)
 {
-    static ui_t u;
+    static EXT_RAM_BSS_ATTR ui_t u;
     ui_clear(&u);
     for (int i = 0; i < SLOTS; i++) ui_add(&u, 12 + (i % 8) * 38, 56 + (i / 8) * 48, 34, 40, i);
     ui_add(&u, 12, 170, 90, 28, 100);    // play the song
@@ -728,10 +728,10 @@ void app_drums(int which)
     live.noise = 0x9E3779B9;
     live.playing = false;
     sfx_set_render(live_render);
-    static ui_t u;
+    static EXT_RAM_BSS_ATTR ui_t u;
     build_ui(&u);
     ui_focus(&u, ID_CELL + 0);
-    say("MENU = play   click = on/off");
+    say("# = play   click = on/off");
     int tx, ty;
     while (touch_tap(&tx, &ty)) {}
     while (1)

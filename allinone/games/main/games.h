@@ -2,6 +2,7 @@
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
+#include "esp_attr.h"      // EXT_RAM_BSS_ATTR = this table lives in the big memory (PSRAM)
 #include "board.h"
 #include "lcd.h"
 #include "gfx.h"
@@ -118,5 +119,10 @@ void game_flight(void);
 void game_beat(void);
 void app_room(void);
 void app_synth(void);
+// with the keypad (app_keys.c, 2026-12-17)
+void game_quickmath(void);
+void game_codebreak(void);
+void game_lightsout(void);
+void app_drumpad(void);
 // "Joystick or tilt?" screen. Returns 1 = tilt, 0 = joystick, -1 = back. No sensor: 0 without asking.
 int control_choose(const char *title, const char *key, const char *tilt_text, const char *joy_text);                         // 3-step motion sensor setup (true = done)

@@ -1,6 +1,6 @@
-// Weather Station app: three pages you swipe through with the joystick (left / right):
-//   1. Clock + weather now     2. Everything at once (time, outside, room)     3. Today + the next days
-// START = settings, click = "click here" link (no WiFi) / update weather, B or GPIO3 = back to the Boot Manager.
+// Weather Station app: five pages you swipe through with a finger or the joystick (left / right):
+//   1. Clock + weather now   2. The next 24 hours   3. The week   4. Wind + air   5. Sun + moon
+// # = settings, A or a tap = update the weather (or the WiFi list when offline), B = back to the home screen.
 #include "station.h"
 #include "topbar.h"
 #include "transition.h"
@@ -27,10 +27,28 @@ void exit_to_bootmenu(void)
     esp_restart();
 }
 
+bool key_c_own;
 input_event_t get_input(void)
 {
+    static bool in_wifi;
     input_event_t ev = input_poll();
     if (ev == EV_EXIT) exit_to_bootmenu();
+    if (ev == EV_C && !key_c_own) ev = EV_STOP;
+    if (ev != EV_NONE) { tap_clear(); return ev; }
+    ev = touch_gesture();
+    if (ev == EV_TAP && tap_y < 24)
+    {
+        // the top bar: the WiFi bars open the WiFi list, the arrow on the left goes back
+        if (tap_x >= SCREEN_W - 46 && net_ready() && !in_wifi)
+        {
+            snd_select();
+            in_wifi = true;
+            wifi_screen();
+            in_wifi = false;
+            tap_clear();                                    // (the screen below draws itself again)
+        }
+        else if (tap_x < 44) { tap_x = tap_y = TAP_BACK; return EV_STOP; }
+    }
     return ev;
 }
 
@@ -40,16 +58,18 @@ void draw_header(const char *title, uint16_t accent)
 {
     gfx_rect(0, 0, SCREEN_W, 22, C_HEADER);
     gfx_line_glow(22, accent);
-    gfx_text(8, 4, title, F_BOLD_S, accent, 200);
-    // WiFi status on the right
-    if (!net_ready()) return;
-    if (net_connected()) wifi_bars(SCREEN_W - 26, 4, net_rssi(), C_ACCENT, C_LINE);
-    else
+    int x = 8;
+    if (touch_ready())                                      // a tap on the arrow = back
     {
-        wifi_bars(SCREEN_W - 26, 4, -100, C_LINE, C_LINE);
-        gfx_rect(SCREEN_W - 26, 11, 20, 2, C_RED);
+        gfx_line(13, 6, 8, 11, 2, accent);
+        gfx_line(8, 11, 13, 16, 2, accent);
+        x = 22;
     }
+    gfx_text(x, 5, title, F_BOLD_S, accent, time_valid() ? 110 : 200);   // (the clock sits in the middle)
+    if (net_ready()) draw_wifi(SCREEN_W - 26, 3);           // the WiFi bars on the right (tap = the WiFi list)
 }
+
+void draw_wifi(int x, int y) { wifi_icon(x, y, net_level(), net_conn_state() == CONN_BUSY, C_WHITE, HEX(0x7C86A0)); }
 
 void draw_footer(const char *hint)
 {
@@ -59,12 +79,7 @@ void draw_footer(const char *hint)
 
 void wifi_bars(int x, int y, int rssi, uint16_t on, uint16_t off)
 {
-    int level = rssi > -55 ? 4 : rssi > -67 ? 3 : rssi > -77 ? 2 : rssi > -90 ? 1 : 0;
-    for (int i = 0; i < 4; i++)
-    {
-        int h = 4 + i * 3;
-        gfx_rect(x + i * 5, y + 14 - h, 3, h, i < level ? on : off);
-    }
+    wifi_icon(x, y - 1, wifi_bars_of(rssi), false, on, off);
 }
 
 void fmt_temp(char *out, int len, float c, bool unit, bool decimal)
@@ -115,7 +130,7 @@ void show_message(const char *title, const char *line1, const char *line2, uint1
     while (now_ms() < end)
     {
         input_event_t ev = get_input();
-        if (ms > 1500 && (ev == EV_SELECT || ev == EV_STOP)) break;   // long messages can be skipped
+        if ((ms > 1500 && (ev == EV_SELECT || ev == EV_STOP)) || ev == EV_TAP) break;   // long messages can be skipped
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
@@ -181,12 +196,13 @@ void app_main(void)
 
     lcd_init();
     input_init();
-    static const char *const names[8] = {"Weather Station", "AI Assistant", "Timer", "File Explorer", "Browser", "Terminal",
-                                         "Calendar", "PC Transfer"};
-    static const char *const subs[8] = {"Warming up the thermometer...", "Waking up Sparky...", "Winding up the clock...",
+    static const char *const names[12] = {"Weather Station", "AI Assistant", "Timer", "File Explorer", "Browser", "Terminal",
+                                         "Calendar", "PC Transfer", "WiFi", "Radio", "World Clock", "Money"};
+    static const char *const subs[12] = {"Warming up the thermometer...", "Waking up Sparky...", "Winding up the clock...",
                                         "Dusting off the folders...", "Connecting to the internet...", "Booting the shell...",
-                                        "Flipping to today...", "Opening the doors for your files..."};
-    if (mode < 0 || mode > 7) mode = MODE_WEATHER;
+                                        "Flipping to today...", "Opening the doors for your files...", "Looking for networks...",
+                                        "Warming up the antenna...", "Looking around the world...", "Counting the coins..."};
+    if (mode < 0 || mode > 11) mode = MODE_WEATHER;
     gfx_clear(C_BG);
     gfx_text_center(SCREEN_W / 2, 100, names[mode], F_BOLD, C_ACCENT);
     gfx_text_center(SCREEN_W / 2, 124, subs[mode], F_SMALL, C_MUTED);
@@ -197,8 +213,18 @@ void app_main(void)
     config_load();
     sfx_init();
     sfx_set_enabled(cfg.sound);
-    tune_hello();
-    if (mode != MODE_FILES && mode != MODE_TIMER) net_init();   // the timer and files work without WiFi
+    touch_init();
+    if (mode != MODE_WIFI) tune_hello();
+    if (mode != MODE_FILES && mode != MODE_TIMER) net_init(mode == MODE_WEATHER);   // the timer and files work without WiFi
+    if (mode == MODE_WIFI)                                  // the WiFi bars on the home screen: only the list
+    {
+        if (!net_ready()) show_message("WiFi is off", "Switch it on in Settings > Modules", NULL, C_ORANGE, 2500);
+        else wifi_screen();
+        exit_to_bootmenu();
+    }
+    if (mode == MODE_RADIO) radio_app();
+    if (mode == MODE_WORLD) world_app();
+    if (mode == MODE_MONEY) money_app();
     if (mode == MODE_AI) ai_app();
     if (mode == MODE_TIMER) timer_app();
     if (mode == MODE_FILES) files_app();
@@ -207,7 +233,6 @@ void app_main(void)
     if (mode == MODE_CALENDAR) calendar_app();
     if (mode == MODE_UPLOAD) upload_app();
 
-    dht_start();
     buf_old = heap_caps_malloc(SCREEN_W * SCREEN_H * 2, MALLOC_CAP_SPIRAM);
     buf_new = heap_caps_malloc(SCREEN_W * SCREEN_H * 2, MALLOC_CAP_SPIRAM);
 
@@ -257,6 +282,7 @@ void app_main(void)
         input_event_t ev = get_input();
         if (input_dir_now() == EV_NONE) stick_free = true;
         if (ev == EV_STOP) { snd_back(); vTaskDelay(pdMS_TO_TICKS(60)); exit_to_bootmenu(); }
+        if (touch_ready() && ev != EV_NONE) stick_free = stick_free || input_dir_now() == EV_NONE;   // (a swipe is always "free")
         if ((ev == EV_RIGHT || ev == EV_LEFT) && stick_free)
         {
             stick_free = false;   // one swipe per push: let the stick go back to the middle first
@@ -273,7 +299,7 @@ void app_main(void)
             settings_screen();
             dirty = true;
         }
-        else if (ev == EV_SELECT)
+        else if (ev == EV_SELECT || (ev == EV_TAP && tap_y > 24))
         {
             snd_select();
             if (page_link_active()) wifi_screen();

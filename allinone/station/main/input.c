@@ -8,6 +8,7 @@
 #include "lcd.h"
 #include "syscfg.h"
 #include "board.h"
+#include "pad.h"
 #include "esp_adc/adc_oneshot.h"
 #include "esp_timer.h"
 #include <stdbool.h>
@@ -33,7 +34,7 @@ static int pin_level(gpio_num_t p)
 #ifdef PIN_BTN_A
     if ((p == PIN_BTN_A || p == PIN_BTN_B || p == PIN_BTN_START || p == PIN_BTN_SELECT) && !sys_on(SYS_BTNS)) return 1;
 #endif
-    return gpio_get_level(p);
+    return pad_level(p);
 }
 static esp_err_t joy_read(adc_oneshot_unit_handle_t a, adc_channel_t ch, int *v)
 {
@@ -41,7 +42,7 @@ static esp_err_t joy_read(adc_oneshot_unit_handle_t a, adc_channel_t ch, int *v)
     if (ch == JOY_ADC_Y && (test_keys & (TB_UP | TB_DOWN))) { *v = (test_keys & TB_UP) ? 0 : 4095; return ESP_OK; }
     if (ch == JOY_ADC_X && (test_keys & (TB_LEFT | TB_RIGHT))) { *v = (test_keys & TB_LEFT) ? 4095 : 0; return ESP_OK; }
     if (!sys_on(SYS_JOY)) { *v = 2048; return ESP_OK; }
-    esp_err_t e = adc_oneshot_read(a, ch, v);
+    esp_err_t e = sys_joy_read(a, ch, v);
     if (e == ESP_OK) *v = sys_joy_guard(ch == JOY_ADC_Y, *v);   // (no joystick connected = the middle)
     return e;
 }
@@ -55,12 +56,12 @@ void input_init(void)
     adc_oneshot_config_channel(adc, JOY_ADC_Y, &ccfg);
 
     gpio_config_t io = {
-        .pin_bit_mask = (1ULL << PIN_JOY_SW) | (1ULL << PIN_BTN_STOP) | (1ULL << PIN_BTN_A) |
-                        (1ULL << PIN_BTN_B) | (1ULL << PIN_BTN_START) | (1ULL << PIN_BTN_SELECT),
+        .pin_bit_mask = PAD_GPIO_MASK,
         .mode = GPIO_MODE_INPUT,
         .pull_up_en = GPIO_PULLUP_ENABLE,
     };
     gpio_config(&io);
+    pad_init();
 }
 
 static input_event_t read_direction(void)
@@ -125,19 +126,20 @@ static void test_poll(void)
         screen_set = true;
         devtest_set_screen(lcd_framebuffer(), 320, 240, true);
     }
-    test_keys = devtest_keys();
-    uint32_t real = 0;
-    if (gpio_get_level(PIN_BTN_STOP) == 0) real |= TB_STOP;
-    if (gpio_get_level(PIN_JOY_SW) == 0) real |= TB_CLICK;
-    if (gpio_get_level(PIN_BTN_A) == 0) real |= TB_A;
-    if (gpio_get_level(PIN_BTN_B) == 0) real |= TB_B;
-    if (gpio_get_level(PIN_BTN_START) == 0) real |= TB_START;
-    if (gpio_get_level(PIN_BTN_SELECT) == 0) real |= TB_SELECT;
+    uint32_t pad = pad_buttons();
+    test_keys = devtest_keys() | pad;
+    uint32_t real = pad_raw();
+    if (pad_level(PIN_BTN_STOP) == 0) real |= TB_STOP;
+    if (pad_level(PIN_JOY_SW) == 0) real |= TB_CLICK;
+    if (pad_level(PIN_BTN_A) == 0) real |= TB_A;
+    if (pad_level(PIN_BTN_B) == 0) real |= TB_B;
+    if (pad_level(PIN_BTN_START) == 0) real |= TB_START;
+    if (pad_level(PIN_BTN_SELECT) == 0) real |= TB_SELECT;
     int x = 2048, y = 2048;
     if (sys_on(SYS_JOY))
     {
-        adc_oneshot_read(adc, JOY_ADC_X, &x);
-        adc_oneshot_read(adc, JOY_ADC_Y, &y);
+        sys_joy_read(adc, JOY_ADC_X, &x);
+        sys_joy_read(adc, JOY_ADC_Y, &y);
         x = sys_joy_guard(false, x); y = sys_joy_guard(true, y);
     }
     if (y < 1000) real |= TB_UP;
@@ -152,9 +154,15 @@ static input_event_t input_poll_inner(void);
 // a press while the "time's up" banner shows only closes the banner
 input_event_t input_poll(void) { return (input_event_t)topbar_filter(input_poll_inner()); }
 
+#if CONFIG_IDF_TARGET_ESP32P4
+#define HAVE_C_KEY 1
+#else
+#define HAVE_C_KEY 0
+#endif
 static input_event_t input_poll_inner(void)
 {
     test_poll();
+    if (pad_home()) return EV_EXIT;          // # held: straight to the home screen
     int64_t now = esp_timer_get_time() / 1000;
     bool stop = pin_level(PIN_BTN_STOP) == 0;
     bool sw = pin_level(PIN_JOY_SW) == 0;
@@ -186,7 +194,7 @@ static input_event_t input_poll_inner(void)
 
     // --- GPIO3: fires when released
     static bool stop_prev = false;
-    if (stop_prev && !stop) { stop_prev = stop; return EV_STOP; }
+    if (stop_prev && !stop) { stop_prev = stop; return HAVE_C_KEY ? EV_C : EV_STOP; }
     stop_prev = stop;
 
     // --- Joystick click: short press = SELECT on release, long press = SELECT_LONG

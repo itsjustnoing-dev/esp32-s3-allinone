@@ -2,6 +2,7 @@
 #include "station.h"
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "sfx.h"
@@ -19,7 +20,7 @@ static void country_screen(void)
         if (sel < top) top = sel;
         if (sel >= top + ROWS) top = sel - ROWS + 1;
         gfx_clear(C_BG);
-        draw_header("CHOOSE YOUR COUNTRY", C_ORANGE);
+        draw_header("COUNTRY", C_ORANGE);
         for (int r = 0; r < ROWS && top + r < country_count; r++)
         {
             int i = top + r, y = 28 + r * RH;
@@ -34,11 +35,12 @@ static void country_screen(void)
         int bh = 184 * ROWS / country_count;
         gfx_round_rect(SCREEN_W - 7, 28, 4, 184, 2, C_LINE);
         gfx_round_rect(SCREEN_W - 7, 28 + (184 - bh) * sel / (country_count - 1), 4, bh, 2, C_ORANGE);
-        draw_footer("Click: choose   C: back   (weather at the capital)");
+        draw_footer("Click: choose   B: back   (weather at the capital)");
         lcd_flush();
 
         input_event_t ev;
         while ((ev = get_input()) == EV_NONE) vTaskDelay(pdMS_TO_TICKS(10));
+        if (ev == EV_TAP && tap_in(0, 28, SCREEN_W, ROWS * RH) && top + (tap_y - 28) / RH < country_count) { sel = top + (tap_y - 28) / RH; ev = EV_SELECT; }
         if (ev == EV_UP) { sel = (sel + country_count - 1) % country_count; snd_move(); }
         else if (ev == EV_DOWN) { sel = (sel + 1) % country_count; snd_move(); }
         else if (ev == EV_LEFT) { sel = sel > ROWS ? sel - ROWS : 0; snd_move(); }
@@ -48,12 +50,75 @@ static void country_screen(void)
         {
             snd_select();
             strlcpy(cfg.country, countries[sel].name, sizeof(cfg.country));
+            cfg.town[0] = 0;
+            cfg.lat = countries[sel].lat;
+            cfg.lon = countries[sel].lon;
             config_save();
             apply_timezone();
             weather_refresh();
             char m[60];
             snprintf(m, sizeof(m), "Packing my bags for %s...", countries[sel].city);
             show_message("Saved!", countries[sel].name, m, C_GREEN, 1400);
+            return;
+        }
+    }
+}
+
+// ---------------------------------------------------------------- your own town
+
+static void town_screen(void)
+{
+    if (!net_connected()) { show_message("WiFi needed", "Looking up a town needs the internet", NULL, C_ORANGE, 1800); return; }
+    char text[40] = "";
+    if (!keyboard_input("YOUR TOWN", "The weather of...", text, 38, "type a town or village", false) || strlen(text) < 2) return;
+    gfx_clear(C_BG);
+    draw_header("YOUR TOWN", C_ORANGE);
+    draw_spinner(SCREEN_W / 2, 100, 16, C_ORANGE);
+    gfx_text_center(SCREEN_W / 2, 134, "Looking on the map...", F_NORMAL, C_MUTED);
+    lcd_flush();
+    static EXT_RAM_BSS_ATTR place_t pl[7];
+    int n = place_search(text, pl, 7), sel = 0;
+    if (n <= 0)
+    {
+        show_message(n ? "No answer" : "Not found", n ? "The map didn't answer, try again" : "Is it spelled right?", NULL, C_ORANGE, 2000);
+        return;
+    }
+    while (1)
+    {
+        gfx_clear(C_BG);
+        draw_header("WHICH ONE?", C_ORANGE);
+        for (int i = 0; i < n; i++)
+        {
+            int y = 28 + i * 27;
+            bool hl = i == sel;
+            gfx_round_rect(6, y, SCREEN_W - 12, 25, 8, hl ? C_ACCENT : C_CARD);
+            int x = gfx_text(16, y + 4, pl[i].name, F_NORMAL, hl ? C_SEL_TEXT : C_WHITE, 150);
+            gfx_text(x + 10, y + 6, pl[i].where, F_SMALL, hl ? C_SEL_TEXT : C_MUTED, SCREEN_W - 20 - x - 10);
+        }
+        draw_footer("Click or tap: this one   B: back");
+        lcd_flush();
+        input_event_t ev;
+        while ((ev = get_input()) == EV_NONE) vTaskDelay(pdMS_TO_TICKS(10));
+        if (ev == EV_TAP && tap_in(0, 28, SCREEN_W, n * 27)) { sel = (tap_y - 28) / 27; ev = EV_SELECT; }
+        if (ev == EV_UP) { sel = (sel + n - 1) % n; snd_move(); }
+        else if (ev == EV_DOWN) { sel = (sel + 1) % n; snd_move(); }
+        else if (ev == EV_STOP || ev == EV_START) { snd_back(); return; }
+        else if (ev == EV_SELECT)
+        {
+            snd_select();
+            strlcpy(cfg.town, pl[sel].name, sizeof(cfg.town));
+            cfg.lat = pl[sel].lat;
+            cfg.lon = pl[sel].lon;
+            for (int i = 0; i < country_count; i++)                       // in another country: its clock too
+            {
+                const char *w = pl[sel].where, *c = countries[i].name;
+                size_t lw = strlen(w), lc = strlen(c);
+                if (lw >= lc && !strcasecmp(w + lw - lc, c)) strlcpy(cfg.country, c, sizeof(cfg.country));
+            }
+            config_save();
+            apply_timezone();
+            weather_refresh();
+            show_message("Saved!", cfg.town, "Asking the clouds above it...", C_GREEN, 1200);
             return;
         }
     }
@@ -70,45 +135,47 @@ void settings_screen(void)
     {
         gfx_clear(C_BG);
         draw_header("SETTINGS", C_ACCENT);
-        const char *labels[8] = {"WiFi", "Country", "Temperature", "Clock", "Sound", "Cuckoo every hour",
-                                 "Forget WiFi", "Back to Boot Manager"};
+        const char *labels[8] = {"WiFi", "Country", "Town", "Temperature", "Clock", "Sound", "Cuckoo every hour",
+                                 "Forget WiFi"};
         char vals[8][48] = {""};
         strlcpy(vals[0], net_connected() ? net_ssid() : "Not connected", sizeof(vals[0]));
         strlcpy(vals[1], cfg.country, sizeof(vals[1]));
-        strlcpy(vals[2], cfg.fahrenheit ? "°F" : "°C", sizeof(vals[2]));
-        strlcpy(vals[3], cfg.clock12 ? "12-hour" : "24-hour", sizeof(vals[3]));
-        strlcpy(vals[4], cfg.sound ? "On" : "Off", sizeof(vals[4]));
-        strlcpy(vals[5], cfg.chime ? "On" : "Off", sizeof(vals[5]));
-        if (confirm_forget) strlcpy(vals[6], "Click again to forget", sizeof(vals[6]));
+        snprintf(vals[2], sizeof(vals[2]), "%s", cfg.town[0] ? cfg.town : country_current()->city);
+        strlcpy(vals[3], cfg.fahrenheit ? "°F" : "°C", sizeof(vals[3]));
+        strlcpy(vals[4], cfg.clock12 ? "12-hour" : "24-hour", sizeof(vals[4]));
+        strlcpy(vals[5], cfg.sound ? "On" : "Off", sizeof(vals[5]));
+        strlcpy(vals[6], cfg.chime ? "On" : "Off", sizeof(vals[6]));
+        if (confirm_forget) strlcpy(vals[7], "Click again to forget", sizeof(vals[7]));
         for (int i = 0; i < N; i++)
         {
             int y = 28 + i * 21;
             bool hl = i == sel;
             if (hl) gfx_round_rect(6, y, SCREEN_W - 12, 20, 7, C_ACCENT);
-            uint16_t fg = hl ? C_SEL_TEXT : (i == 6 ? C_RED : C_TEXT);
+            uint16_t fg = hl ? C_SEL_TEXT : (i == 7 ? C_RED : C_TEXT);
             gfx_text(16, y + 2, labels[i], F_NORMAL, fg, 0);
             if (vals[i][0])
                 gfx_text(SCREEN_W - 16 - gfx_text_width(vals[i], F_NORMAL), y + 2, vals[i], F_NORMAL,
-                         hl ? C_SEL_TEXT : (i == 6 ? C_RED : C_MUTED), 0);
+                         hl ? C_SEL_TEXT : (i == 7 ? C_RED : C_MUTED), 0);
         }
         // info line: takes turns showing the connection, a joke about the signal and the weather age
         gfx_round_rect(6, 198, SCREEN_W - 12, 22, 8, C_CARD);
         char a[64];
         weather_t w;
         int which = (int)(now_ms() / 3000) % 3;
-        if (!net_connected()) strcpy(a, which ? "Offline - only the DHT11 works" : "Settings are saved in config.txt");
+        if (!net_connected()) strcpy(a, which ? "Offline - no new weather now" : "Settings are saved in config.txt");
         else if (which == 0) snprintf(a, sizeof(a), "IP %s   Signal %d dBm", net_ip(), net_rssi());
         else if (which == 1) strlcpy(a, fun_signal(net_rssi()), sizeof(a));
         else if (weather_get(&w)) snprintf(a, sizeof(a), "Weather updated %d min ago", (int)((now_ms() - w.fetched_ms) / 60000));
         else strcpy(a, "Still waiting for the clouds...");
         gfx_text_center(SCREEN_W / 2, 202, a, F_SMALL, which == 1 && net_connected() ? C_YELLOW : C_MUTED);
-        draw_footer("Click: change   MENU or C: back");
+        draw_footer("Click: change   # or B: back");
         lcd_flush();
 
         input_event_t ev;
         int64_t idle = now_ms();
         while ((ev = get_input()) == EV_NONE && now_ms() - idle < 1000) vTaskDelay(pdMS_TO_TICKS(10));
         if (ev == EV_NONE) continue;   // redraw once a second (signal, minutes)
+        if (ev == EV_TAP && tap_in(0, 28, SCREEN_W, N * 21)) { if ((tap_y - 28) / 21 != sel) confirm_forget = false; sel = (tap_y - 28) / 21; ev = EV_SELECT; }
         if (ev != EV_SELECT) confirm_forget = false;
         if (ev == EV_UP) { sel = (sel + N - 1) % N; snd_move(); }
         else if (ev == EV_DOWN) { sel = (sel + 1) % N; snd_move(); }
@@ -118,33 +185,31 @@ void settings_screen(void)
             snd_select();
             if (sel == 0) { wifi_screen(); if (net_connected()) return; }
             else if (sel == 1) country_screen();
-            else if (sel == 2) { cfg.fahrenheit = !cfg.fahrenheit; config_save(); }
-            else if (sel == 3) { cfg.clock12 = !cfg.clock12; config_save(); }
-            else if (sel == 4)
+            else if (sel == 2) town_screen();
+            else if (sel == 3) { cfg.fahrenheit = !cfg.fahrenheit; config_save(); apply_timezone(); }
+            else if (sel == 4) { cfg.clock12 = !cfg.clock12; config_save(); }
+            else if (sel == 5)
             {
                 cfg.sound = !cfg.sound;
                 sfx_set_enabled(cfg.sound);
                 config_save();
                 if (cfg.sound) tune_hello();
             }
-            else if (sel == 5)
+            else if (sel == 6)
             {
                 cfg.chime = !cfg.chime;
                 config_save();
                 if (cfg.chime) tune_cuckoo(1);
             }
-            else if (sel == 6)
+            else if (!confirm_forget) confirm_forget = true;
+            else
             {
-                if (!confirm_forget) confirm_forget = true;
-                else
-                {
-                    confirm_forget = false;
-                    net_forget();
-                    tune_offline();
-                    show_message("WiFi forgotten", "wifi.txt was deleted", "Who are you again? I forgot.", C_ORANGE, 1800);
-                }
+                confirm_forget = false;
+                wifi_file_delete();
+                net_forget();
+                tune_offline();
+                show_message("WiFi forgotten", "The password is gone from this device", "Who are you again? I forgot.", C_ORANGE, 1800);
             }
-            else exit_to_bootmenu();
         }
     }
 }
@@ -168,7 +233,7 @@ static conn_state_t connect_and_wait(const char *ssid, const char *pass)
         char t[32];
         snprintf(t, sizeof(t), "%d s", (int)((now_ms() - start) / 1000));
         gfx_text_center(SCREEN_W / 2, 190, t, F_SMALL, C_DIM);
-        draw_footer("C: cancel");
+        draw_footer("B: cancel");
         lcd_flush();
         static int64_t last_blip;
         if (now_ms() - last_blip > 700) { sfx_tone(1500, 6); last_blip = now_ms(); }   // little "searching" blip
@@ -183,26 +248,26 @@ static conn_state_t connect_and_wait(const char *ssid, const char *pass)
 // Returns true when connected.
 static bool join(const ap_t *ap)
 {
-    char saved_ssid[33] = "", pass[65] = "";
-    char saved_pass[65] = "";
-    if (wifi_file_load(saved_ssid, sizeof(saved_ssid), saved_pass, sizeof(saved_pass)) && !strcmp(saved_ssid, ap->ssid))
-        strlcpy(pass, saved_pass, sizeof(pass));   // we know this one: the password is filled in already
+    char pass[65] = "";
+    bool ask = !wifi_known(ap->ssid, pass, sizeof(pass)) && ap->secure;   // a network we know: no typing, connect right away
     while (1)
     {
         char sub[48];
         snprintf(sub, sizeof(sub), "for  %s", ap->ssid);
-        if (ap->secure && !keyboard_input("WIFI PASSWORD", sub, pass, 63, "type the password (no peeking!)", true)) return false;
+        if (ask && !keyboard_input("WIFI PASSWORD", sub, pass, 63, "type the password (no peeking!)", true)) return false;
         conn_state_t r = connect_and_wait(ap->ssid, ap->secure ? pass : "");
         if (r == CONN_OK)
         {
             wifi_file_save(ap->ssid, ap->secure ? pass : "");
-            show_message("Connected!", fun_connected((int)(now_ms() / 1000)), "Saved in wifi.txt - next time I connect by myself", C_GREEN, 2400);
+            tune_connected();
+            show_message("Connected!", fun_connected((int)(now_ms() / 1000)), "Next time I connect by myself", C_GREEN, 1500);
             return true;
         }
         if (r == CONN_WRONG_PASSWORD && ap->secure)
         {
             tune_wrong();
             show_message("Wrong password", fun_wrong_password((int)(now_ms() / 1000)), "Check it and try again", C_RED, 1800);
+            ask = true;
             continue;   // back to the keyboard, the text is still there
         }
         tune_wrong();
@@ -214,11 +279,10 @@ static bool join(const ap_t *ap)
 
 void wifi_screen(void)
 {
-    static ap_t aps[24];
+    static EXT_RAM_BSS_ATTR ap_t aps[24];
     int n = 0, sel = 0, top = 0;
     bool rescan = true;
     const int ROWS = 7, RH = 26;
-    char saved_ssid[33] = "", saved_pass[65];
     while (1)
     {
         if (rescan)
@@ -235,7 +299,6 @@ void wifi_screen(void)
             sfx_tone(n ? 1500 : 400, 40);
             sel = top = 0;
             rescan = false;
-            if (!wifi_file_load(saved_ssid, sizeof(saved_ssid), saved_pass, sizeof(saved_pass))) saved_ssid[0] = 0;
         }
         if (sel < top) top = sel;
         if (sel >= top + ROWS) top = sel - ROWS + 1;
@@ -245,18 +308,18 @@ void wifi_screen(void)
         if (n == 0)
         {
             gfx_text_center(SCREEN_W / 2, 90, "No WiFi found", F_BOLD, C_WHITE);
-            gfx_text_center(SCREEN_W / 2, 114, "Are we in a cave? Press MODE to look again", F_SMALL, C_MUTED);
+            gfx_text_center(SCREEN_W / 2, 114, "Are we in a cave? Press D to look again", F_SMALL, C_MUTED);
         }
         for (int r = 0; r < ROWS && top + r < n; r++)
         {
             int i = top + r, y = 28 + r * RH;
             bool hl = i == sel;
             bool is_cur = net_connected() && !strcmp(net_ssid(), aps[i].ssid);
-            bool is_saved = !is_cur && saved_ssid[0] && !strcmp(saved_ssid, aps[i].ssid);
+            bool is_saved = !is_cur && wifi_known(aps[i].ssid, NULL, 0);
             if (hl) gfx_round_rect(4, y, SCREEN_W - 14, RH - 2, 8, C_ACCENT);
             uint16_t fg = hl ? C_SEL_TEXT : C_TEXT;
-            wifi_bars(12, y + 4, aps[i].rssi, hl ? C_SEL_TEXT : C_ACCENT, hl ? th.accent_soft : C_LINE);
-            const char *tag = is_cur ? "Connected" : is_saved ? "Saved" : NULL;
+            wifi_bars(12, y + 4, aps[i].rssi, hl ? C_SEL_TEXT : C_WHITE, hl ? th.accent_soft : C_LINE);
+            const char *tag = is_cur ? "Connected" : is_saved ? "Known" : NULL;
             int tag_w = tag ? gfx_text_width(tag, F_SMALL) + 12 : 0;
             gfx_text(38, y + 4, aps[i].ssid, F_NORMAL, fg, 230 - tag_w);
             if (tag)
@@ -273,11 +336,14 @@ void wifi_screen(void)
             gfx_round_rect(SCREEN_W - 7, 28, 4, 182, 2, C_LINE);
             gfx_round_rect(SCREEN_W - 7, 28 + (182 - bh) * sel / (n - 1), 4, bh, 2, C_ACCENT);
         }
-        draw_footer("Click: connect   MODE: scan again   C: back");
+        draw_footer("Click: connect   D: scan again   B: back");
         lcd_flush();
 
         input_event_t ev;
-        while ((ev = get_input()) == EV_NONE) vTaskDelay(pdMS_TO_TICKS(10));
+        bool was_on = net_connected();
+        while ((ev = get_input()) == EV_NONE && net_connected() == was_on) vTaskDelay(pdMS_TO_TICKS(10));
+        if (ev == EV_TAP && tap_in(0, 28, SCREEN_W, ROWS * RH) && top + (tap_y - 28) / RH < n) { sel = top + (tap_y - 28) / RH; ev = EV_SELECT; }
+        else if (ev == EV_TAP && tap_y > SCREEN_H - 24) ev = EV_OPTION;                 // the line at the bottom: scan again
         if (ev == EV_UP && n) { sel = (sel + n - 1) % n; snd_move(); }
         else if (ev == EV_DOWN && n) { sel = (sel + 1) % n; snd_move(); }
         else if (ev == EV_OPTION) { snd_select(); rescan = true; }
@@ -298,8 +364,7 @@ void wifi_screen(void)
 // 20 seconds, it offers the WiFi list. true = online, false = the user went back (B).
 bool wait_for_wifi(const char *title)
 {
-    char ssid[33] = "", pass[65];
-    bool saved = wifi_file_load(ssid, sizeof(ssid), pass, sizeof(pass));
+    bool saved = wifi_known_count() > 0;
     int64_t start = now_ms();
     while (!net_connected())
     {
@@ -310,27 +375,27 @@ bool wait_for_wifi(const char *title)
         {
             draw_spinner(SCREEN_W / 2, 96, 18, C_ACCENT);
             char t[64];
-            snprintf(t, sizeof(t), "Connecting to %s...", ssid);
+            snprintf(t, sizeof(t), "Connecting to %s...", wifi_known_name(0));
             gfx_text_center(SCREEN_W / 2, 132, t, F_BOLD, C_WHITE);
             gfx_text_center(SCREEN_W / 2, 156, fun_connecting((int)(now_ms() / 3000)), F_SMALL, C_MUTED);
-            draw_footer("Click: pick another WiFi   C: back");
+            draw_footer("Click: pick another WiFi   B: back");
         }
         else
         {
             gfx_text_center(SCREEN_W / 2, 56, saved ? "Can't reach the WiFi" : "No WiFi saved yet", F_BOLD, C_WHITE);
-            gfx_text_center(SCREEN_W / 2, 80, saved ? ssid : "Pick your network once, it connects by itself after that.",
+            gfx_text_center(SCREEN_W / 2, 80, saved ? "None of the networks I know is here" : "Pick your network once, it connects by itself after that.",
                             F_SMALL, C_MUTED);
             wifi_link(140);
-            draw_footer("Click: WiFi list   C: back");
+            draw_footer("Click: WiFi list   B: back");
         }
         lcd_flush();
         input_event_t ev = get_input();
         if (ev == EV_STOP) return false;
-        if (ev == EV_SELECT)
+        if (ev == EV_SELECT || (ev == EV_TAP && tap_y > 24))
         {
             snd_select();
             wifi_screen();
-            saved = wifi_file_load(ssid, sizeof(ssid), pass, sizeof(pass));
+            saved = wifi_known_count() > 0;
             start = now_ms();
         }
         vTaskDelay(pdMS_TO_TICKS(30));

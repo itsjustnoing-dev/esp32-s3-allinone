@@ -274,12 +274,42 @@ static void press(uint32_t buttons, int ms)
     held_until = esp_timer_get_time() + ms * 1000LL;
 }
 
+// "@x,y<enter>" = a finger taps there, "@x,y,x2,y2<enter>" = it slides from there to x2, y2
+static int ft[4], ft_ms;
+static int64_t ft_start;
+static void fake_touch(const char *s)
+{
+    int n = sscanf(s, "%d,%d,%d,%d", &ft[0], &ft[1], &ft[2], &ft[3]);
+    if (n < 2) return;
+    if (n < 4) { ft[2] = ft[0]; ft[3] = ft[1]; }
+    ft_ms = n < 4 ? 150 : 350;
+    ft_start = esp_timer_get_time();
+}
+
+void devtest_finger(int x, int y, int x2, int y2, int ms)
+{
+    ft[0] = x; ft[1] = y; ft[2] = x2; ft[3] = y2;
+    ft_ms = ms > 0 ? ms : 150;
+    ft_start = esp_timer_get_time();
+}
+
+extern void pad_press(char key, int ms) __attribute__((weak));       // common/pad.c
+bool devtest_touch(int *x, int *y)
+{
+    if (!ft_start) return false;
+    int ms = (int)((esp_timer_get_time() - ft_start) / 1000);
+    if (ms > ft_ms) { ft_start = 0; return false; }
+    *x = ft[0] + (ft[2] - ft[0]) * ms / ft_ms;
+    *y = ft[1] + (ft[3] - ft[1]) * ms / ft_ms;
+    return true;
+}
+
 uint32_t devtest_keys(void)
 {
     static bool ready;
     static int code = -1;
     static char name[180];
-    static bool is_file;
+    static bool is_file, is_touch;
     static int name_n = -1;
     if (!ready)
     {
@@ -300,16 +330,20 @@ uint32_t devtest_keys(void)
     )
     {
         active = true;
-        if (name_n < 0 && (c == '=' || c == '+')) { name_n = 0; is_file = c == '+'; continue; }            // =Life<enter> = open that game or Studio app
+        if (name_n < 0 && (c == '=' || c == '+' || c == '@')) { name_n = 0; is_file = c == '+'; is_touch = c == '@'; continue; }            // =Life<enter> = open that game or Studio app
         if (name_n >= 0)
         {
             if (c >= 32) { if (name_n < (int)sizeof(name) - 1) name[name_n++] = c; continue; }
             name[name_n] = 0;
             name_n = -1;
             if (is_file) { get_file(name); continue; }
+            if (is_touch) { fake_touch(name); continue; }
             if (devtest_open) devtest_open(name);
             continue;
         }
+        static bool is_key;
+        if (is_key) { is_key = false; if (pad_press) pad_press(c, 150); continue; }
+        if (c == '^' && code < 0) { is_key = true; continue; }
         if (c == '#') { code = 0; continue; }
         if (code >= 0)
         {

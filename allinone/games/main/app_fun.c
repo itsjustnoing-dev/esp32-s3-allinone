@@ -26,7 +26,7 @@ static input_event_t fun_input(void)
 #define LH 42
 #define LC 5
 #define LY 30
-static uint8_t cells[LH][LW], next_cells[LH][LW];   // 0 = empty, else age (1 = just born)
+static EXT_RAM_BSS_ATTR uint8_t cells[LH][LW], next_cells[LH][LW];   // 0 = empty, else age (1 = just born)
 
 static void life_step(void)
 {
@@ -214,8 +214,8 @@ void app_fractal(void)
         {
             hint_drawn = true;
             gfx_round_rect(10, 200, 300, 34, 10, HEX(0x101018));
-            gfx_text_center(SCREEN_W / 2, 203, "Tap / click: zoom in   A or C: out   stick: move", F_SMALL, HEX(0xFFFFFF));
-            gfx_text_center(SCREEN_W / 2, 218, "MODE: colors   MENU: other fractal   all out + C: back", F_SMALL, HEX(0xB0B0C0));
+            gfx_text_center(SCREEN_W / 2, 203, "Tap / click: zoom in   C or B: out   stick: move", F_SMALL, HEX(0xFFFFFF));
+            gfx_text_center(SCREEN_W / 2, 218, "D: colors   #: other fractal   all out + B: back", F_SMALL, HEX(0xB0B0C0));
         }
         lcd_flush();
 

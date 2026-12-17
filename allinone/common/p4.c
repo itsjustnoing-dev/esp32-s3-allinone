@@ -5,12 +5,15 @@
 #include "board_p4.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
+#include "driver/ledc.h"
 #include "driver/sdmmc_host.h"
 #include "sd_pwr_ctrl_by_on_chip_ldo.h"
 #include "esp_vfs_fat.h"
 #include "sdmmc_cmd.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
+#include <math.h>
 
 static const char *TAG = "p4";
 static sd_pwr_ctrl_handle_t sd_power;
@@ -23,7 +26,7 @@ void p4_board_init(void)
     static bool done;
     if (done) return;
     done = true;
-    // LDO 4 = power of the SD card AND of the pins GPIO39..48 (buttons C, MENU, MODE)
+    // LDO 4 = power of the SD card AND of the pins GPIO39..48 (GPIO47 = the light of the screen)
     sd_pwr_ctrl_ldo_config_t lc = {.ldo_chan_id = 4};
     if (sd_pwr_ctrl_new_on_chip_ldo(&lc, &sd_power) == ESP_OK) sd_pwr_ctrl_set_io_voltage(sd_power, 3300);
     else ESP_LOGE(TAG, "SD power failed");
@@ -36,11 +39,39 @@ void p4_board_init(void)
     vTaskDelay(pdMS_TO_TICKS(20));
 }
 
+static SemaphoreHandle_t i2c_lock;
+bool p4_i2c_take(int wait_ms) { return !i2c_lock || xSemaphoreTake(i2c_lock, pdMS_TO_TICKS(wait_ms)) == pdTRUE; }
+void p4_i2c_give(void) { if (i2c_lock) xSemaphoreGive(i2c_lock); }
+
+// 50 kHz would be audible in the speaker wires at some levels, 20 kHz is above hearing. The eye sees the difference
+// between 1 and 2 % better than between 90 and 100 %: so the steps are not equal (squared).
+void p4_backlight(int percent)
+{
+    static bool ready;
+    if (!ready)
+    {
+        p4_board_init();
+        ledc_timer_config_t t = {.speed_mode = LEDC_LOW_SPEED_MODE, .duty_resolution = LEDC_TIMER_10_BIT, .timer_num = LEDC_TIMER_3,
+                                 .freq_hz = 20000, .clk_cfg = LEDC_AUTO_CLK};
+        ledc_channel_config_t c = {.gpio_num = PIN_LCD_LED, .speed_mode = LEDC_LOW_SPEED_MODE, .channel = LEDC_CHANNEL_5, .timer_sel = LEDC_TIMER_3, .duty = 0};
+        if (ledc_timer_config(&t) != ESP_OK || ledc_channel_config(&c) != ESP_OK) { ESP_LOGE(TAG, "no dimmer for the screen"); return; }
+        gpio_set_drive_capability(PIN_LCD_LED, GPIO_DRIVE_CAP_3);
+        ready = true;
+    }
+    if (percent < 0) percent = 0;
+    if (percent > 100) percent = 100;
+    int duty = percent * percent * 1024 / 10000;
+    if (percent && duty < 12) duty = 12;
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_5, duty);
+    ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_5);
+}
+
 i2c_master_bus_handle_t p4_i2c(void)
 {
     if (bus) return bus;
+    if (!i2c_lock) i2c_lock = xSemaphoreCreateMutex();
     i2c_master_bus_config_t bc = {
-        .i2c_port = I2C_NUM_0, .sda_io_num = PIN_MPU_SDA, .scl_io_num = PIN_MPU_SCL,
+        .i2c_port = I2C_NUM_0, .sda_io_num = PIN_I2C_SDA, .scl_io_num = PIN_I2C_SCL,
         .clk_source = I2C_CLK_SRC_DEFAULT, .glitch_ignore_cnt = 7, .flags.enable_internal_pullup = true,
     };
     if (i2c_new_master_bus(&bc, &bus) != ESP_OK) bus = NULL;
@@ -66,7 +97,7 @@ bool p4_sd_mount(const char *mount)
     host.pwr_ctrl_handle = sd_power;
     sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
     slot.width = 4;
-    slot.d4 = slot.d5 = slot.d6 = slot.d7 = GPIO_NUM_NC;   // (46..48 are our buttons)
+    slot.d4 = slot.d5 = slot.d6 = slot.d7 = GPIO_NUM_NC;   // (47 is the light of the screen)
     slot.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
     // never format: the card's files are the user's
     esp_vfs_fat_sdmmc_mount_config_t mc = {.format_if_mount_failed = false, .max_files = 12, .allocation_unit_size = 16 * 1024};
@@ -101,10 +132,36 @@ void p4_sd_info(uint32_t *total_mb, uint32_t *free_mb)
 static esp_err_t wr(uint8_t reg, uint8_t val)
 {
     uint8_t b[2] = {reg, val};
-    return i2c_master_transmit(codec, b, 2, 50);
+    if (!p4_i2c_take(300)) return ESP_ERR_TIMEOUT;
+    esp_err_t e = i2c_master_transmit(codec, b, 2, 50);
+    p4_i2c_give();
+    return e;
 }
 
-bool p4_codec_found(void) { return p4_i2c() && i2c_master_probe(bus, 0x18, 50) == ESP_OK; }
+bool p4_codec_found(void)
+{
+    if (!p4_i2c()) return false;
+    p4_i2c_take(50);
+    bool ok = i2c_master_probe(bus, 0x18, 50) == ESP_OK;
+    p4_i2c_give();
+    return ok;
+}
+
+// The chip makes the sound softer itself: every program and every sound follows, and quiet music keeps its quality.
+// 100 = as loud as it gets without crackling, every step sounds about the same size (-12 dB at 50, -24 dB at 25).
+static int vol_percent = 100;
+static bool codec_on;
+static uint8_t vol_reg(void)
+{
+    if (vol_percent <= 0) return 0;
+    float r = 191 + 2 * 40 * log10f(vol_percent / 100.0f);    // half a dB per step, 191 = 0 dB
+    return r < 1 ? 1 : (uint8_t)(r + 0.5f);
+}
+void p4_volume(int percent)
+{
+    vol_percent = percent < 0 ? 0 : percent > 100 ? 100 : percent;
+    if (codec_on) wr(0x32, vol_reg());
+}
 
 bool p4_codec_start(void)
 {
@@ -125,14 +182,16 @@ bool p4_codec_start(void)
         {0x0D, 0x01}, {0x0E, 0x02}, {0x12, 0x00}, {0x13, 0x10},   // analog parts + speaker output on
         {0x1C, 0x6A}, {0x37, 0x08},             // no equalizer in the chip
         {0x14, 0x1A}, {0x16, 0x03}, {0x17, 0xC8},   // microphone: analog, +18 dB
-        {0x31, 0x00}, {0x32, 0xBF},             // not muted, volume 0 dB
+        {0x31, 0x00},                           // not muted
     };
     for (int i = 0; i < (int)(sizeof(setup) / 2); i++)
         if (wr(setup[i][0], setup[i][1]) != ESP_OK) return false;
+    codec_on = true;
+    wr(0x32, vol_reg());
     gpio_config_t c = {.pin_bit_mask = 1ULL << PIN_AMP_ON, .mode = GPIO_MODE_OUTPUT};
     gpio_config(&c);
     gpio_set_level(PIN_AMP_ON, 1);
-    ESP_LOGI(TAG, "sound chip ready");
+    ESP_LOGI(TAG, "sound chip ready, volume %d%%", vol_percent);
     return true;
 }
 #endif

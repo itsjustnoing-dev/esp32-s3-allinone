@@ -139,7 +139,7 @@ static void draw_stopwatch(void)
         gfx_round_rect(x, y, 146, 20, 6, i == 0 ? C_CARD2 : C_CARD);
         gfx_text(x + 8, y + 3, b, F_SMALL, nlaps > 1 && k == best ? C_YELLOW : i == 0 ? C_WHITE : C_MUTED, 0);
     }
-    draw_footer("Click: go/stop   Down: lap   Hold: reset   MENU: next");
+    draw_footer("Click: go/stop   Down: lap   Hold: reset   #: next");
 }
 
 static void draw_timer(void)
@@ -176,7 +176,7 @@ static void draw_timer(void)
             x += w + 4;
         }
     }
-    draw_footer(t_running ? "Click: pause/go   Hold: stop   MENU: next" : "Click: start   MODE: presets   MENU: next");
+    draw_footer(t_running ? "Click: pause/go   Hold: stop   #: next" : "Click: start   D: presets   #: next");
 }
 
 static void tomato(int cx, int cy, int r, bool full)
@@ -212,7 +212,7 @@ static void draw_focus(void)
     }
     char h[64];
     if (!f_running) snprintf(h, sizeof(h), "Up/Down: work %d min   Click: start", f_work);
-    else snprintf(h, sizeof(h), "Click: pause/go   Hold: stop   MENU: next");
+    else snprintf(h, sizeof(h), "Click: pause/go   Hold: stop   #: next");
     draw_footer(h);
 }
 

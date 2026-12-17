@@ -1,11 +1,16 @@
 #pragma once
 #include <stdbool.h>
+#include <stdint.h>
 
 void sfx_init(void);
 void sfx_tone(int freq_hz, int ms);              // short beep, doesn't block
 void sfx_play(const int *notes);                 // {freq, ms, freq, ms, ..., 0} little jingle
 void sfx_set_enabled(bool on);
 bool sfx_enabled(void);
+
+// music (the radio): takes over the speaker at this many Hz, the beeps are quiet then. 0 = done
+void sfx_stream(int rate);
+void sfx_stream_write(const int16_t *stereo, int frames);
 
 // Ready-made sounds
 #define SFX_MOVE()   sfx_tone(660, 15)

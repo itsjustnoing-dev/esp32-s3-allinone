@@ -38,7 +38,11 @@
 #define MICGAME_LIST(X)
 #endif
 
+// with the 4x4 keypad (the joystick and touch work too)
 #define GAME_LIST(X) \
+    X("Quick Math", NULL, "60 seconds of sums: type the answers", "qmathtop", "Best: %d", game_quickmath, 73, 0xD0801A, T_ACT | T_PUZ, true) \
+    X("Code Breaker", "Code", "Crack the secret number in 10 tries", "codebrk", "Best: %d tries", game_codebreak, 74, 0x1A6E9A, T_PUZ, true) \
+    X("Lights Out", "Lights", "Switch every light off with the 16 keys", "lightsout", "Best level: %d", game_lightsout, 75, 0x6A5A10, T_PUZ, true) \
     X("Star Flight", NULL, "3D space flight: rings, rocks and a laser", "flight", "Best: %d", game_flight, 67, 0x2A3A9A, T_ACT | T_TILT, true) \
     X("Beat Stars", NULL, "Hit the arrows on the beat of the music", "beat", "Best: %d", game_beat, 72, 0xC23A80, T_ACT | T_FUN, true) \
     X("Sand Lab", NULL, "Sand, water, fire, lava: mix and see!", NULL, NULL, game_sand, 66, 0xB8863B, T_FUN | T_PUZ, true) \
@@ -86,8 +90,17 @@
 #define MIC_LIST(X)
 #endif
 
+// the Room Monitor needs the temperature sensor: only on the old board
+#if CONFIG_IDF_TARGET_ESP32P4
+#define ROOM_LIST(X)
+#else
+#define ROOM_LIST(X) \
+    X("Room Monitor", "Room", "Temperature, humidity and noise, with graphs", NULL, NULL, app_room, 70, 0xD9603A, T_TOOL, true)
+#endif
+
 #define STUDIO_LIST(X) \
-    X("Room Monitor", "Room", "Temperature, humidity and noise, with graphs", NULL, NULL, app_room, 70, 0xD9603A, T_TOOL, true) \
+    X("Drum Pad", NULL, "16 keys, 16 sounds: play and record a loop", NULL, NULL, app_drumpad, 76, 0xA02A5A, T_MUS | T_MAKE, true) \
+    ROOM_LIST(X) \
     X("Space Synth", "Synth", "Play music in the air: slide and it sings", NULL, NULL, app_synth, 71, 0x5A34C0, T_MUS, true) \
     MIC_LIST(X) \
     X("Data Music", NULL, "Hear any file, the flash or the RAM: sound + colors", NULL, NULL, app_datamusic, 62, 0x0E7A9A, T_MUS | T_MAKE, false) \

@@ -11,7 +11,7 @@
 #define TOP 30
 #define MAXLEN (GW * GH)
 
-static int16_t sx[MAXLEN], sy[MAXLEN];
+static EXT_RAM_BSS_ATTR int16_t sx[MAXLEN], sy[MAXLEN];
 static int len, dir_x, dir_y, food_x, food_y, score, best, bonus_x, bonus_y, bonus_left;
 
 static bool on_snake(int x, int y, int from)

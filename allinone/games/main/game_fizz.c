@@ -62,7 +62,7 @@ static int64_t flash_until, freeze_until;
 
 typedef struct { float x, y, vx, vy, life; uint16_t c; uint8_t kind; } part_t;   // kind 0 dot, 1 star, 2 drip, 3 heart, 4 steam, 5 bubble
 #define PARTS 90
-static part_t parts[PARTS];
+static EXT_RAM_BSS_ATTR part_t parts[PARTS];
 
 static uint16_t c16(unsigned c) { return RGB((c >> 16) & 255, (c >> 8) & 255, c & 255); }
 static unsigned mixc(unsigned a, unsigned b, int k)
@@ -608,7 +608,7 @@ static bool shop(void)
             if (*lv[i] >= max) gfx_text(250, y + 6, "MAX", F_BOLD_S, fg, 0);
             else { snprintf(t, sizeof(t), "%d", cost); gfx_circle(256, y + 12, 5, HEX(0xFFC830)); gfx_text(264, y + 6, t, F_BOLD_S, coins >= cost ? fg : HEX(0xFF7A7A), 0); }
         }
-        gfx_text_center(SCREEN_W / 2, SCREEN_H - 14, "click: buy / go    MENU: quit", F_SMALL, HEX(0xB8A8E0));
+        gfx_text_center(SCREEN_W / 2, SCREEN_H - 14, "click: buy / go    #: quit", F_SMALL, HEX(0xB8A8E0));
         game_frame();
         input_event_t ev = game_input();
         int tx, ty;

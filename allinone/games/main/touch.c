@@ -3,6 +3,7 @@
 // T_IRQ = GPIO17 (not needed: we measure the pressure instead).
 #include "touch.h"
 #include "touchcore.h"
+#include "devtest.h"
 #include "topbar.h"
 #include "games.h"
 #include <string.h>
@@ -75,6 +76,7 @@ bool touch_raw(int *rx, int *ry)
 
 static bool calc_point(int *x, int *y)
 {
+    if (devtest_touch(x, y)) return true;             // (the PC or the web page taps)
     if (!touch_enabled()) return false;
     int rx, ry;
     if (!touch_raw(&rx, &ry)) return false;
@@ -82,6 +84,7 @@ static bool calc_point(int *x, int *y)
     int sy = (int)(cal.d * rx + cal.e * ry + cal.f);
     *x = sx < 0 ? 0 : sx >= SCREEN_W ? SCREEN_W - 1 : sx;
     *y = sy < 0 ? 0 : sy >= SCREEN_H ? SCREEN_H - 1 : sy;
+    tc_flip(x, y);
     return true;
 }
 
@@ -159,7 +162,7 @@ static void setup_screen(int step, int total, const int *px, const int *py)
     gfx_text_center(SCREEN_W / 2, 84, "TOUCH SETUP", F_BOLD, C_ACCENT);
     gfx_text_center(SCREEN_W / 2, 106, "Tap the middle of the cross", F_NORMAL, C_WHITE);
     gfx_text_center(SCREEN_W / 2, 126, "and hold it a moment (a pen works best).", F_SMALL, C_MUTED);
-    gfx_text_center(SCREEN_W / 2, 144, "C: no touch screen / cancel", F_SMALL, C_DIM);
+    gfx_text_center(SCREEN_W / 2, 144, "B: no touch screen / cancel", F_SMALL, C_DIM);
     char s[8];
     snprintf(s, sizeof(s), "%d / %d", step + 1, total);
     gfx_text_center(SCREEN_W / 2, 164, s, F_BOLD_S, C_YELLOW);
@@ -229,6 +232,7 @@ bool touch_setup(void)
             if (!wait_point(&rx[i], &ry[i])) return false;
             SFX_SELECT();
         }
+        for (int i = 0; i < N; i++) tc_flip(&px[i], &py[i]);   // (saved for the picture that is not turned around)
         cal_t c;
         bool good = tc_fit(rx, ry, px, N, &c.a, &c.b, &c.c) && tc_fit(rx, ry, py, N, &c.d, &c.e, &c.f);
         // how far off is the fit at the crosses? (a wrong tap or bad wires = far off)

@@ -30,7 +30,7 @@ static int level, pal_sel;
 #define GH 6
 typedef struct { const char *name, *hint; const char *map[GH]; int best; } level_t;
 static const level_t LEVELS[] = {
-    {"First steps", "Add Forward 4 times, then press MENU", {"........", "........", ".S...*..", "........", "........", "........"}, 4},
+    {"First steps", "Add Forward 4 times, then press #", {"........", "........", ".S...*..", "........", "........", "........"}, 4},
     {"Around the corner", "Forward, then Turn right, then Forward...", {"........", ".S......", "........", "........", "....*...", "........"}, 7},
     {"The wall", "Go up first: Turn left makes the robot look up", {"........", "...#....", "...#....", ".S.#.*..", "...#....", "...#...."}, 13},
     {"Too many blocks!", "Repeat 7 + Forward + End = 7 steps with 3 blocks", {"........", "........", "S......*", "........", "........", "........"}, 3},
@@ -393,7 +393,7 @@ static void draw(int running_block, const char *msg, uint16_t msg_col)
         x += w + 5;
     }
     gfx_rect(0, 225, SCREEN_W, 15, C_HEADER);
-    gfx_text_center(SCREEN_W / 2, 226, msg ? msg : "Click: add   C: delete   MODE: number   MENU: run",
+    gfx_text_center(SCREEN_W / 2, 226, msg ? msg : "Click: add   B: delete   D: number   #: run",
                     F_SMALL, msg ? msg_col : C_MUTED);
     lcd_flush();
 }
@@ -429,7 +429,7 @@ again:;
     make_palette();
     if (turtle) { turtle_reset(); example(0); }
     else level_start();
-    const char *msg = turtle ? "Press MENU to run the example!" : NULL;
+    const char *msg = turtle ? "Press # to run the example!" : NULL;
     uint16_t msg_col = C_YELLOW;
     int64_t msg_until = millis() + 3000;
     int ex = 0;
@@ -463,14 +463,14 @@ again:;
         if (ev == EV_STOP)
         {
             if (cur < plen) { delete_at(cur); sfx_tone(300, 30); }
-            else { if (plen == 0) goto again; msg = "Hold C: back to the levels"; msg_until = millis() + 1500; msg_col = C_MUTED; }
+            else { if (plen == 0) goto again; msg = "Hold B: back to the levels"; msg_until = millis() + 1500; msg_col = C_MUTED; }
             dirty = true;
         }
         if (ev == EV_SELECT)
         {
             int p = pal[pal_sel];
             if (p == EXTRA_CLEAR) { plen = 0; cur = 0; top = 0; if (turtle) turtle_reset(); else level_start(); }
-            else if (p == EXTRA_EX) { ex = (ex + 1) % 5; example(ex); turtle_reset(); msg = "An example: press MENU"; msg_until = millis() + 2000; msg_col = C_YELLOW; }
+            else if (p == EXTRA_EX) { ex = (ex + 1) % 5; example(ex); turtle_reset(); msg = "An example: press #"; msg_until = millis() + 2000; msg_col = C_YELLOW; }
             else if (plen < MAXP - 2) { insert(p); SFX_SELECT(); }
             dirty = true;
         }

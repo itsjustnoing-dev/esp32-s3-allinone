@@ -288,7 +288,7 @@ int choose_opponent(const char *title, uint16_t color, int sel, bool two_players
             gfx_text_center(x + w / 2, y + 95, i < 3 ? "CPU" : "", F_SMALL, th.dim);
             if (w > 80 || s) gfx_text_center(x + w / 2, y + 112, sub[i], F_SMALL, s ? color : th.dim);
         }
-        gfx_text_center(SCREEN_W / 2, 216, "Left / right: choose   click: start   C: back", F_SMALL, th.dim);
+        gfx_text_center(SCREEN_W / 2, 216, "Left / right: choose   click: start   B: back", F_SMALL, th.dim);
         lcd_flush();
         input_event_t ev = game_input();
         if (ev == EV_LEFT) { sel = (sel + n - 1) % n; SFX_MOVE(); }
@@ -326,7 +326,7 @@ static int choose_long(const char *title, uint16_t color, const char *const *nam
             gfx_rect(SCREEN_W - 10, 34, 3, 172, th.card);
             gfx_rect(SCREEN_W - 10, by, 3, bh, color);
         }
-        gfx_text_center(SCREEN_W / 2, 216, "Up / down: choose   click or tap: OK   C: back", F_SMALL, th.dim);
+        gfx_text_center(SCREEN_W / 2, 216, "Up / down: choose   click or tap: OK   B: back", F_SMALL, th.dim);
         lcd_flush();
         input_event_t ev = game_input();
         if (ev == EV_UP) { sel = (sel + n - 1) % n; SFX_MOVE(); }
@@ -363,7 +363,7 @@ int choose_level(const char *title, uint16_t color, const char *const *names, in
             for (int k = 0; k <= i && k < 4; k++) gfx_circle(62 + k * 12, y + 16, 4, s ? color : th.dim);
             gfx_text(122, y + 8, names[i], F_BOLD, s ? th.bright : th.muted, 0);
         }
-        gfx_text_center(SCREEN_W / 2, 216, "Up / down: choose   click: start   C: back", F_SMALL, th.dim);
+        gfx_text_center(SCREEN_W / 2, 216, "Up / down: choose   click: start   B: back", F_SMALL, th.dim);
         lcd_flush();
         input_event_t ev = game_input();
         if (ev == EV_UP) { sel = (sel + n - 1) % n; SFX_MOVE(); }
